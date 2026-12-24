@@ -7,14 +7,14 @@ sources in `docs/man/`, lives on `master`.
 
 ## Working on the site
 
-In a checkout of `master`, `make website` checks this branch out as a git worktree beside it
-(`../agentd-website`), and `make site` renders the manual pages into it; the renderer reads
-`docs/man/` from the main checkout through `MAN_DIR`:
+In a checkout of `master`, `make website` checks this branch out as a git worktree inside it
+(`website/`), and `make site` renders the manual pages into it; the renderer reads `docs/man/`
+from the main checkout through `MAN_DIR`:
 
 ```sh
 make website                                # check out the website worktree (once)
 make site                                   # renders www/man/ (needs mandoc)
-python3 -m http.server -d ../agentd-website/www 8000
+python3 -m http.server -d website/www 8000
 ```
 
 The rendered `www/man/*.1.html` pages are generated and not committed (they are ignored by
@@ -22,8 +22,9 @@ git); `www/man/index.html` is hand-written. `.github/workflows/pages.yml` fetche
 from `master`, renders the manual pages into a staging directory, and deploys the site on
 every push to `website` (or when dispatched by hand).
 
-The manual pages are the source of truth for flags, settings, and protocol detail, so update
-`docs/man/` on `master` first and `www/docs.html` only for the narrative.
+The manual pages are the documentation as well as the installed reference: install,
+providers, sessions, tools, hooks, the sandbox, daemons, scripting, and the file and
+environment layout are documented there, so update `docs/man/` on `master` first.
 
 ## Conventions
 
@@ -43,7 +44,7 @@ Each page repeats its place in the site in `<head>` as `<link>` navigation relat
 demo transcripts (the demo index links to the first one with `rel="next"`), and
 `rel="home"`/`rel="up"` on the generated manual pages.
 
-The prose pages are hand-written HTML5 with no stylesheet and no build step. Point new prose
-at `www/docs.html` and the manual pages rather than duplicating their content; the demo pages
+The prose pages are hand-written HTML5 with no stylesheet and no build step. Add prose to the
+manual pages in `docs/man/` rather than duplicating their content in `www/`; the demo pages
 under `www/demos/` are recorded transcripts (capture new ones with the mock provider so they
 stay reproducible).
