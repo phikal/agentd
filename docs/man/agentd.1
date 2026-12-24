@@ -192,11 +192,12 @@ session directory;
 is always included; default
 .Cm /tmp .
 .It Cm git.author_name Pq Ev AGENTD_GIT_AUTHOR_NAME
-Author name for Git commits created by tools; default
-.Cm agentd .
+Author name for Git commits created by tools; default the model that made the
+commit.
 .It Cm git.author_email Pq Ev AGENTD_GIT_AUTHOR_EMAIL
 Author email for Git commits created by tools; default
-.Cm agentd@localhost .
+.Ar name Ns @localhost
+for the resolved author name.
 .It Cm task.wait_timeout Pq Ev AGENTD_TASK_WAIT_TIMEOUT
 Default
 .Cm task_wait
