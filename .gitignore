@@ -1,0 +1,3 @@
+# Rendered manual pages: generated from docs/man/ by scripts/build-site.sh at deploy time,
+# never committed.
+/www/man/*.1.html

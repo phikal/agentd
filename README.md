@@ -1,0 +1,49 @@
+# agentd website
+
+This branch holds the agentd website published at <https://phikal.github.io/agentd/> and
+nothing else: the hand-written pages in `www/`, the renderer `scripts/build-site.sh`, and the
+deploy workflow `.github/workflows/pages.yml`. The project itself, including the manual page
+sources in `docs/man/`, lives on `master`.
+
+## Working on the site
+
+In a checkout of `master`, `make website` checks this branch out as a git worktree beside it
+(`../agentd-website`), and `make site` renders the manual pages into it; the renderer reads
+`docs/man/` from the main checkout through `MAN_DIR`:
+
+```sh
+make website                                # check out the website worktree (once)
+make site                                   # renders www/man/ (needs mandoc)
+python3 -m http.server -d ../agentd-website/www 8000
+```
+
+The rendered `www/man/*.1.html` pages are generated and not committed (they are ignored by
+git); `www/man/index.html` is hand-written. `.github/workflows/pages.yml` fetches `docs/man/`
+from `master`, renders the manual pages into a staging directory, and deploys the site on
+every push to `website` (or when dispatched by hand).
+
+The manual pages are the source of truth for flags, settings, and protocol detail, so update
+`docs/man/` on `master` first and `www/docs.html` only for the narrative.
+
+## Conventions
+
+Every page has the same skeleton as `www/index.html`: a `header` holding the nav bar, a rule,
+and a `main`. There is no site-wide footer -- the license and the credit to hax live in the
+home page text -- so a `footer` appears only on the recorded demo transcripts under
+`www/demos/`, where it carries the previous/next/all-demos/home links and nothing else.
+
+Markup is semantic and current, never the physical presentational elements: `<code>` rather
+than `<tt>` for commands and settings, `<strong>` rather than `<b>` for the current page in
+the nav bar, and the same `<strong>` for the `Sy` symbols mandoc renders as `<b class="Sy">`
+in the manual pages. The manual page sources in `docs/man/` are written in mdoc's semantic
+macros (`Fl`, `Cm`, `Ev`, `Pa`, `Ar`, `Op`, `Sy`, `Xr`, `Sx`) and never with font escapes.
+
+Each page repeats its place in the site in `<head>` as `<link>` navigation relations --
+`rel="home"` everywhere but the home page, `rel="up"` and `rel="prev"`/`rel="next"` on the
+demo transcripts (the demo index links to the first one with `rel="next"`), and
+`rel="home"`/`rel="up"` on the generated manual pages.
+
+The prose pages are hand-written HTML5 with no stylesheet and no build step. Point new prose
+at `www/docs.html` and the manual pages rather than duplicating their content; the demo pages
+under `www/demos/` are recorded transcripts (capture new ones with the mock provider so they
+stay reproducible).
