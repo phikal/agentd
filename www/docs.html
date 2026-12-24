@@ -125,6 +125,7 @@ Everything else is a variation on those two.
 
 <pre>
     agentctl                            # interactive REPL, "&gt; " prompt
+    agentctl shell                      # the same, spelled out
     agentctl do "fix the failing test"  # one-shot: answer on stdout
     git diff | agentctl do "review these changes"
     printf "explain x" | agentctl do    # prompt from stdin
@@ -132,10 +133,11 @@ Everything else is a variation on those two.
 </pre>
 
 <p>
-Options may appear before or after <tt>do</tt>. Positional prompt arguments and
-<tt>--json</tt> also imply one-shot mode, so <tt>agentctl "list TODOs"</tt> is the same as
-<tt>agentctl do "list TODOs"</tt>. Piped or redirected input is appended after positional
-arguments as context; with no arguments, that input becomes the prompt.
+The first positional argument is a subcommand
+(<tt>shell</tt>, <tt>do</tt>, <tt>attach</tt>, <tt>daemon</tt>, <tt>stop</tt>, or
+<tt>kill</tt>); with none, <tt>shell</tt> is used. Options may appear before or after
+<tt>do</tt>. Piped or redirected input is appended after positional prompt arguments as
+context; with no arguments, that input becomes the prompt.
 </p>
 
 <p>
@@ -184,10 +186,10 @@ session by id or unique prefix, or continue the most recent one for the current 
 </p>
 
 <pre>
-    agentctl --resume                  # list this directory's sessions
-    agentctl --resume 3f2a "and then?" # resume by prefix, with a prompt
-    agentctl do --resume=3f2a          # resume without a prompt: continue
-    agentctl -c "now fix it"           # continue the latest session here
+    agentctl --resume                      # list this directory's sessions
+    agentctl do --resume 3f2a "and then?"  # resume by prefix, with a prompt
+    agentctl do --resume=3f2a              # resume without a prompt: continue
+    agentctl do -c "now fix it"            # continue the latest session here
 </pre>
 
 <p>
@@ -367,7 +369,8 @@ directory outside Git) when none owns it.
     agentctl daemon list             # running daemons and their sockets
     agentctl daemon status [dir]     # root, pid, socket, version, protocol, ...
     agentctl daemon start [dir]      # start one for the Git root, wait for it
-    agentctl daemon stop [dir]       # ask the daemon to shut down
+    agentctl stop [dir]              # graceful stop: finish the run, then exit
+    agentctl kill [dir]              # forceful stop now, even mid-run
     # a daemon's socket lives in $XDG_RUNTIME_DIR/agentd/
 </pre>
 
@@ -389,8 +392,8 @@ a time in submission order; a second prompt waits in the queue and reports its p
 
 <pre>
     agentctl do --json "update the docs"  # prints run_id in the closing record
-    agentctl --attach=run-id --review     # replay that run from the beginning
-    agentctl --attach                     # follow the newest active run here
+    agentctl attach --review run-id       # replay that run from the beginning
+    agentctl attach                       # follow the newest active run here
     # Ctrl-C cancels the run; completed work is saved and the session resumable
 </pre>
 
