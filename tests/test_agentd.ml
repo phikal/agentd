@@ -848,7 +848,15 @@ let test_style () =
   check string "tool dimmed" "\027[2m[tool] x\027[0m" (Style.dim styled "[tool] x");
   check string "error red" "\027[31mboo\027[0m" (Style.error styled "boo");
   check string "bell on" "\007" (Style.bell_notice styled);
-  check string "bell off" "" (Style.bell_notice Style.disabled)
+  check string "bell off" "" (Style.bell_notice Style.disabled);
+  check bool "bell tty xterm" true
+    (Style.bell_enabled ~is_tty:true ~env:(env xterm));
+  check bool "bell not tty" false
+    (Style.bell_enabled ~is_tty:false ~env:(env xterm));
+  check bool "bell dumb term" false
+    (Style.bell_enabled ~is_tty:true ~env:(env [ ("TERM", "dumb") ]));
+  check bool "bell no TERM" false
+    (Style.bell_enabled ~is_tty:true ~env:(env []))
 
 let test_tools () =
   Eio_main.run @@ fun env ->

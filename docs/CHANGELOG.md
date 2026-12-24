@@ -23,9 +23,10 @@
 - The interactive REPL highlights output and notifies on completion when attached to a terminal:
   assistant text is bold cyan, tool calls and results are dimmed, task updates and warnings are
   yellow, errors are red, and a terminal bell rings when a prompt finishes (not when cancelled).
-  One-shot, `--json`, and piped output remain free of escape sequences. Control it with
-  `ui.color` (`AGENTD_UI_COLOR`: `auto` default, `always`, or `never`) and `ui.bell`
-  (`AGENTD_UI_BELL`).
+  The bell only sounds on a terminal that supports it: it is suppressed off a terminal and when
+  TERM is unset or dumb. One-shot, `--json`, and piped output remain free of escape sequences.
+  Control it with `ui.color` (`AGENTD_UI_COLOR`: `auto` default, `always`, or `never`) and
+  `ui.bell` (`AGENTD_UI_BELL`).
 - Ctrl-C now interrupts the current run without discarding its progress: daemons spawned by
   `agentctl` start in their own session, so the terminal's SIGINT cancels the run instead of
   stopping the daemon and breaking the session. Interrupted turns always record an interrupted
