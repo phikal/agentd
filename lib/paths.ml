@@ -21,7 +21,7 @@ let runtime_dir () =
   | Some dir -> Filename.concat dir "agentd"
   | None -> Filename.concat (state_dir ()) "run"
 
-let config_file () = Filename.concat (config_dir ()) "config.json"
+let config_script () = Filename.concat (config_dir ()) "config.sh"
 
 let rec mkdir_p path =
   if path = "" || path = "/" then ()

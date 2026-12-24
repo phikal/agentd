@@ -15,6 +15,13 @@
   turn limit is `[max_turns]` instead of `[stopped: max_turns]`, and a command killed by a
   signal is `[signal NAME]` instead of `[killed by signal N]`.
 
+- Configuration moved from `config.json` to environment variables and an optional shell
+  script. Ordinary settings are `AGENTD_<KEY>` variables, provider overlays are
+  `AGENTD_PROVIDERS_<ID>_<FIELD>`, and presets are `AGENTD_PRESETS_<NAME>_<FIELD>` (with
+  hyphens written as underscores in variable names). `~/.config/agentd/config.sh` is sourced
+  in a shell to fill in settings that are not already set in the process environment;
+  explicit environment variables override the script.
+
 - The website (the hand-written pages in `www/`, `scripts/build-site.sh`, and the Pages
   workflow) now lives on the `website` branch rather than in the main tree; `make website`
   checks it out as a git worktree at `website/` inside this checkout and `make site` renders

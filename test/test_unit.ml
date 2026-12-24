@@ -191,10 +191,16 @@ let test_protocol () =
 
 let test_selection () =
   with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
-      write_file (Filename.concat config "agentd/config.json")
-        {|{"provider":"cfgprov","model":"cfgmodel","effort":"low","preset":"fast",
-           "presets":{"fast":{"provider":"presetprov","model":"presetmodel","effort":"high"}},
-           "providers":{"cfgprov":{"base_url":"http://127.0.0.1:1/v1","default_model":"cfgdefault"}}}|};
+      write_file (Filename.concat config "agentd/config.sh")
+        "export AGENTD_PROVIDER=cfgprov\n\
+         export AGENTD_MODEL=cfgmodel\n\
+         export AGENTD_EFFORT=low\n\
+         export AGENTD_PRESET=fast\n\
+         export AGENTD_PRESETS_FAST_PROVIDER=presetprov\n\
+         export AGENTD_PRESETS_FAST_MODEL=presetmodel\n\
+         export AGENTD_PRESETS_FAST_EFFORT=high\n\
+         export AGENTD_PROVIDERS_CFGPROV_BASE_URL=http://127.0.0.1:1/v1\n\
+         export AGENTD_PROVIDERS_CFGPROV_DEFAULT_MODEL=cfgdefault\n";
       let cfg = Config.load () in
       let sel provider model effort preset =
         Selection.normalize { Selection.provider; model; effort; preset }
@@ -357,12 +363,19 @@ let test_hooks_discovery () =
 
 let test_config () =
   with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
-      write_file (Filename.concat config "agentd/config.json")
-        {|{"provider":"custom","model":"m1","compact":{"threshold":70},"presets":{"fast":{"provider":"openai","model":"gpt","description":"fast preset"}},"providers":{"custom":{"base_url":"http://127.0.0.1:1/v1","default_model":"def"}}}|};
+      write_file (Filename.concat config "agentd/config.sh")
+        "export AGENTD_PROVIDER=custom\n\
+         export AGENTD_MODEL=m1\n\
+         export AGENTD_COMPACT_THRESHOLD=70\n\
+         export AGENTD_PRESETS_FAST_PROVIDER=openai\n\
+         export AGENTD_PRESETS_FAST_MODEL=gpt\n\
+         export AGENTD_PRESETS_FAST_DESCRIPTION='fast preset'\n\
+         export AGENTD_PROVIDERS_CUSTOM_BASE_URL=http://127.0.0.1:1/v1\n\
+         export AGENTD_PROVIDERS_CUSTOM_DEFAULT_MODEL=def\n";
       with_env_var "AGENTD_MODEL" "envmodel" (fun () ->
           let cfg = Config.load () in
           check string "env wins" "envmodel" (Config.string cfg "model");
-          check int "nested key" 70 (Config.int cfg "compact.threshold");
+          check int "config script setting" 70 (Config.int cfg "compact.threshold");
           check bool "bool default" true (Config.bool cfg "compact.auto");
           check (option string) "missing stays unset" None (Config.string_opt cfg "effort");
           check (option int) "duration parse" (Some 120000) (Config.parse_duration_ms "2m");
@@ -370,7 +383,7 @@ let test_config () =
           check (option bool) "bool parse" (Some true) (Config.parse_bool "yes");
           let def = Option.get (Config.find_provider cfg "custom") in
           check string "custom base url" "http://127.0.0.1:1/v1" def.Config.base_url;
-          check bool "custom available without key" true (Config.available def);
+          check bool "custom available without key" true (Config.available cfg def);
           let preset = Option.get (Config.find_preset cfg "fast") in
           check (option string) "preset provider" (Some "openai") preset.Config.provider;
           check string "provider display name" "custom"
@@ -381,21 +394,48 @@ let test_config () =
           check (option string) "request effort wins" (Some "high") selection.Selection.effort;
           check string "config load persists" "custom"
             (Config.string (Config.load ()) "provider"));
-      (* Environment overrides the config file, and flat dotted keys work like nested ones. *)
+      (* Explicit environment variables override the config script. *)
       with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
-          write_file (Filename.concat config "agentd/config.json")
-            {|{"compact.threshold":65,"bash.timeout":"90s","session_retention_days":7}|};
+          write_file (Filename.concat config "agentd/config.sh")
+            "export AGENTD_COMPACT_THRESHOLD=65\n\
+             export AGENTD_BASH_TIMEOUT=90s\n\
+             export AGENTD_SESSION_RETENTION_DAYS=7\n";
           let cfg = Config.load () in
-          check int "flat dotted key" 65 (Config.int cfg "compact.threshold");
+          check int "script setting" 65 (Config.int cfg "compact.threshold");
           check int "duration in a setting" 90000 (Config.duration_ms cfg "bash.timeout");
           check int "integer setting" 7 (Config.int cfg "session_retention_days");
           with_env_var "AGENTD_COMPACT_THRESHOLD" "90" (fun () ->
-              check int "env beats config.json" 90 (Config.int (Config.load ()) "compact.threshold"));
+              check int "env beats the config script" 90
+                (Config.int (Config.load ()) "compact.threshold"));
           with_env_var "AGENTD_NO_SESSION" "yes" (fun () ->
               check bool "boolean env override" true (Config.bool (Config.load ()) "no_session"));
           check bool "default applies when unset" false (Config.bool cfg "no_session");
           check (option string) "unknown setting has no value" None
-            (Config.string_opt cfg "no.such.setting")))
+            (Config.string_opt cfg "no.such.setting"));
+      (* Overlay names map between hyphens and underscores, and plain script assignments count. *)
+      with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
+          write_file (Filename.concat config "agentd/config.sh")
+            "AGENTD_PROVIDERS_MY_SERVER_BASE_URL=http://127.0.0.1:2/v1\n\
+             AGENTD_PROVIDERS_MY_SERVER_API_KEY_ENV=MY_KEY\n\
+             AGENTD_PRESETS_MY_FAST_PROVIDER=my-server\n\
+             AGENTD_PRESETS_MY_FAST_DESCRIPTION='named preset'\n";
+          let cfg = Config.load () in
+          let def = Option.get (Config.find_provider cfg "my-server") in
+          check string "provider name reads back with a hyphen" "http://127.0.0.1:2/v1"
+            def.Config.base_url;
+          let preset = Option.get (Config.find_preset cfg "my-fast") in
+          check (option string) "preset name reads back with a hyphen" (Some "my-server")
+            preset.Config.provider;
+          check (option string) "preset description" (Some "named preset")
+            preset.Config.description;
+          check (option string) "no key in the configuration" None (Config.api_key cfg def);
+          check (option string) "unavailable reason names the key variable"
+            (Some "MY_KEY is not set")
+            (Config.unavailable_reason cfg def);
+          let keyed = { Config.env = [ ("MY_KEY", "secret") ] } in
+          check (option string) "api key read from the environment" (Some "secret")
+            (Config.api_key keyed def);
+          check bool "provider available with the key" true (Config.available keyed def)))
 
 let test_sandbox () =
   with_isolated_xdg (fun ~dir:_ ~config:_ ~state:_ ->
@@ -410,8 +450,8 @@ let test_sandbox () =
           let fake_bwrap = Filename.concat bin "bwrap" in
           write_exec fake_bwrap "#!/bin/sh\nexec \"$@\"\n";
           let cfg_of value =
-            let fields = match value with Some v -> [ ("sandbox", `String v) ] | None -> [] in
-            { Config.json = `Assoc fields }
+            let env = match value with Some v -> [ ("AGENTD_SANDBOX", v) ] | None -> [] in
+            { Config.env }
           in
           let shell = "/bin/sh" in
           let argv = [ shell; "-c"; "echo hi" ] in
@@ -459,9 +499,12 @@ let test_sandbox () =
                     (contains_substring ~sub:"bwrap" message)));
           (* An explicit sandbox.bwrap path is used without a PATH lookup. *)
           let explicit =
-            { Config.json =
-                `Assoc
-                  [ ("sandbox", `String "on"); ("sandbox.bwrap", `String fake_bwrap) ]
+            {
+              Config.env =
+                [
+                  ("AGENTD_SANDBOX", "on");
+                  ("AGENTD_SANDBOX_BWRAP", fake_bwrap);
+                ];
             }
           in
           with_env_var "PATH" outside (fun () ->
@@ -473,11 +516,13 @@ let test_sandbox () =
           let cache = Filename.concat outside "cache" in
           Unix.mkdir cache 0o755;
           let writable =
-            { Config.json =
-                `Assoc
-                  [ ("sandbox", `String "on");
-                    ("sandbox.bwrap", `String fake_bwrap);
-                    ("sandbox.writable", `String cache) ]
+            {
+              Config.env =
+                [
+                  ("AGENTD_SANDBOX", "on");
+                  ("AGENTD_SANDBOX_BWRAP", fake_bwrap);
+                  ("AGENTD_SANDBOX_WRITABLE", cache);
+                ];
             }
           in
           (match Sandbox.command writable ~cwd ~shell ~argv with
@@ -1061,15 +1106,15 @@ let test_model_inference () =
     }
   in
   check string "models url trims slash" "https://api.example/v1/models" (Provider.models_url def);
-  with_env_var "AGENTD_TEST_API_KEY" "k" (fun () ->
-      let headers = Provider.discovery_headers def in
-      check (option string) "anthropic discovery key header" (Some "k")
-        (List.assoc_opt "x-api-key" headers);
-      check bool "anthropic discovery version header" true
-        (List.assoc_opt "anthropic-version" headers <> None);
-      let openai_def = { def with kind = Config.Openai; base_url = "https://api.example/v1" } in
-      check (option string) "openai discovery bearer header" (Some "Bearer k")
-        (List.assoc_opt "authorization" (Provider.discovery_headers openai_def)))
+  let cfg = { Config.env = [ ("AGENTD_TEST_API_KEY", "k") ] } in
+  let headers = Provider.discovery_headers ~cfg def in
+  check (option string) "anthropic discovery key header" (Some "k")
+    (List.assoc_opt "x-api-key" headers);
+  check bool "anthropic discovery version header" true
+    (List.assoc_opt "anthropic-version" headers <> None);
+  let openai_def = { def with kind = Config.Openai; base_url = "https://api.example/v1" } in
+  check (option string) "openai discovery bearer header" (Some "Bearer k")
+    (List.assoc_opt "authorization" (Provider.discovery_headers ~cfg openai_def))
 
 
 let tests =

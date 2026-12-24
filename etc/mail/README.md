@@ -147,8 +147,8 @@ Treat the mailbox as a remote control for the directory in `AGENTD_MAIL_DIR`:
   allowlist only works as well as your mail server's own filtering (run it against a mailbox
   that only accepts authenticated mail, or add a sieve/filter rule in front).
 - The `sandbox` setting still applies to `bash` and file writes when `bwrap` is installed; set
-  `max_turns` in `config.json` to bound unattended runs, and consider a dedicated preset for the
-  mailbox's provider/model selection.
+  `AGENTD_MAX_TURNS` (or `AGENTD_PRESETS_*` for a dedicated preset) in `config.sh` to bound
+  unattended runs and pin the mailbox's provider/model selection.
 - Use an app password rather than your account password, stored in a `chmod 600` file and
   referenced with `AGENTD_MAIL_PASSWORD_FILE`.
 

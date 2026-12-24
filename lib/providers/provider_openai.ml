@@ -169,7 +169,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
   Cancel.check cancel;
   let url = Config.endpoint def "/chat/completions" in
   let headers =
-    (match Config.api_key def with
+    (match Config.api_key cfg def with
     | Some key -> [ ("authorization", "Bearer " ^ key) ]
     | None -> [])
     @ List.map

@@ -64,8 +64,8 @@ selected.
 `PREFIX=...`.
 
 Configure a provider with environment variables such as
-`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, or with a `providers.*` block
-in `~/.config/agentd/config.json`. Local models work too: point
+`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, or with `AGENTD_PROVIDERS_*`
+variables in `~/.config/agentd/config.sh`. Local models work too: point
 `--provider llamacpp` at a running `llama-server`, or `--provider
 ollama` at `ollama serve`.
 
@@ -86,10 +86,11 @@ License
 -------
 
 New code is licensed under the [GNU Affero General Public License],
-version 3 or later. Portions derived from hax remain available under
+version 3 or later. Portions derived from [hax] remain available under
 the [MIT License]; see [docs/NOTICE] and [LICENSE].
 
 [GNU Affero General Public License]: https://www.gnu.org/licenses/agpl-3.0.html
+[hax]: https://github.com/OleksandrChekhovskyi/hax
 [MIT License]: https://opensource.org/license/mit
 [docs/NOTICE]: docs/NOTICE
 [LICENSE]: LICENSE

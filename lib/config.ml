@@ -1,21 +1,32 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
-(* Configuration settings, provider definitions, and presets. Values resolve in this order:
-   environment variable, config.json, compiled-in default. Explicit selection flags and resumed
-   session headers are layered above by [Selection].
+(* Configuration settings, provider definitions, and presets. Options come from environment
+   variables. A shell script at ~/.config/agentd/config.sh (or
+   $XDG_CONFIG_HOME/agentd/config.sh), when present, is sourced in a shell inheriting the
+   process environment and the variables it exports are used as configuration. Explicit
+   process environment variables override the script, and the script overrides compiled-in
+   defaults. Explicit selection flags and resumed session headers are layered above by
+   [Selection].
 
    Provider, model, and effort selection resolves field by field from, highest first: the
    explicit request (--provider/--model/--effort), the requested preset, the resumed session's
-   recorded selection, environment and config settings, then the config preset.
+   recorded selection, environment and script settings, then the configured preset.
 
-   Dotted keys are accepted nested ({"compact":{"threshold":80}}) or flat
-   ("compact.threshold": 80). Durations take ms/s/m/h suffixes, byte sizes k and m (1024-based),
-   and booleans 1/0, true/false, yes/no, or on/off. The [settings] list below is the
-   authoritative key, environment variable, default, and description registry. A
-   providers.<id> block overlays a built-in provider or defines a custom one (type, base_url,
-   display_name, api_key_env, default_model, headers, extra_body, context_limit, max_tokens,
-   port), and a presets.<name> block names a provider/model/effort selection plus
-   system_prompt and system_prompt_append overrides. *)
+   Dotted keys map to AGENTD_<KEY> environment variables: settings such as compact.threshold
+   use AGENTD_COMPACT_THRESHOLD, a provider overlay field uses
+   AGENTD_PROVIDERS_<ID>_<FIELD> (for example AGENTD_PROVIDERS_VLLM_BASE_URL), and a preset
+   field uses AGENTD_PRESETS_<NAME>_<FIELD>. Provider and preset names are uppercased as they
+   appear in a variable name, with hyphens written as underscores, and are lowercased again
+   with underscores turned into hyphens when read back. Durations take ms/s/m/h suffixes, byte
+   sizes k and m (1024-based), and booleans 1/0, true/false, yes/no, or on/off. The [settings]
+   list below is the authoritative key, environment variable, default, and description
+   registry.
+
+   A provider overlay (type, base_url, display_name, api_key_env, default_model, headers as
+   newline-separated "Name: value" lines, extra_body as a JSON object string, context_limit,
+   max_tokens, port, local) overlays a built-in provider or defines a custom one. A preset
+   overlay names a provider/model/effort selection plus description, system_prompt, and
+   system_prompt_append overrides. *)
 
 
 type provider_kind = Openai | Anthropic | Mock
@@ -176,54 +187,119 @@ let parse_size s =
   | Some v -> Some (v * multiplier)
   | None -> None
 
-type t = { json : Jsonu.t }
+type t = { env : (string * string) list }
+
+(* Uppercase [value] for use inside a shell variable name; characters that cannot appear in
+   one become underscores. *)
+let env_token value =
+  String.map
+    (fun c ->
+      match c with
+      | 'a' .. 'z' -> Char.uppercase_ascii c
+      | 'A' .. 'Z' | '0' .. '9' | '_' -> c
+      | _ -> '_')
+    value
+
+(* Inverse of [env_token] for a provider id or preset name segment. *)
+let env_token_name token =
+  String.map
+    (fun c -> if c = '_' then '-' else Char.lowercase_ascii c)
+    token
+
+let read_all_channel ic =
+  let buf = Buffer.create 4096 in
+  let chunk = Bytes.create 4096 in
+  let rec loop () =
+    let n = input ic chunk 0 (Bytes.length chunk) in
+    if n > 0 then begin
+      Buffer.add_subbytes buf chunk 0 n;
+      loop ()
+    end
+  in
+  (try loop () with End_of_file -> ());
+  Buffer.contents buf
+
+let parse_env_block text =
+  String.split_on_char '\000' text
+  |> List.filter_map (fun entry ->
+         if entry = "" then None
+         else
+           match String.index_opt entry '=' with
+           | Some i ->
+               Some
+                 ( String.sub entry 0 i,
+                   String.sub entry (i + 1) (String.length entry - i - 1) )
+           | None -> None)
+
+(* Source [path] in a shell inheriting the current environment and return the variables the
+   shell ends up with. The script's own output is discarded and its standard input is not
+   shared with the caller, so loading configuration never writes to the client or consumes
+   its input. [set -a] makes plain assignments in the script exported as well. *)
+let script_environment path =
+  let shell = Paths.shell () in
+  let command = "set -a; . \"$1\" >/dev/null 2>&1; env -0" in
+  try
+    let ic =
+      Unix.open_process_args_in shell
+        [| shell; "-c"; command; "agentd-config"; path |]
+    in
+    let output = read_all_channel ic in
+    ignore (Unix.close_process_in ic);
+    parse_env_block output
+  with _ -> []
+
+let process_environment () =
+  Array.to_list (Unix.environment ())
+  |> List.filter_map (fun entry ->
+         match String.index_opt entry '=' with
+         | Some i ->
+             let value =
+               String.sub entry (i + 1) (String.length entry - i - 1)
+             in
+             if value = "" then None
+             else Some (String.sub entry 0 i, value)
+         | None -> None)
 
 let load () =
-  match Paths.read_file_opt (Paths.config_file ()) with
-  | Some text -> ( match Jsonu.parse_opt text with Some json -> { json } | None -> { json = `Assoc [] })
-  | None -> { json = `Assoc [] }
-
-(* Look up a dotted key, accepting either nested objects or flat dotted keys. *)
-let lookup_json cfg key =
-  let parts = String.split_on_char '.' key in
-  let rec nested json = function
-    | [] -> Some json
-    | part :: rest -> (
-        match json with
-        | `Assoc fields -> ( match List.assoc_opt part fields with Some v -> nested v rest | None -> None)
-        | _ -> None)
+  let script =
+    let path = Paths.config_script () in
+    if Sys.file_exists path then script_environment path else []
   in
-  match nested cfg.json parts with
+  (* Process variables come first so [List.assoc_opt] sees them before the script's: an
+     explicit environment variable overrides the configuration script. *)
+  { env = process_environment () @ script }
+
+let getenv cfg name =
+  match List.assoc_opt name cfg.env with
+  | Some "" | None -> None
   | Some v -> Some v
-  | None -> (
-      match cfg.json with `Assoc fields -> List.assoc_opt key fields | _ -> None)
 
-let json_to_plain = function
-  | `String s -> Some s
-  | `Int i -> Some (string_of_int i)
-  | `Intlit s -> Some s
-  | `Float f -> Some (Printf.sprintf "%g" f)
-  | `Bool b -> Some (if b then "true" else "false")
-  | _ -> None
+let provider_env_prefix = "AGENTD_PROVIDERS_"
+let preset_env_prefix = "AGENTD_PRESETS_"
 
+(* Candidate environment variables for a dotted key: registered settings use their own
+   variable, provider and preset overlays synthesize one, and a few historical aliases stay
+   readable. *)
 let env_binding key =
   match setting_of_key key with
-  | Some s -> Some s.env
+  | Some s -> [ s.env ]
   | None -> (
-      match key with
-      | "providers.mock.script" -> Some "AGENTD_MOCK_SCRIPT"
-      | "providers.llamacpp.port" -> Some "AGENTD_LLAMACPP_PORT"
-      | "providers.ollama.port" -> Some "AGENTD_OLLAMA_PORT"
-      | _ -> None)
+      match String.split_on_char '.' key with
+      | [ "providers"; id; field ] ->
+          [ provider_env_prefix ^ env_token id ^ "_" ^ env_token field ]
+          @ (match (id, field) with
+             | "mock", "script" -> [ "AGENTD_MOCK_SCRIPT" ]
+             | "llamacpp", "port" -> [ "AGENTD_LLAMACPP_PORT" ]
+             | "ollama", "port" -> [ "AGENTD_OLLAMA_PORT" ]
+             | _ -> [])
+      | [ "presets"; name; field ] ->
+          [ preset_env_prefix ^ env_token name ^ "_" ^ env_token field ]
+      | _ -> [])
 
 let raw_value cfg key =
-  let env_name = env_binding key in
-  match (match env_name with Some name -> Paths.getenv_nonempty name | None -> None) with
+  match List.find_map (fun name -> getenv cfg name) (env_binding key) with
   | Some v -> Some v
-  | None -> (
-      match lookup_json cfg key with
-      | Some json -> json_to_plain json
-      | None -> (match setting_of_key key with Some s -> Some s.default | None -> None))
+  | None -> (match setting_of_key key with Some s -> Some s.default | None -> None)
 
 let string_opt cfg key =
   match raw_value cfg key with Some "" -> None | Some v -> Some v | None -> None
@@ -313,21 +389,106 @@ let parse_kind ~id = function
   | "mock" -> Mock
   | _ -> if String.length id >= 9 && String.sub id 0 9 = "anthropic" then Anthropic else Openai
 
+let strip_prefix ~prefix text =
+  let n = String.length prefix in
+  if String.length text >= n && String.sub text 0 n = prefix then
+    Some (String.sub text n (String.length text - n))
+  else None
+
+let strip_suffix ~suffix text =
+  let n = String.length suffix in
+  let m = String.length text in
+  if m > n && String.sub text (m - n) n = suffix then
+    Some (String.sub text 0 (m - n))
+  else None
+
+let dedup values =
+  List.fold_left
+    (fun acc value -> if List.mem value acc then acc else value :: acc)
+    [] values
+  |> List.rev
+
+(* Environment variable field suffixes for provider and preset overlays, longest first so a
+   suffix cannot shadow a longer field name. *)
+let provider_fields =
+  [
+    ("_DISPLAY_NAME", "display_name");
+    ("_DEFAULT_MODEL", "default_model");
+    ("_CONTEXT_LIMIT", "context_limit");
+    ("_API_KEY_ENV", "api_key_env");
+    ("_EXTRA_BODY", "extra_body");
+    ("_MAX_TOKENS", "max_tokens");
+    ("_BASE_URL", "base_url");
+    ("_HEADERS", "headers");
+    ("_LOCAL", "local");
+    ("_PORT", "port");
+    ("_TYPE", "type");
+    ("_API", "api");
+  ]
+
+let preset_fields =
+  [
+    ("_SYSTEM_PROMPT_APPEND", "system_prompt_append");
+    ("_SYSTEM_PROMPT", "system_prompt");
+    ("_DESCRIPTION", "description");
+    ("_PROVIDER", "provider");
+    ("_MODEL", "model");
+    ("_EFFORT", "effort");
+  ]
+
+(* Names whose prefixed variables set at least one known overlay field. *)
+let overlay_names cfg ~prefix ~fields =
+  List.filter_map
+    (fun (name, value) ->
+      if value = "" then None
+      else
+        match strip_prefix ~prefix name with
+        | None -> None
+        | Some rest ->
+            List.find_map
+              (fun (suffix, _) ->
+                match strip_suffix ~suffix rest with
+                | Some segment when segment <> "" -> Some (env_token_name segment)
+                | _ -> None)
+              fields)
+    cfg.env
+  |> dedup
+  |> List.sort String.compare
+
+let parse_headers text =
+  String.split_on_char '\n' text
+  |> List.filter_map (fun line ->
+         let line = String.trim line in
+         if line = "" then None
+         else
+           match String.index_opt line ':' with
+           | Some i ->
+               let name = String.trim (String.sub line 0 i) in
+               let value =
+                 String.trim
+                   (String.sub line (i + 1) (String.length line - i - 1))
+               in
+               if name = "" then None else Some (name, value)
+           | None -> None)
+
 let apply_provider_block cfg (def : provider_def) : provider_def =
   let key field = "providers." ^ def.id ^ "." ^ field in
   let string_field field = string_opt cfg (key field) in
-  let object_field field = lookup_json cfg (key field) in
   let int_field field =
-    match string_field field with Some v -> int_of_string_opt v | None -> None
+    match string_field field with Some v -> int_of_string_opt (String.trim v) | None -> None
   in
   let headers =
-    match object_field "headers" with
-    | Some (`Assoc fields) ->
-        List.filter_map (fun (k, v) -> Option.map (fun s -> (k, s)) (json_to_plain v)) fields
-    | _ -> def.headers
+    match string_field "headers" with
+    | Some text -> parse_headers text
+    | None -> def.headers
   in
   let extra_body =
-    match object_field "extra_body" with Some (`Assoc _ as o) -> Some o | _ -> def.extra_body
+    match string_field "extra_body" with
+    | Some text -> (
+        match Jsonu.parse_opt text with
+        | Some (`Assoc _ as obj) -> Some obj
+        | _ -> def.extra_body)
+    | None -> def.extra_body
   in
   let kind =
     match string_field "type" with
@@ -338,8 +499,8 @@ let apply_provider_block cfg (def : provider_def) : provider_def =
     match string_field "base_url" with
     | Some url -> url
     | None ->
-        if def.id = "openai-compatible" then Option.value (Paths.getenv_nonempty "AGENTD_OPENAI_BASE_URL") ~default:""
-        else if def.id = "anthropic-compatible" then Option.value (Paths.getenv_nonempty "AGENTD_ANTHROPIC_BASE_URL") ~default:""
+        if def.id = "openai-compatible" then Option.value (getenv cfg "AGENTD_OPENAI_BASE_URL") ~default:""
+        else if def.id = "anthropic-compatible" then Option.value (getenv cfg "AGENTD_ANTHROPIC_BASE_URL") ~default:""
         else def.base_url
   in
   let api_key_env =
@@ -367,16 +528,13 @@ let apply_provider_block cfg (def : provider_def) : provider_def =
   }
 
 let config_provider_ids cfg =
-  match lookup_json cfg "providers" with
-  | Some (`Assoc fields) -> List.map fst fields
-  | _ -> []
+  overlay_names cfg ~prefix:provider_env_prefix ~fields:provider_fields
 
 let all_providers cfg : provider_def list =
   let builtins = base_defs cfg in
   let builtin_ids = List.map (fun d -> d.id) builtins in
   let custom_ids =
     List.filter (fun id -> not (List.mem id builtin_ids)) (config_provider_ids cfg)
-    |> List.filter (fun id -> lookup_json cfg ("providers." ^ id) <> None)
   in
   let custom =
     List.map
@@ -401,29 +559,29 @@ let endpoint (def : provider_def) path =
   in
   base ^ path
 
-let api_key (def : provider_def) =
+let api_key cfg (def : provider_def) =
   match def.api_key_env with
-  | Some env -> Paths.getenv_nonempty env
+  | Some env -> getenv cfg env
   | None -> None
 
-let unavailable_reason (def : provider_def) =
+let unavailable_reason cfg (def : provider_def) =
   if def.kind = Mock || def.local then None
   else if def.base_url = "" then Some "no base_url configured"
   else
     match def.api_key_env with
     | None -> None
     | Some env -> (
-        match Paths.getenv_nonempty env with
+        match getenv cfg env with
         | Some _ -> None
         | None -> Some (env ^ " is not set"))
 
-let available (def : provider_def) = unavailable_reason def = None
+let available cfg (def : provider_def) = unavailable_reason cfg def = None
 
 (* First available public provider in priority order. *)
 let autoselect cfg =
   let defs = all_providers cfg in
   let public = List.filter (fun d -> (not d.internal) && not d.local) defs in
-  match List.find_opt available public with Some d -> Some d | None -> None
+  match List.find_opt (available cfg) public with Some d -> Some d | None -> None
 
 let provider_display_name cfg id =
   match find_provider cfg id with Some d -> d.display_name | None -> id
@@ -438,25 +596,18 @@ let max_tokens def = def.max_tokens
 (* ---- Presets ---- *)
 
 let presets cfg : preset list =
-  match lookup_json cfg "presets" with
-  | Some (`Assoc fields) ->
-      List.filter_map
-        (fun (name, json) ->
-          match json with
-          | `Assoc _ ->
-              Some
-                {
-                  name;
-                  provider = Jsonu.get_string "provider" json;
-                  model = Jsonu.get_string "model" json;
-                  effort = Jsonu.get_string "effort" json;
-                  description = Jsonu.get_string "description" json;
-                  system_prompt = Jsonu.get_string "system_prompt" json;
-                  system_prompt_append = Jsonu.get_string "system_prompt_append" json;
-                }
-          | _ -> None)
-        fields
-  | _ -> []
+  overlay_names cfg ~prefix:preset_env_prefix ~fields:preset_fields
+  |> List.map (fun name ->
+         let field key = string_opt cfg ("presets." ^ name ^ "." ^ key) in
+         {
+           name;
+           provider = field "provider";
+           model = field "model";
+           effort = field "effort";
+           description = field "description";
+           system_prompt = field "system_prompt";
+           system_prompt_append = field "system_prompt_append";
+         })
 
 let find_preset cfg name = List.find_opt (fun p -> p.name = name) (presets cfg)
 

@@ -11,7 +11,7 @@
    Controlled by [sandbox] (AGENTD_SANDBOX): auto enables the sandbox when bwrap is found, on
    requires it (the bash tool reports an error when it is missing), and off disables it;
    [sandbox.bwrap] (AGENTD_SANDBOX_BWRAP) names the binary. The daemon resolves the setting, so
-   restart a daemon for environment-variable changes to take effect; a config.json change is
+   restart a daemon for environment-variable changes to take effect; a config.sh change is
    picked up on the next run. *)
 
 type mode = Auto | On | Off

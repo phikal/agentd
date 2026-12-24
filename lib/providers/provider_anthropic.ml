@@ -91,7 +91,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
   Cancel.check cancel;
   let url = Config.endpoint def "/messages" in
   let headers =
-    (match Config.api_key def with Some key -> [ ("x-api-key", key) ] | None -> [])
+    (match Config.api_key cfg def with Some key -> [ ("x-api-key", key) ] | None -> [])
     @ [ ("anthropic-version", "2023-06-01"); ("accept", "text/event-stream") ]
     @ def.Config.headers
   in
