@@ -31,5 +31,21 @@ directive list in `lib/providers/provider_mock.ml`).
 Source files use SPDX headers with `AGPL-3.0-or-later`. Code or text derived from the earlier
 MIT-licensed hax project remains available under the MIT License as described in `docs/NOTICE`.
 
+The website at <https://phikal.github.io/agentd/> is not part of this branch: `www/`,
+`scripts/build-site.sh`, and `.github/workflows/pages.yml` live on the `website` branch, while
+the manual page sources stay in `docs/man/` here. `make website` checks the branch out as a git
+worktree beside this checkout (`../agentd-website`), and `make site` renders the manual pages
+into it (needs mandoc):
+
+```sh
+make website                                # check out the website worktree (once)
+make site                                   # renders its www/man/ (needs mandoc)
+python3 -m http.server -d ../agentd-website/www 8000
+```
+
+The manual pages are the source of truth for flags, settings, and protocol detail, so update
+`docs/man/` first and `www/docs.html` on the website branch only for the narrative; the Pages
+workflow there fetches `docs/man/` from `master` and deploys the site.
+
 Do not open upstream issues or pull requests on a contributor's behalf; prepare code, tests, and
 notes locally and leave the conversation to the contributor.

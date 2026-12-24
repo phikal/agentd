@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- The website (the hand-written pages in `www/`, `scripts/build-site.sh`, and the Pages
+  workflow) now lives on the `website` branch rather than in the main tree; `make website`
+  checks it out as a git worktree beside this one and `make site` renders the manual pages
+  into it. CI builds and tests only, and the Pages workflow moved to the website branch,
+  which reads `docs/man/` from `master`.
+
 - `agentctl` now takes a subcommand as its first positional argument: `attach` replaces
   `--attach`, and stopping a daemon is `agentctl stop` (graceful: refuse new prompts, cancel
   queued runs, let the in-flight run finish, then exit) or `agentctl kill` (forceful,
