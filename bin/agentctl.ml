@@ -9,7 +9,6 @@ type opts = {
   json : bool;
   continue : bool;
   resume : string option;
-  attach : string option;
   review : bool;
   no_session : bool;
   raw : bool;
@@ -77,7 +76,7 @@ let resolve_selection conn ~cwd ~selection ~resume_id ~continue =
    disabled), the records the run appends as they are written, and the closing type=result
    record below with outcome (complete, error, interrupted, or max_turns), text, error, turns,
    elapsed_ms, context_tokens, cost, session_id (omitted when recording is disabled), and
-   run_id (usable with --attach=ID). Errors and warnings stay on stderr in both modes. *)
+   run_id (usable with 'agentctl attach ID'). Errors and warnings stay on stderr in both modes. *)
 let session_record ~cwd ~session_id ~provider ~model ~effort ~preset =
   Jsonu.obj
     [
@@ -249,7 +248,7 @@ let report_run_result ~json_mode ~streamed ~was_interrupted ~run_id (result : Js
     (match Jsonu.get_string "session_id" result with
     | Some id -> prerr_endline (Printf.sprintf "resume with: agentctl do --resume=%s" id)
     | None -> ());
-    prerr_endline (Printf.sprintf "re-attach with: agentctl --attach=%s" run_id);
+    prerr_endline (Printf.sprintf "re-attach with: agentctl attach %s" run_id);
     if was_interrupted && exit_code = 0 then 130 else exit_code
   end
 
@@ -327,8 +326,8 @@ let resolve_attach_run conn ~cwd requested =
               | Some run -> Ok run
               | None -> Error "no active run for this directory")))
 
-let run_attach ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) =
-  match resolve_attach_run conn ~cwd opts.attach with
+let run_attach ~env ~sw ~conn ~daemon ~cwd ~attach ~(opts : opts) =
+  match resolve_attach_run conn ~cwd attach with
   | Error message ->
       prerr_endline ("agentctl: " ^ message);
       1
@@ -881,9 +880,7 @@ let print_daemon_info (d : Registry.daemon) =
   Printf.printf "root: %s\npid: %d\nsocket: %s\nid: %s\n%!" d.root d.pid d.socket d.id
 
 let daemon_command args =
-  let usage =
-    "usage: agentctl daemon <list|status [DIR]|start [DIR]|stop [DIR]>"
-  in
+  let usage = "usage: agentctl daemon <list|status [DIR]|start [DIR]>" in
   match args with
   | [ "list" ] | [] ->
       let daemons = Registry.list () in
@@ -974,49 +971,6 @@ let daemon_command args =
           | None ->
               Printf.eprintf "agentctl: daemon did not start for %s\n%!" root;
               1))
-  | "stop" :: rest ->
-      let dir = match rest with [ d ] -> Paths.canonical d | _ -> Paths.canonical (Sys.getcwd ()) in
-      Mirage_crypto_rng_unix.use_default ();
-      Eio_main.run @@ fun env ->
-      (match Registry.owner_of dir with
-      | None ->
-          Printf.eprintf "no daemon owns %s\n%!" dir;
-          1
-      | Some daemon ->
-          let ok =
-            try
-              Eio.Switch.run @@ fun sw ->
-              let flow = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Unix daemon.socket) in
-              Protocol.with_connection
-                (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t)
-                (fun conn ->
-                  match Client.call conn ~method_name:"shutdown" ~params:(Jsonu.obj []) with
-                  | Ok _ -> true
-                  | Error e ->
-                      Printf.eprintf "agentctl: %s\n%!" e;
-                      false)
-            with Eio.Io _ | Unix.Unix_error _ | End_of_file -> false
-          in
-          if not ok then begin
-            Printf.eprintf "agentctl: cannot connect to agentd for %s\n%!" dir;
-            1
-          end
-          else begin
-            (* Wait for the registry entry to disappear. *)
-            let clock = Eio.Stdenv.clock env in
-            let rec wait n =
-              if n <= 0 then ()
-              else
-                match Registry.find_by_id daemon.id with
-                | None -> ()
-                | Some _ ->
-                    Eio.Time.sleep clock 0.05;
-                    wait (n - 1)
-            in
-            wait 100;
-            Printf.printf "stopped daemon for %s\n%!" daemon.root;
-            0
-          end)
   | _ ->
       prerr_endline usage;
       2
@@ -1049,164 +1003,259 @@ let argv0_selection cfg =
         | Some d -> Some (`Provider d.Config.id)
         | None -> None)
 
-let run opts =
-  if Array.length Sys.argv >= 2 && Sys.argv.(1) = "daemon" then
-    daemon_command
-      (Array.to_list (Array.sub Sys.argv 2 (Array.length Sys.argv - 2)))
+let aliased_binary () =
+  let prog = Filename.basename Sys.argv.(0) in
+  prog <> "" && prog <> "agentctl" && prog <> "agentctl.exe"
+
+let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
+  let provider, preset =
+    match (opts.provider, opts.preset) with
+    | Some _, _ | None, Some _ -> (opts.provider, opts.preset)
+    | None, None -> (
+        match argv0_selection cfg with
+        | Some (`Preset name) -> (None, Some name)
+        | Some (`Provider id) -> (Some id, None)
+        | None -> (None, None))
+  in
+  Selection.normalize
+    {
+      provider;
+      model = opts.model;
+      effort = opts.effort;
+      preset;
+    }
+
+let list_sessions_exit ~env ~cwd =
+  let result =
+    Eio.Switch.run @@ fun _sw ->
+    Client.with_daemon ~env ~cwd (fun conn _daemon -> list_sessions conn ~cwd)
+  in
+  match result with
+  | Ok (Ok sessions) ->
+      if sessions = [] then print_endline "no sessions for this directory"
+      else
+        List.iter
+          (fun (session : Jsonu.t) ->
+            print_endline
+              (Printf.sprintf "%s  %s  %s/%s  %d msgs"
+                 (Option.value (Jsonu.get_string "id" session) ~default:"?")
+                 (Option.value (Jsonu.get_string "timestamp" session) ~default:"?")
+                 (Option.value (Jsonu.get_string "provider" session) ~default:"?")
+                 (Option.value (Jsonu.get_string "model" session) ~default:"?")
+                 (Option.value (Jsonu.get_int "items" session) ~default:0)))
+          sessions;
+      0
+  | Ok (Error e) ->
+      prerr_endline ("agentctl: " ^ e);
+      1
+  | Error e ->
+      prerr_endline ("agentctl: " ^ e);
+      1
+
+(* 'agentctl do': run one prompt to completion and exit. *)
+let do_main opts rest =
+  if opts.review then begin
+    prerr_endline "agentctl: --review is only valid with 'agentctl attach'";
+    2
+  end
   else begin
     Mirage_crypto_rng_unix.use_default ();
-    let cwd = Paths.canonical (Sys.getcwd ()) in
     Eio_main.run @@ fun env ->
     let cfg = Config.load () in
-    let do_invocation, args =
-      match opts.prompt_args with
-      | "do" :: rest -> (true, rest)
-      | args -> (false, args)
+    let cwd = Paths.canonical (Sys.getcwd ()) in
+    (* A first prompt word naming a preset selects it, as does the argv[0] alias. *)
+    let rest, preset =
+      match rest with
+      | first :: rest' when opts.preset = None && Config.find_preset cfg first <> None ->
+          (rest', Some first)
+      | _ -> (rest, opts.preset)
     in
-    let prompt_args, preset =
-      match args with
-      | first :: rest when opts.preset = None && Config.find_preset cfg first <> None ->
-          (rest, Some first)
-      | args -> (args, opts.preset)
-    in
-    (* An argv[0] symlink name acts as the lowest-priority provider/preset hint: it fills in
-       only when neither a flag nor a positional preset already named one. *)
-    let provider, preset =
-      match (opts.provider, preset) with
-      | Some _, _ | None, Some _ -> (opts.provider, preset)
-      | None, None -> (
-          match argv0_selection cfg with
-          | Some (`Preset name) -> (None, Some name)
-          | Some (`Provider id) -> (Some id, None)
-          | None -> (None, None))
-    in
-    let selection : Selection.t =
-      Selection.normalize
-        {
-          provider;
-          model = opts.model;
-          effort = opts.effort;
-          preset;
-        }
-    in
-    let one_shot = opts.json || do_invocation || prompt_args <> [] in
-    match opts.attach with
-    | Some _ ->
-        (* --attach follows a run already in the daemon instead of starting a new one. *)
+    let selection = selection_from_opts ~cfg ~opts:{ opts with preset } in
+    let args_text = String.concat " " rest in
+    let resuming = opts.resume <> None || opts.continue in
+    if opts.resume = Some "latest" then list_sessions_exit ~env ~cwd
+    else if String.trim args_text = "" && Unix.isatty Unix.stdin && not resuming then begin
+      prerr_endline "agentctl: no prompt provided";
+      2
+    end
+    else
+      let resume_id =
+        match opts.resume with Some id when id <> "latest" -> Some id | _ -> None
+      in
+      let resolved =
+        match
+          Client.with_daemon ~env ~cwd (fun conn _daemon ->
+              resolve_selection conn ~cwd ~selection ~resume_id ~continue:opts.continue)
+        with
+        | Error e -> Error e
+        | Ok result -> result
+      in
+      (match resolved with
+      | Error e ->
+          prerr_endline ("agentctl: " ^ e);
+          1
+      | Ok resolved ->
+          (* Reuse the inferred model so the run does not query /models twice. *)
+          let selection =
+            match Jsonu.get_string "model" resolved with
+            | Some model when model <> "" -> { selection with model = Some model }
+            | _ -> selection
+          in
+          let stdin_text = if Unix.isatty Unix.stdin then "" else read_all_stdin () in
+          let prompt =
+            match (String.trim args_text, String.trim stdin_text) with
+            | "", "" -> ""
+            | a, "" -> a
+            | "", s -> s
+            | a, s -> a ^ "\n\n" ^ s
+          in
+          if String.trim prompt = "" && not resuming then begin
+            prerr_endline "agentctl: no prompt provided";
+            2
+          end
+          else
+            match
+              Client.with_daemon ~env ~cwd (fun conn daemon ->
+                  Eio.Switch.run @@ fun sw ->
+                  run_once ~env ~sw ~conn ~daemon ~cwd ~opts ~selection ~prompt)
+            with
+            | Ok code -> code
+            | Error e ->
+                prerr_endline ("agentctl: " ^ e);
+                1)
+  end
+
+(* 'agentctl shell' (the default with no subcommand): interactive REPL. *)
+let shell_main opts =
+  if opts.json then begin
+    prerr_endline "agentctl: --json is only valid with 'agentctl do'";
+    2
+  end
+  else begin
+    Mirage_crypto_rng_unix.use_default ();
+    Eio_main.run @@ fun env ->
+    let cfg = Config.load () in
+    let cwd = Paths.canonical (Sys.getcwd ()) in
+    let selection = selection_from_opts ~cfg ~opts in
+    if opts.resume = Some "latest" then list_sessions_exit ~env ~cwd
+    else
+      match
+        Client.with_daemon ~env ~cwd (fun conn daemon ->
+            (* The REPL needs a switch for its cancel-signal fibers; with_daemon owns one
+               internally, but with_cancel_signal attaches to the daemon-level switch provided by
+               the Eio runtime root. Use a long-lived child switch here. *)
+            Eio.Switch.run @@ fun sw ->
+            repl ~env ~sw ~conn ~daemon ~cwd ~opts ~selection)
+      with
+      | Ok code -> code
+      | Error e ->
+          prerr_endline ("agentctl: " ^ e);
+          1
+  end
+
+(* 'agentctl attach': follow a run already executing in the daemon. *)
+let attach_main opts rest =
+  match rest with
+    | [] | [ _ ] ->
+        let attach = match rest with [] -> None | id :: _ -> Some id in
+        Mirage_crypto_rng_unix.use_default ();
+        Eio_main.run @@ fun env ->
+        let cwd = Paths.canonical (Sys.getcwd ()) in
         (match
            Client.with_daemon ~env ~cwd (fun conn daemon ->
-               Eio.Switch.run @@ fun sw -> run_attach ~env ~sw ~conn ~daemon ~cwd ~opts)
+               Eio.Switch.run @@ fun sw ->
+               run_attach ~env ~sw ~conn ~daemon ~cwd ~attach ~opts)
          with
         | Ok code -> code
         | Error e ->
             prerr_endline ("agentctl: " ^ e);
             1)
-    | None ->
-    (* --resume without an ID lists sessions. *)
-    (match opts.resume with
-    | Some "latest" ->
-        let result =
-          Eio.Switch.run @@ fun _sw ->
-          Client.with_daemon ~env ~cwd (fun conn _daemon ->
-              list_sessions conn ~cwd)
-        in
-        (match result with
-        | Ok (Ok sessions) ->
-            if sessions = [] then print_endline "no sessions for this directory"
-            else
-              List.iter
-                (fun (session : Jsonu.t) ->
-                  print_endline
-                    (Printf.sprintf "%s  %s  %s/%s  %d msgs"
-                       (Option.value (Jsonu.get_string "id" session) ~default:"?")
-                       (Option.value (Jsonu.get_string "timestamp" session) ~default:"?")
-                       (Option.value (Jsonu.get_string "provider" session) ~default:"?")
-                       (Option.value (Jsonu.get_string "model" session) ~default:"?")
-                       (Option.value (Jsonu.get_int "items" session) ~default:0)))
-                sessions;
-            0
-        | Ok (Error e) ->
-            prerr_endline ("agentctl: " ^ e);
-            1
-        | Error e ->
-            prerr_endline ("agentctl: " ^ e);
-            1)
     | _ ->
-        if one_shot then begin
-          let args_text = String.concat " " prompt_args in
-          let resuming = opts.resume <> None || opts.continue in
-          if String.trim args_text = "" && Unix.isatty Unix.stdin && not resuming then begin
-            prerr_endline "agentctl: no prompt provided";
-            Cmd.Exit.cli_error
+        prerr_endline "usage: agentctl attach [ID]";
+        2
+
+(* 'agentctl stop': gracefully stop the closest daemon and its sub-daemons, children first. *)
+let stop_command rest =
+  match rest with
+  | [] | [ _ ] ->
+      let dir =
+        match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d
+      in
+      Mirage_crypto_rng_unix.use_default ();
+      Eio_main.run @@ fun env ->
+      (match Registry.owner_of dir with
+      | None ->
+          Printf.eprintf "no daemon owns %s\n%!" dir;
+          1
+      | Some daemon ->
+          if Client.stop_tree ~env ~daemon then begin
+            Printf.printf "stopped daemon for %s\n%!" daemon.root;
+            0
           end
-          else
-            let resume_id =
-              match opts.resume with Some id when id <> "latest" -> Some id | _ -> None
-            in
-            let resolved =
-              match
-                Client.with_daemon ~env ~cwd (fun conn _daemon ->
-                    resolve_selection conn ~cwd ~selection ~resume_id
-                      ~continue:opts.continue)
-              with
-              | Error e -> Error e
-              | Ok result -> result
-            in
-            (match resolved with
-            | Error e ->
-                prerr_endline ("agentctl: " ^ e);
-                1
-            | Ok resolved ->
-                (* Reuse the inferred model so the run does not query /models twice. *)
-                let selection =
-                  match Jsonu.get_string "model" resolved with
-                  | Some model when model <> "" -> { selection with model = Some model }
-                  | _ -> selection
-                in
-                let stdin_text =
-                  if Unix.isatty Unix.stdin then "" else read_all_stdin ()
-                in
-                let prompt =
-                  match (String.trim args_text, String.trim stdin_text) with
-                  | "", "" -> ""
-                  | a, "" -> a
-                  | "", s -> s
-                  | a, s -> a ^ "\n\n" ^ s
-                in
-                if String.trim prompt = "" && not resuming then begin
-                  prerr_endline "agentctl: no prompt provided";
-                  Cmd.Exit.cli_error
-                end
-                else
-                  match
-                    Client.with_daemon ~env ~cwd (fun conn daemon ->
-                        Eio.Switch.run @@ fun sw ->
-                        run_once ~env ~sw ~conn ~daemon ~cwd ~opts ~selection ~prompt)
-                  with
-                  | Ok code -> code
-                  | Error e ->
-                      prerr_endline ("agentctl: " ^ e);
-                      1)
-        end
-        else
-          match
-            Client.with_daemon ~env ~cwd (fun conn daemon ->
-                (* The REPL needs a switch for its cancel-signal fibers; with_daemon owns
-                   one internally, but with_cancel_signal attaches to the daemon-level switch
-                   provided by the Eio runtime root. Use a long-lived child switch here. *)
-                Eio.Switch.run @@ fun sw ->
-                repl ~env ~sw ~conn ~daemon ~cwd ~opts ~selection)
-          with
-          | Ok code -> code
-          | Error e ->
-              prerr_endline ("agentctl: " ^ e);
-              1)
-  end
+          else begin
+            Printf.eprintf "agentctl: daemon for %s did not stop\n%!" dir;
+            1
+          end)
+  | _ ->
+      prerr_endline "usage: agentctl stop [DIR]";
+      2
+
+(* 'agentctl kill': forcefully stop the closest daemon and its sub-daemons, escalating to
+   SIGKILL when a daemon does not exit promptly. *)
+let kill_command rest =
+  match rest with
+  | [] | [ _ ] ->
+      let dir =
+        match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d
+      in
+      Mirage_crypto_rng_unix.use_default ();
+      Eio_main.run @@ fun env ->
+      (match Registry.owner_of dir with
+      | None ->
+          Printf.eprintf "no daemon owns %s\n%!" dir;
+          1
+      | Some daemon ->
+          if Client.kill_tree ~env ~daemon then begin
+            Printf.printf "killed daemon for %s\n%!" daemon.root;
+            0
+          end
+          else begin
+            Printf.eprintf "agentctl: daemon for %s did not stop\n%!" dir;
+            1
+          end)
+  | _ ->
+      prerr_endline "usage: agentctl kill [DIR]";
+      2
+
+let run opts =
+  let subcommand, rest =
+    if aliased_binary () then
+      (* A renamed binary (e.g. a 'deepseek' symlink to agentctl) behaves like 'agentctl do',
+         with the name acting as a provider/preset hint. *)
+      ("do", opts.prompt_args)
+    else
+      match opts.prompt_args with
+      | first :: rest -> (first, rest)
+      | [] -> ("shell", [])
+  in
+  match subcommand with
+  | "shell" when rest = [] -> shell_main opts
+  | "shell" ->
+      prerr_endline "agentctl: shell takes no arguments";
+      2
+  | "do" -> do_main opts rest
+  | "attach" -> attach_main opts rest
+  | "daemon" -> daemon_command rest
+  | "stop" -> stop_command rest
+  | "kill" -> kill_command rest
+  | other ->
+      prerr_endline
+        ("agentctl: unknown command: " ^ other ^ " (try 'agentctl --help')");
+      2
 
 let json_term =
   let doc =
-    "Run one-shot (as with 'agentctl do') and write JSONL output: conversation records and a \
-     result record."
+    "With 'agentctl do', write JSONL output: conversation records and a result record."
   in
   Arg.(value & flag & info [ "j"; "json" ] ~doc)
 
@@ -1218,15 +1267,11 @@ let resume_term =
   let doc = "Resume a session by ID (or list sessions when given without an ID)." in
   Arg.(value & opt ~vopt:(Some "latest") (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc)
 
-let attach_term =
-  let doc =
-    "Follow a run that is already in the daemon instead of starting a new one, optionally named \
-     by ID. Without an ID the newest running run for this directory is used."
-  in
-  Arg.(value & opt ~vopt:(Some "") (some string) None & info [ "a"; "attach" ] ~docv:"ID" ~doc)
-
 let review_term =
-  let doc = "When attaching, replay the run's buffered output from the start." in
+  let doc =
+    "With 'agentctl attach', replay the run's buffered output from the start instead of only its \
+     unseen output."
+  in
   Arg.(value & flag & info [ "R"; "review" ] ~doc)
 
 let no_session_term =
@@ -1262,18 +1307,18 @@ let preset_term =
 
 let prompt_args_term =
   let doc =
-    "Prompt text for one-shot mode. Use 'agentctl do PROMPT...' (options may appear before or \
-     after 'do'), or supply prompt text on standard input."
+    "A subcommand (shell, do, attach, daemon, stop, kill) followed by its arguments. With no \
+     subcommand, 'shell' is used. The 'do' subcommand takes the prompt text as its arguments (or \
+     on standard input)."
   in
-  Arg.(value & pos_all string [] & info [] ~docv:"PROMPT" ~doc)
+  Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
-let make_opts json continue resume attach review no_session raw bare provider model effort preset
+let make_opts json continue resume review no_session raw bare provider model effort preset
     prompt_args =
   {
     json;
     continue;
     resume;
-    attach;
     review;
     no_session;
     raw;
@@ -1294,15 +1339,17 @@ let cmd =
           `S Manpage.s_description;
           `P
             "Talks to the closest agentd daemon owning the current directory, starting one when \
-             needed. With no arguments it runs an interactive line-oriented REPL. Use 'agentctl \
-             do <prompt...>' to run a single prompt to completion and exit, and 'agentctl daemon \
-             <list|status|start|stop>' to manage daemons.";
+             needed. With no subcommand (or with 'shell') it runs an interactive line-oriented \
+             REPL. 'agentctl do <prompt...>' runs a single prompt to completion and exits, \
+             'agentctl attach [ID]' follows a run already executing in the daemon, 'agentctl \
+             daemon <list|status|start>' manages daemons, and 'agentctl stop' / 'agentctl kill' \
+             shut the closest daemon and its sub-daemons down gracefully or forcefully.";
         ]
   in
   let opts_term =
     Term.(
-      const make_opts $ json_term $ continue_term $ resume_term $ attach_term
-      $ review_term $ no_session_term $ raw_term $ bare_term $ provider_term $ model_term
+      const make_opts $ json_term $ continue_term $ resume_term $ review_term
+      $ no_session_term $ raw_term $ bare_term $ provider_term $ model_term
       $ effort_term $ preset_term $ prompt_args_term)
   in
   let term = Term.(const run $ opts_term) in

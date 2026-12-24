@@ -67,30 +67,65 @@ let daemon_protocol conn =
   | Error message when String.starts_with ~prefix:"unknown method" message -> Some 0
   | Error _ -> None
 
-(* Ask a daemon built for another protocol to stop and wait for its registry entry to disappear,
-   so a daemon spawned by this binary can claim the root. *)
-let stop_daemon ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) =
-  (try
-     Eio.Switch.run @@ fun sw ->
-     let flow = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Unix daemon.socket) in
-     Protocol.with_connection
-       (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t)
-       (fun conn ->
-         match call conn ~method_name:"shutdown" ~params:(Jsonu.obj []) with
-         | Ok _ -> ()
-         | Error _ -> ())
-   with Eio.Io _ | Unix.Unix_error _ | End_of_file -> ());
+(* Send one method over a daemon's socket; returns [true] on a successful reply. *)
+let call_daemon ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) ~method_name =
+  try
+    Eio.Switch.run @@ fun sw ->
+    let flow = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Unix daemon.socket) in
+    Protocol.with_connection
+      (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t)
+      (fun conn ->
+        match call conn ~method_name ~params:(Jsonu.obj []) with
+        | Ok _ -> true
+        | Error _ -> false)
+  with Eio.Io _ | Unix.Unix_error _ | End_of_file -> false
+
+(* Wait up to [tries] 50ms sleeps for [daemon] to leave the registry. *)
+let wait_gone ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) ~tries =
   let clock = Eio.Stdenv.clock env in
   let rec wait n =
-    if n <= 0 then ()
+    if n <= 0 then Registry.find_by_id daemon.id = None
     else
       match Registry.find_by_id daemon.id with
-      | None -> ()
+      | None -> true
       | Some _ ->
           Eio.Time.sleep clock 0.05;
           wait (n - 1)
   in
-  wait 100
+  wait tries
+
+(* [daemon] and every daemon rooted below it, leaves first so children stop before their parent. *)
+let shutdown_order (daemon : Registry.daemon) =
+  let rec go (d : Registry.daemon) =
+    List.concat_map go (Registry.children_of d.root) @ [ d ]
+  in
+  go daemon
+
+(* Ask a daemon built for another protocol to stop and wait for its registry entry to disappear,
+   so a daemon spawned by this binary can claim the root. *)
+let stop_daemon ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) =
+  ignore (call_daemon ~env daemon ~method_name:"shutdown");
+  ignore (wait_gone ~env daemon ~tries:100)
+
+(* Gracefully stop [daemon] and its sub-daemons, children first, letting in-flight runs finish. *)
+let stop_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
+  let order = shutdown_order daemon in
+  List.iter (fun d -> ignore (call_daemon ~env d ~method_name:"stop")) order;
+  List.for_all (fun d -> wait_gone ~env d ~tries:100) order
+
+(* Forcefully stop [daemon] and its sub-daemons, children first, escalating to SIGKILL for any
+   daemon that has not exited after a short grace period. *)
+let kill_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
+  let order = shutdown_order daemon in
+  List.iter (fun d -> ignore (call_daemon ~env d ~method_name:"kill")) order;
+  List.iter (fun d -> ignore (wait_gone ~env d ~tries:20)) order;
+  List.iter
+    (fun (d : Registry.daemon) ->
+      match Registry.find_by_id d.id with
+      | Some alive -> (try Unix.kill alive.pid Sys.sigkill with Unix.Unix_error _ -> ())
+      | None -> ())
+    order;
+  List.for_all (fun d -> wait_gone ~env d ~tries:100) order
 
 (* Resolve the closest daemon for [cwd], starting one at the git root (or cwd) if none owns it.
    Returns the daemon record and the connection handle callback result.
@@ -241,7 +276,7 @@ let follow_run ~(env : Eio_unix.Stdenv.base) ~cwd ~run_id ~(on_event : Jsonu.t -
   let rec retry attempts =
     let clock = Eio.Stdenv.clock env in
     if attempts <= 0 then
-      Error "lost connection to agentd; the run continues, re-attach with agentctl --attach"
+      Error "lost connection to agentd; the run continues, re-attach with agentctl attach"
     else begin
       Eio.Time.sleep clock 0.1;
       match

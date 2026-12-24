@@ -1253,7 +1253,7 @@ let agentctl ?stdin_path t args extra =
   run_proc ?stdin_path ~prog:t.agentctl ~args ~env:(env_of t extra) ~cwd:t.proj ()
 
 let stop_daemons t =
-  ignore (agentctl t [ "daemon"; "stop"; t.proj ] []);
+  ignore (agentctl t [ "stop"; t.proj ] []);
   ()
 
 let with_integration ?script_text name f =
@@ -1372,7 +1372,7 @@ let test_e2e_attach_review () =
   let script = "text first\ndelay 2000\ntext second\nend-turn\n" in
   with_integration ~script_text:script "attach-review" (fun t ->
       detached_run t "attach-review";
-      let result = agentctl t [ "--attach"; "--review" ] [] in
+      let result = agentctl t [ "attach"; "--review" ] [] in
       check int "attach exit 0" 0 (exit_code result);
       check bool "review replays intermediate output" true
         (contains_substring ~sub:"first" result.stdout
@@ -1466,7 +1466,7 @@ let test_e2e_attach_follow () =
   let script = "text first\ndelay 2000\ntext second\nend-turn\n" in
   with_integration ~script_text:script "attach-follow" (fun t ->
       detached_run t "attach-follow";
-      let result = agentctl t [ "--attach"; "--json" ] [] in
+      let result = agentctl t [ "attach"; "--json" ] [] in
       check int "attach exit 0" 0 (exit_code result);
       let records = json_lines result.stdout in
       let result_record =
@@ -1482,7 +1482,7 @@ let test_e2e_attach_follow () =
           (Option.bind result_record (fun j -> Jsonu.get_string "run_id" j))
       in
       (* A finished run can still be revisited by ID to review its journal. *)
-      let replay = agentctl t [ "--attach=" ^ run_id; "--review"; "--json" ] [] in
+      let replay = agentctl t [ "attach"; "--review"; "--json"; run_id ] [] in
       check int "attach to finished run exit 0" 0 (exit_code replay);
       let replayed = json_lines replay.stdout in
       check bool "review replays the journal" true
@@ -1605,8 +1605,8 @@ let test_e2e_cross_daemon () =
   in
   Fun.protect
     ~finally:(fun () ->
-      ignore (run_in parent parent_script [ "daemon"; "stop"; parent ]);
-      ignore (run_in sub child_script [ "daemon"; "stop"; sub ]);
+      ignore (run_in parent parent_script [ "stop"; parent ]);
+      ignore (run_in sub child_script [ "stop"; sub ]);
       rm_rf root)
     (fun () ->
       let child = run_in sub child_script [ "do"; "--provider"; "mock"; "child" ] in
@@ -2061,7 +2061,7 @@ let test_e2e_preset_continue () =
       check (option string) "preset effort" (Some "low") (Jsonu.get_string "effort" first_session);
       check (option string) "preset recorded" (Some "fast") (Jsonu.get_string "preset" first_session);
       let session_id = Option.get (Jsonu.get_string "id" first_session) in
-      let second = agentctl t [ "-c"; "--json"; "again" ] [] in
+      let second = agentctl t [ "do"; "-c"; "--json"; "again" ] [] in
       check int "continue exit 0" 0 (exit_code second);
       let second_session =
         List.find (fun j -> Jsonu.get_string "type" j = Some "session") (json_lines second.stdout)
@@ -2092,14 +2092,14 @@ let test_e2e_daemon_lifecycle () =
       check bool "status reports the version" true (contains_substring ~sub:"version: " status.stdout);
       let listed = agentctl t [ "daemon"; "list" ] [] in
       check bool "list has the daemon" true (contains_substring ~sub:root listed.stdout);
-      let stopped = agentctl t [ "daemon"; "stop"; t.proj ] [] in
+      let stopped = agentctl t [ "stop"; t.proj ] [] in
       check int "stop exit 0" 0 (exit_code stopped);
       check bool "stop names the daemon" true
         (contains_substring ~sub:("stopped daemon for " ^ root) stopped.stdout);
       check string "list is empty after stop" "no daemons running\n"
         (agentctl t [ "daemon"; "list" ] []).stdout;
       check int "a second stop finds nothing" 1
-        (exit_code (agentctl t [ "daemon"; "stop"; t.proj ] [])))
+        (exit_code (agentctl t [ "stop"; t.proj ] [])))
 
 (* ---- Suite ---- *)
 

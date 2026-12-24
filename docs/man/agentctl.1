@@ -6,11 +6,9 @@
 .Nd line-oriented coding assistant client
 .Sh SYNOPSIS
 .Nm
-.Op Fl -json
+.Op Cm shell
 .Op Fl c
 .Op Fl -resume Op = Ns Ar id
-.Op Fl -attach Op = Ns Ar id
-.Op Fl -review
 .Op Fl -no-session
 .Op Fl -raw
 .Op Fl -bare
@@ -32,8 +30,19 @@
 .Op Fl -preset Ar name
 .Op Ar prompt ...
 .Nm
-.Ar daemon
-.Cm list | status | start | stop
+.Cm attach
+.Op Fl -json
+.Op Fl -review
+.Op Ar id
+.Nm
+.Cm daemon
+.Cm list | status | start
+.Op Ar directory
+.Nm
+.Cm stop
+.Op Ar directory
+.Nm
+.Cm kill
 .Op Ar directory
 .Sh DESCRIPTION
 .Nm
@@ -43,18 +52,26 @@ It connects to the closest daemon owning the current working directory over a
 Unix domain socket, starting a daemon at the Git repository root (or at the
 current directory outside Git) when none owns the directory.
 .Pp
-With no arguments
+The first positional argument selects a subcommand; with no subcommand (or with
+.Cm shell )
 .Nm
 runs an interactive, line-oriented read-eval-print loop.
 .Cm agentctl do
-runs a single prompt to completion and exits; options may appear before or
-after
-.Cm do .
-Positional prompt arguments and
-.Fl -json
-also imply one-shot mode.
-Piped or redirected input is appended after positional arguments as context;
-when there are no arguments, that input becomes the prompt.
+runs a single prompt to completion and exits.
+.Cm agentctl attach
+follows a run already executing in the daemon.
+.Cm agentctl daemon
+manages daemons, and
+.Cm agentctl stop
+and
+.Cm agentctl kill
+shut the closest daemon and its sub-daemons down gracefully or forcefully.
+.Pp
+Options may appear before or after the
+.Cm do
+subcommand.
+Piped or redirected input is appended after positional prompt arguments as
+context; when there are no arguments, that input becomes the prompt.
 .Pp
 All output is strictly line-oriented: complete plain-text lines with no cursor
 movement or raw terminal mode.
@@ -106,16 +123,18 @@ record carrying
 and
 .Cm run_id ,
 which is usable with
-.Fl -attach Ar id
+.Cm agentctl attach Ar id
 to revisit the run's journal.
 Errors and warnings go to standard error in both modes.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl -json
-Run one-shot (as with
-.Cm do )
-and write a JSONL stream to standard output: a session record, conversation
-records as they are written, and a closing result record.
+Write a JSONL stream to standard output: a session record, conversation records
+as they are written, and a closing result record.
+Valid with
+.Cm do
+and
+.Cm attach .
 .It Fl c , Fl -continue
 Resume the most recent session for the current directory.
 .It Fl -resume Op = Ns Ar id
@@ -124,13 +143,11 @@ Resume a session by
 or unique prefix.
 Without an id, list the sessions recorded for this directory.
 Resuming without a prompt continues where the session stopped.
-.It Fl -attach Op = Ns Ar id
-Follow a run already executing in the daemon instead of starting a new one.
-With an id, attach to that run; without one, attach to the newest running run
-for this directory, or to a queued run when nothing is executing.
 .It Fl -review
-When attaching, replay the run's buffered journal from the beginning instead of
-only its unseen output.
+With
+.Cm attach ,
+replay the run's buffered journal from the beginning instead of only its unseen
+output.
 .It Fl -no-session
 Do not record this conversation.
 .It Fl -raw
@@ -196,10 +213,12 @@ In
 mode, the closing result record includes the
 .Sy run_id ,
 so a finished or detached run can be revisited with
-.Fl -attach Ar id Fl -review .
+.Cm agentctl attach Fl -review Ar id .
 .Sh COMMANDS
-.Ss One-shot command
 .Bl -tag -width Ds
+.It Cm shell
+Run the interactive read-eval-print loop.
+This is the default when no subcommand is given.
 .It Cm do Op Ar prompt ...
 Run a single prompt to completion and exit.
 The final assistant message goes to standard output; the provider banner,
@@ -207,9 +226,10 @@ usage statistics, errors, and resume hints go to standard error.
 With no positional prompt, standard input is read when piped or redirected.
 Options may be placed before or after
 .Cm do .
-.El
-.Ss Daemon commands
-.Bl -tag -width Ds
+.It Cm attach Op Ar id
+Follow a run already executing in the daemon instead of starting a new one.
+With an id, attach to that run; without one, attach to the newest running run
+for this directory, or to a queued run when nothing is executing.
 .It Cm daemon list
 List running daemons and their sockets.
 .It Cm daemon status Op Ar directory
@@ -220,10 +240,17 @@ Show the daemon owning
 Start a daemon for
 .Ar directory Ns 's
 Git root (or the directory itself) and wait for it to claim the root.
-.It Cm daemon stop Op Ar directory
-Ask the daemon owning
+.It Cm stop Op Ar directory
+Gracefully stop the closest daemon owning
 .Ar directory
-to shut down.
+and every daemon rooted below it: new prompts are refused, queued runs are
+cancelled, in-flight runs finish, then each daemon exits, children first.
+.It Cm kill Op Ar directory
+Forcefully stop the closest daemon owning
+.Ar directory
+and every daemon rooted below it, escalating to
+.Dv SIGKILL
+for any daemon that has not exited after a short grace period.
 .El
 .Ss REPL commands
 .Bl -tag -width Ds
@@ -445,7 +472,7 @@ git diff | agentctl do "review these changes"
 Start a run, detach, and review it later from another shell:
 .Bd -literal -offset indent
 agentctl do --json "update the documentation"
-agentctl --attach=run-id --review
+agentctl attach --review run-id
 .Ed
 .Pp
 Queue a second prompt behind the active run for this directory:
