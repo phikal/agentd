@@ -1,0 +1,14 @@
+# Dune build directory and local opam switch
+/_build/
+/_opam/
+/.deps-stamp
+
+# Local editor/OS noise
+.cache/
+*.swp
+*.swo
+.DS_Store
+__pycache__/
+
+*~
+#*#

@@ -1,0 +1,114 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+
+(* Newline-delimited JSON protocol over Unix sockets, shared by client/server and
+   server/server communication.
+
+   Framing: each message is one JSON object on its own line. Requests carry a numeric [id], a
+   [method], and a [params] object; responses and events echo the request [id]. A request
+   streams any number of {"id":N,"event":{...}} messages before a final {"id":N,"ok":true,
+   "result":{...}} or {"id":N,"ok":false,"error":"..."}. Every streamed event carries a
+   monotonically increasing [seq], so a client that reconnects resumes after the last sequence
+   it saw. A [cancel] message has no [id] and produces no response.
+
+   Methods, with params and results:
+     hello           -                          version, daemon
+     ping            -                          pong
+     status          -                          version, daemon, children, tasks
+     providers       -                          providers: id, display_name, kind,
+                                                availability, reason, default_model
+     config          key?                       value, or the settings list
+     sessions        cwd                        sessions: id, timestamp, provider, model,
+                                                effort, preset, items, cost
+     session_info    cwd, session_id            session
+     resolve         cwd, selection, resume?   provider, model, effort, preset,
+                                               session_id (fails if no model resolves)
+     prompt          cwd, prompt, run_id, ...   streams events, then a result
+     attach          cwd, run_id, after?        streams events after [after], then the result
+     runs            cwd?                       run summaries for the directory or daemon
+     compact         cwd, session_id, focus?    streams item events, then compacted
+     tasks           session_id                 tasks: id, name, command, status, running
+     task_kill       session_id, id             killed
+     tool            tool, args                 output (daemon-to-daemon tool forwarding)
+     shutdown        -                          stopping
+     cancel          run_id?                    no response
+
+   [resolve] accepts provider, model, effort, preset, resume_id, and continue, and returns the
+   resolved selection without running a prompt.
+
+   [prompt] also accepts after, provider, model, effort, preset, raw, bare, no_session,
+   resume_id, and continue; a [prompt] whose [run_id] already exists attaches to that run instead
+   of starting a second one. [prompt] and [attach] events: queued (with [ahead], the number of
+   runs ahead), started (session id, resolved selection, auto-selected and resumed flags),
+   text_delta, item (a session record as it is appended), and retry (a transient provider failure
+   and its backoff). Their final result carries outcome, text, error, session_id, turns,
+   elapsed_ms, usage, cost, context_tokens, and the resolved selection.
+
+   Runs for the same working directory execute one at a time in submission order; a prompt for a
+   busy directory waits in the queue. Closing the client connection only detaches it, leaving
+   the run in the journal for [attach]. [cancel] with a [run_id] removes a queued run and
+   finishes it as interrupted, or requests cancellation of an executing run; without one it
+   cancels every active run.
+
+   [runs] summaries carry run_id, cwd, session_id, provider, model, started, last_seq, state
+   (queued, running, or finished), active, and queue_position when queued. Finished runs are
+   pruned once a daemon keeps more than sixteen; live runs are never pruned.
+
+   Discovery and ownership: a daemon claims its root under a lock in $XDG_RUNTIME_DIR/agentd/
+   (duplicate live owners of the same root are refused, stale entries are cleaned), and its
+   socket lives in the same directory. agentctl talks to the daemon with the longest root
+   matching its working directory. A daemon that receives a request for a directory owned by a
+   peer relays the request, its events, and its response; file tools aimed at a peer's path are
+   forwarded the same way. Daemons exchange child_started and child_stopped notifications with
+   the nearest ancestor daemon on startup and shutdown. *)
+
+type conn = {
+  reader : Eio.Buf_read.t;
+  writer : Eio.Buf_write.t;
+  write_mutex : Eio.Mutex.t;
+}
+
+let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
+  let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in
+  Eio.Buf_write.with_flow flow (fun writer ->
+      let conn = { reader; writer; write_mutex = Eio.Mutex.create () } in
+      f conn)
+
+(* Send one JSON message. Write failures (the peer disconnected) are swallowed: callers only care
+   that the run finished and persisted. *)
+let send conn json =
+  Eio.Mutex.use_rw ~protect:false conn.write_mutex (fun () ->
+      try
+        if not (Eio.Buf_write.is_closed conn.writer) then begin
+          Eio.Buf_write.string conn.writer (Jsonu.to_string json);
+          Eio.Buf_write.string conn.writer "\n";
+          Eio.Buf_write.flush conn.writer
+        end
+      with Eio.Io _ | End_of_file | Sys_error _ | Unix.Unix_error _ | Failure _ -> ())
+
+(* Reading returns [None] for a closed or broken connection so callers can distinguish a
+   detached client or daemon from a protocol error. *)
+let rec recv conn : Jsonu.t option =
+  match Eio.Buf_read.line conn.reader with
+  | line -> (
+      if String.trim line = "" then recv conn
+      else match Jsonu.parse_opt line with Some json -> Some json | None -> recv conn)
+  | exception End_of_file -> None
+  | exception Eio.Io _ -> None
+  | exception Unix.Unix_error _ -> None
+
+let request ?id ~method_name ~params () =
+  Jsonu.obj
+    [
+      Jsonu.f_int "id" id;
+      Jsonu.field "method" (`String method_name);
+      Jsonu.field "params" params;
+    ]
+
+let event ~id (event_fields : (string * Jsonu.t) list list) =
+  Jsonu.obj [ Jsonu.f_int "id" id; Jsonu.field "event" (Jsonu.obj event_fields) ]
+
+let result ~id (fields : (string * Jsonu.t) list list) =
+  Jsonu.obj [ Jsonu.f_int "id" id; Jsonu.field "ok" (`Bool true); Jsonu.field "result" (Jsonu.obj fields) ]
+
+let error ~id message =
+  Jsonu.obj [ Jsonu.f_int "id" id; Jsonu.field "ok" (`Bool false); Jsonu.field "error" (`String message) ]

@@ -1,0 +1,5 @@
+(executables
+ (names agentd agentctl)
+ (public_names agentd agentctl)
+ (package agentd)
+ (libraries agentd_lib eio eio.unix eio_main cmdliner unix))

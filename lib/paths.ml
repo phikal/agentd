@@ -1,0 +1,148 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+
+(* Filesystem paths, XDG directories, and small file helpers. *)
+
+let getenv name = Sys.getenv_opt name
+let getenv_nonempty name = match Sys.getenv_opt name with Some "" | None -> None | Some v -> Some v
+
+let home () =
+  match getenv_nonempty "HOME" with
+  | Some h -> h
+  | None -> (try (Unix.getpwuid (Unix.getuid ())).Unix.pw_dir with _ -> "/")
+
+let xdg ~var ~fallback =
+  match getenv_nonempty var with Some v -> v | None -> Filename.concat (home ()) fallback
+
+let config_dir () = Filename.concat (xdg ~var:"XDG_CONFIG_HOME" ~fallback:".config") "agentd"
+let state_dir () = Filename.concat (xdg ~var:"XDG_STATE_HOME" ~fallback:".local/state") "agentd"
+
+let runtime_dir () =
+  match getenv_nonempty "XDG_RUNTIME_DIR" with
+  | Some dir -> Filename.concat dir "agentd"
+  | None -> Filename.concat (state_dir ()) "run"
+
+let config_file () = Filename.concat (config_dir ()) "config.json"
+
+let rec mkdir_p path =
+  if path = "" || path = "/" then ()
+  else if Sys.file_exists path then ()
+  else begin
+    mkdir_p (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let read_file path =
+  let ic = open_in_bin path in
+  Fun.protect
+    ~finally:(fun () -> close_in_noerr ic)
+    (fun () ->
+      let len = in_channel_length ic in
+      really_input_string ic len)
+
+let read_file_opt path = try Some (read_file path) with Sys_error _ | Unix.Unix_error _ -> None
+
+let write_file path content =
+  let oc = open_out_bin path in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr oc)
+    (fun () ->
+      output_string oc content;
+      flush oc)
+
+let write_file_atomic path content =
+  let dir = Filename.dirname path in
+  mkdir_p dir;
+  let tmp = Printf.sprintf "%s.tmp.%d" path (Unix.getpid ()) in
+  write_file tmp content;
+  (try Unix.rename tmp path
+   with e ->
+     (try Sys.remove tmp with _ -> ());
+     raise e)
+
+(* Resolve symlinks when possible, and normalize lexically otherwise. *)
+let canonical path =
+  let expanded = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
+  try Unix.realpath expanded with Unix.Unix_error _ -> expanded
+
+let normalize path =
+  let absolute = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
+  let parts = String.split_on_char '/' absolute in
+  let rec fold acc = function
+    | [] -> List.rev acc
+    | "" :: rest | "." :: rest -> fold acc rest
+    | ".." :: rest -> fold (match acc with [] -> [] | _ :: t -> t) rest
+    | part :: rest -> fold (part :: acc) rest
+  in
+  "/" ^ String.concat "/" (fold [] parts)
+
+let is_subpath ~root path =
+  let root = if String.length root > 1 && root.[String.length root - 1] = '/' then String.sub root 0 (String.length root - 1) else root in
+  path = root
+  || (String.length path > String.length root
+      && String.sub path 0 (String.length root) = root
+      && path.[String.length root] = '/')
+
+let expand_home path =
+  if path = "~" then home ()
+  else if String.length path >= 2 && path.[0] = '~' && path.[1] = '/' then
+    Filename.concat (home ()) (String.sub path 2 (String.length path - 2))
+  else path
+
+(* Resolve a user-supplied path against a working directory. *)
+let resolve ~cwd path =
+  let path = expand_home path in
+  if Filename.is_relative path then normalize (Filename.concat cwd path) else normalize path
+
+let display_path path =
+  let h = home () in
+  if path = h then "~"
+  else if String.length path > String.length h && String.sub path 0 (String.length h) = h && path.[String.length h] = '/'
+  then "~" ^ String.sub path (String.length h) (String.length path - String.length h)
+  else path
+
+let md5_hex s = Digest.to_hex (Digest.string s)
+
+let slug_of_path path =
+  let buf = Buffer.create (String.length path) in
+  String.iter
+    (fun c ->
+      if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '.'
+         || c = '_' || c = '-'
+      then Buffer.add_char buf c
+      else Buffer.add_char buf '-')
+    path;
+  let slug = Buffer.contents buf in
+  let slug = String.trim slug in
+  let slug = if String.length slug > 60 then String.sub slug 0 60 else slug in
+  let slug = if slug = "" then "root" else slug in
+  Printf.sprintf "%s-%s" slug (String.sub (md5_hex path) 0 8)
+
+let sessions_dir ~cwd = Filename.concat (Filename.concat (state_dir ()) "sessions") (slug_of_path cwd)
+
+let prune_old_files ~days dir =
+  let cutoff = Unix.gettimeofday () -. (float_of_int days *. 86400.) in
+  match (try Some (Sys.readdir dir) with Sys_error _ -> None) with
+  | None -> ()
+  | Some entries ->
+      Array.iter
+        (fun name ->
+          let path = Filename.concat dir name in
+          match (try Some (Unix.stat path) with Unix.Unix_error _ -> None) with
+          | Some st when st.Unix.st_mtime < cutoff -> (try Sys.remove path with _ -> ())
+          | _ -> ())
+        entries
+
+let which name =
+  let path = Option.value (getenv "PATH") ~default:"/usr/local/bin:/usr/bin:/bin" in
+  let rec search = function
+    | [] -> None
+    | dir :: rest ->
+        let candidate = Filename.concat dir name in
+        if Sys.file_exists candidate && not (Sys.is_directory candidate) then Some candidate
+        else search rest
+  in
+  search (String.split_on_char ':' path)
+
+let shell () =
+  if Sys.file_exists "/bin/bash" then "/bin/bash"
+  else match which "sh" with Some p -> p | None -> "/bin/sh"
