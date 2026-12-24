@@ -27,7 +27,21 @@ Core functionality
 - Automation: a `--json` record stream and newline-delimited JSON over
   Unix sockets for scripts, mail, and orchestrators.
 
-Design notes and deliberate omissions live in [docs/philosophy.md].
+Documentation
+-------------
+
+- [Documentation][site-docs] -- install, providers, sessions, tools, hooks, sandbox,
+  daemons, scripting, files, and environment.
+- [agentctl(1)][man-agentctl] and [agentd(1)][man-agentd] -- the manual pages, also
+  installed with the binaries (`man agentctl`, `man agentd`).
+- [Demos][site-demos] -- recorded terminal sessions: one-shot runs, the REPL, tools and
+  background tasks, hooks, and the mail front end.
+- Design notes and deliberate omissions live in [docs/philosophy.md].
+
+[site-docs]: https://phikal.github.io/agentd/docs.html
+[site-demos]: https://phikal.github.io/agentd/demos/index.html
+[man-agentctl]: https://phikal.github.io/agentd/man/agentctl.1.html
+[man-agentd]: https://phikal.github.io/agentd/man/agentd.1.html
 
 [OpenAI]: https://platform.openai.com/docs
 [Anthropic]: https://docs.anthropic.com/

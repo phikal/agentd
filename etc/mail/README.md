@@ -4,7 +4,8 @@
 agent to an ordinary email account. Mail sent to the agent's address becomes a prompt; the
 agent's final answer is mailed back, with `In-Reply-To` and `References` headers so an ordinary
 mail client shows the exchange as one thread. Each thread is one agentd session, so a follow-up
-reply continues the same conversation.
+reply continues the same conversation. A recorded dry run against a fake mail server is on the
+[mail demo page](https://phikal.github.io/agentd/demos/mail.html).
 
 ```text
 mail client ──SMTP──▶ mailbox ──IMAP──▶ agentd-mail ──agentctl do --json──▶ agentd ──▶ provider
