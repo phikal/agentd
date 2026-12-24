@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `agentctl do` now prints only the assistant's response by default. The provider banner,
+  usage statistics, queue and retry notices, and the resume/re-attach hints are shown only
+  with `--verbose`, on standard error; errors still go to standard error unconditionally.
+
 - Provider HTTP requests and model discovery now release their socket as soon as the request
   finishes instead of holding it for the daemon's lifetime. Long-running daemons no longer leak
   a file descriptor per request until they fail to open session files with "Too many open

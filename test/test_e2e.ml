@@ -61,12 +61,18 @@ let test_e2e_oneshot () =
       check (option string) "outcome" (Some "complete") (Jsonu.get_string "outcome" result_record);
       check (option string) "text" (Some "hello from mock") (Jsonu.get_string "text" result_record);
       check bool "session id present" true (Jsonu.get_string "session_id" result_record <> None);
-      (* Plain one-shot prints final answer on stdout and diagnostics on stderr. *)
+      (* Plain one-shot prints only the final answer on stdout; diagnostics are hidden
+         unless --verbose is given, in which case they go to stderr. *)
       let plain = agentctl t [ "do"; "--provider"; "mock"; "plain" ] [] in
       check int "plain exit 0" 0 (exit_code plain);
       check string "plain stdout" "hello from mock\n" plain.stdout;
-      check bool "plain stderr banner" true
-        (String.starts_with ~prefix:"agentctl: mock | mock" plain.stderr))
+      check bool "plain stderr has no diagnostics by default" true
+        (not (String.starts_with ~prefix:"agentctl: mock | mock" plain.stderr));
+      let verbose = agentctl t [ "do"; "--provider"; "mock"; "--verbose"; "plain" ] [] in
+      check int "verbose exit 0" 0 (exit_code verbose);
+      check string "verbose stdout" "hello from mock\n" verbose.stdout;
+      check bool "verbose stderr banner" true
+        (String.starts_with ~prefix:"agentctl: mock | mock" verbose.stderr))
 
 let test_e2e_tools () =
   let script =
@@ -209,10 +215,10 @@ let test_e2e_queue () =
       let io1, _out1, _err1, pid1 = spawn "one" [] "one" in
       check bool "first run creates a session" true (wait_for_session t);
       Unix.sleepf 0.2;
-      let io2, _out2, err2, pid2 = spawn "two" [ "--continue" ] "two" in
+      let io2, _out2, err2, pid2 = spawn "two" [ "--continue"; "--verbose" ] "two" in
       check bool "second run reports queued" true
         (wait_for_contents err2 "queued" (Unix.gettimeofday () +. 5.));
-      let io3, _out3, err3, pid3 = spawn "three" [ "--continue" ] "three" in
+      let io3, _out3, err3, pid3 = spawn "three" [ "--continue"; "--verbose" ] "three" in
       check bool "third run reports queued" true
         (wait_for_contents err3 "queued" (Unix.gettimeofday () +. 5.));
       Unix.kill pid3 Sys.sigint;

@@ -100,8 +100,11 @@ and otherwise color is only used when the output is a terminal.
 The REPL reads complete lines with a plain
 .Ql >\&
 prompt and never enters raw mode.
-The final assistant message goes to standard output; the provider banner, usage
-statistics, queue notices, errors, and resume hints go to standard error.
+The final assistant message goes to standard output.
+The provider banner, usage statistics, queue notices, retry notices, and the
+resume and re-attach hints go to standard error and are shown only with
+.Fl -verbose ;
+errors always go to standard error.
 Model output is printed as written (bold cyan when color is enabled); everything
 else is preceded by an annotation as described in
 .Sx OUTPUT ANNOTATIONS
@@ -174,9 +177,12 @@ with
 .Cm do ,
 this is the first argument after
 .Cm do .
+.It Fl v , Fl -verbose
+Show the diagnostics that are not part of the assistant's response on standard
+error.
 .It Fl h , Fl -help
 Show command help.
-.It Fl v , Fl -version
+.It Fl -version
 Show the version.
 .El
 .Sh RUNS, QUEUEING, AND RE-ATTACHMENT
@@ -204,8 +210,9 @@ session stays resumable.
 The exit status is 130 for a cancelled run.
 If the connection to the daemon is lost before the run finishes,
 .Nm
-reconnects and re-attaches automatically; the re-attach hint on standard error
-shows the explicit command.
+reconnects and re-attaches automatically; with
+.Fl -verbose ,
+the re-attach hint on standard error shows the explicit command.
 .Pp
 In
 .Fl -json
@@ -221,7 +228,9 @@ This is the default when no subcommand is given.
 .It Cm do Op Ar prompt ...
 Run a single prompt to completion and exit.
 The final assistant message goes to standard output; the provider banner,
-usage statistics, errors, and resume hints go to standard error.
+usage statistics, and resume hints go to standard error and are shown only
+with
+.Fl -verbose .
 With no positional prompt, standard input is read when piped or redirected.
 Options may be placed before or after
 .Cm do .
@@ -354,16 +363,15 @@ The run outcomes
 .Cm [interrupted]
 and
 .Cm [max_turns]
-and the error message of a failed run are written to standard error, like the
-other messages of
-.Nm :
-the provider banner, usage statistics, queue notices
+and the error message of a failed run are written to standard error.
+The provider banner, usage statistics, queue notices
 .Pq Ql agentctl: queued ,
 retry notices
 .Pq Ql retrying ,
-errors
-.Pq Ql error: Ar message ,
-and the resume and re-attach hints.
+and the resume and re-attach hints are also written to standard error, but only
+when
+.Fl -verbose
+is given.
 .Sh PROJECT CONTEXT
 Unless
 .Fl -raw
