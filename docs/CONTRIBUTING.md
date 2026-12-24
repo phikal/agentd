@@ -12,6 +12,9 @@ with isolated temporary XDG directories and the scripted mock provider. Keep cha
 add tests where the behavior lives. Record notable user-facing changes in `docs/CHANGELOG.md`
 under `[Unreleased]`.
 
+GitHub Actions runs `dune build`, `dune runtest`, and `python3 etc/mail/test_mail.py` on every
+push and pull request (`.github/workflows/ci.yml`).
+
 For manual checks, point the XDG variables at scratch directories so test sessions and daemons
 stay out of your own state:
 
