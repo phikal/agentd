@@ -35,22 +35,47 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout fetches by commit hash, which GitHub cannot resolve for a
+      # SHA-256 repository, so fetch by ref and abort (successfully) when none is available.
+      - id: checkout
+        name: Check out by ref (SHA-256 object format)
+        run: |
+          set -euo pipefail
+          ref="${GITHUB_REF:-}"
+          if [ -z "$ref" ]; then
+            echo "::notice::No git ref available; skipping checkout."
+            echo "checked_out=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git init --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          if ! git fetch --depth=1 origin "$ref"; then
+            echo "::notice::Ref $ref is not available on origin; skipping checkout."
+            echo "checked_out=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git checkout -f FETCH_HEAD
+          echo "checked_out=true" >> "$GITHUB_OUTPUT"
 
       - name: Install mandoc
+        if: steps.checkout.outputs.checked_out == 'true'
         run: sudo apt-get update && sudo apt-get install -y mandoc
 
       - name: Render the manual pages into a staging directory
+        if: steps.checkout.outputs.checked_out == 'true'
         run: |
           rm -rf "$RUNNER_TEMP/site"
           cp -R www "$RUNNER_TEMP/site"
           ./scripts/build-site.sh "$RUNNER_TEMP/site"
 
       - uses: actions/configure-pages@v5
+        if: steps.checkout.outputs.checked_out == 'true'
 
       - uses: actions/upload-pages-artifact@v3
+        if: steps.checkout.outputs.checked_out == 'true'
         with:
           path: ${{ runner.temp }}/site
 
       - id: deployment
+        if: steps.checkout.outputs.checked_out == 'true'
         uses: actions/deploy-pages@v4
