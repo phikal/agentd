@@ -277,13 +277,20 @@ let write_tool ctx args =
                       (if lines = 1 then "" else "s") bytes
                       (if bytes = 1 then "" else "s")
                   else
-                    let diff =
-                      Diff.unified ~old_path:shown ~new_path:shown ~old_text:old ~new_text:content
+                    let summary =
+                      Printf.sprintf "%d line%s, %d byte%s" lines
+                        (if lines = 1 then "" else "s")
+                        bytes
+                        (if bytes = 1 then "" else "s")
                     in
-                    if diff = "" then Printf.sprintf "wrote %s (unchanged)" shown
-                    else
-                      Printf.sprintf "wrote %s (%d line%s, %d byte%s)\n%s" shown lines
-                        (if lines = 1 then "" else "s") bytes (if bytes = 1 then "" else "s") diff))))
+                    match
+                      Diff.unified ~env:ctx.env ~old_path:shown ~new_path:shown ~old_text:old
+                        ~new_text:content
+                    with
+                    | Some "" -> Printf.sprintf "wrote %s (unchanged)" shown
+                    | Some diff -> Printf.sprintf "wrote %s (%s)\n%s" shown summary diff
+                    (* diff(1) unavailable: the summary line still reports the write. *)
+                    | None -> Printf.sprintf "wrote %s (%s)" shown summary))))
 
 let write_description =
   "Write a file, replacing it entirely (creating it if needed). Parent directories are created \
@@ -429,12 +436,14 @@ let edit_tool ctx args =
                         | Some e -> e
                         | None ->
                             let shown = display_tool_path ctx path in
-                            let diff =
-                              Diff.unified ~old_path:shown ~new_path:shown ~old_text:old
-                                ~new_text:updated
-                            in
-                            if diff = "" then Printf.sprintf "edited %s (no change)" shown
-                            else Printf.sprintf "edited %s\n%s" shown diff)))))
+                            (match
+                               Diff.unified ~env:ctx.env ~old_path:shown ~new_path:shown
+                                 ~old_text:old ~new_text:updated
+                             with
+                            | Some "" -> Printf.sprintf "edited %s (no change)" shown
+                            | Some diff -> Printf.sprintf "edited %s\n%s" shown diff
+                            (* diff(1) unavailable: the file was still edited. *)
+                            | None -> Printf.sprintf "edited %s" shown))))))
 
 let edit_description =
   "Replace exact strings in a file: one with `old_string` and `new_string`, or several with \

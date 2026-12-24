@@ -60,9 +60,13 @@ requests use `Types.context_window` starting at the newest `compact_seed`.
 - Use plain `Stdlib` buffering and `Eio` for concurrency; never block the daemon event loop in a
   way that prevents other clients from being served.
 - Keep user output strictly line-oriented: complete plain text lines, no cursor movement or raw
-  terminal mode. One-shot, `--json`, and non-TTY output stays free of escape sequences; only the
-  interactive REPL attached to a terminal may emit SGR color attributes and the completion bell,
-  controlled by `ui.color` and `ui.bell` (see `lib/style.ml`).
+  terminal mode. One-shot and `--json` output stays free of escape sequences; only the
+  interactive REPL may emit SGR color attributes and the completion bell, controlled by
+  `ui.color` and `ui.bell` (see `lib/style.ml`).
+- Use the standard tools and conventions instead of writing our own: `write` and `edit` get
+  their unified diffs from `diff(1)` (`lib/diff.ml`), and color follows the `NO_COLOR`,
+  `CLICOLOR`, `CLICOLOR_FORCE`, `FORCE_COLOR`, and `TERM` environment variables rather than a
+  policy of our own.
 - Configuration and environment variables use the `AGENTD_` prefix; provider credential variables
   keep their upstream names (`OPENAI_API_KEY`, etc.).
 - Record notable user-facing changes in `docs/CHANGELOG.md` under `[Unreleased]`.

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- `write` and `edit` now report their unified diff straight from `diff(1)` instead of a small
+  hand-written diff of our own, so the hunks and context lines are the real thing; when `diff`
+  is not on `PATH` the tools fall back to their summary line and the edit still happens.
+- Interactive color now follows the environment variables that exist for the purpose instead of
+  our own detection: `NO_COLOR` (any non-empty value), `CLICOLOR=0`, and `TERM=dumb` disable
+  color, `CLICOLOR_FORCE` and `FORCE_COLOR` enable it even off a terminal, and otherwise it
+  follows the terminal. `NO_COLOR` wins over the force variables; an explicit `ui.color=always`
+  or `never` wins over the environment. One-shot and `--json` output still never produces escape
+  sequences.
+
 - Daemons report a wire-protocol generation from `hello` and `status` (also shown by
   `agentctl daemon status`), and `agentctl` checks it on every connection. A daemon outlives the
   binary that spawned it, so a rebuilt `agentctl` could meet one that had never heard of the
@@ -14,8 +24,8 @@
   assistant text is bold cyan, tool calls and results are dimmed, task updates and warnings are
   yellow, errors are red, and a terminal bell rings when a prompt finishes (not when cancelled).
   One-shot, `--json`, and piped output remain free of escape sequences. Control it with
-  `ui.color` (`AGENTD_UI_COLOR`: `auto` default, `always`, or `never`; `NO_COLOR` and
-  `TERM=dumb` disable color) and `ui.bell` (`AGENTD_UI_BELL`).
+  `ui.color` (`AGENTD_UI_COLOR`: `auto` default, `always`, or `never`) and `ui.bell`
+  (`AGENTD_UI_BELL`).
 - Ctrl-C now interrupts the current run without discarding its progress: daemons spawned by
   `agentctl` start in their own session, so the terminal's SIGINT cancels the run instead of
   stopping the daemon and breaking the session. Interrupted turns always record an interrupted

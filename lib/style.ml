@@ -4,27 +4,41 @@
 
    Everything the daemon serves, session files, one-shot runs, --json output, and piped output
    stay plain text. SGR color attributes and the BEL character are emitted only by the
-   interactive REPL when it is attached to a terminal: [ui.color] selects auto (default: a TTY
-   with a capable TERM and no NO_COLOR), always, or never, and [ui.bell] controls the completion
-   bell. Only whole-line color attributes are used — never cursor movement, carriage returns, or
-   raw terminal mode — so output remains line-oriented. *)
+   interactive REPL, and whether color is used at all is left to the environment variables that
+   exist for the purpose instead of a policy of our own: NO_COLOR (set to anything non-empty),
+   CLICOLOR=0, and TERM=dumb turn it off, CLICOLOR_FORCE and FORCE_COLOR turn it on even when
+   output is not a terminal, and otherwise it follows the terminal. [ui.color] (always or
+   never) overrides that decision, and [ui.bell] controls the completion bell. Only whole-line
+   color attributes are used — never cursor movement, carriage returns, or raw terminal mode —
+   so output remains line-oriented. *)
 
 type t = { color : bool; bell : bool }
 
 let disabled = { color = false; bell = false }
 
-let color_enabled ~setting ~is_tty ~term ~no_color =
+(* [env name] is the value of an environment variable, or [None] when it is unset or empty. *)
+let color_enabled ~setting ~is_tty ~env =
   match String.lowercase_ascii (String.trim setting) with
   | "always" | "yes" | "true" | "on" | "1" -> true
   | "never" | "no" | "false" | "off" | "0" -> false
-  | _ -> is_tty && term <> Some "dumb" && no_color = None
+  | _ -> (
+      match env "NO_COLOR" with
+      | Some _ -> false
+      | None -> (
+          match (env "CLICOLOR_FORCE", env "FORCE_COLOR") with
+          | Some value, _ when value <> "0" -> true
+          | _, Some value when value <> "0" -> true
+          | _ ->
+              if env "CLICOLOR" = Some "0" then false
+              else if env "TERM" = Some "dumb" then false
+              else is_tty))
 
 let for_interactive (cfg : Config.t) =
   let setting = Config.string cfg "ui.color" in
-  let term = Sys.getenv_opt "TERM" in
   let color =
-    color_enabled ~setting ~is_tty:(Unix.isatty Unix.stdout || Unix.isatty Unix.stderr) ~term
-      ~no_color:(Paths.getenv_nonempty "NO_COLOR")
+    color_enabled ~setting
+      ~is_tty:(Unix.isatty Unix.stdout || Unix.isatty Unix.stderr)
+      ~env:Paths.getenv_nonempty
   in
   let bell =
     Config.bool cfg "ui.bell" && (Unix.isatty Unix.stdout || Unix.isatty Unix.stderr)
