@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agentd demos: hooks</title>
+<link rel="home" href="../index.html">
+<link rel="up" href="index.html">
+<link rel="prev" href="tasks.html">
+<link rel="next" href="mail.html">
 </head>
 <body>
 
@@ -11,7 +15,7 @@
 <nav>
 <a href="../index.html">agentd</a> |
 <a href="../docs.html">documentation</a> |
-<a href="index.html">demos</a>: <b>hooks</b> |
+<a href="index.html">demos</a>: <strong>hooks</strong> |
 <a href="../man/index.html">manual pages</a> |
 <a href="https://github.com/phikal/agentd">source</a>
 </nav>
@@ -23,15 +27,15 @@
 
 <p>
 Hooks are executable files named after lifecycle events, found in
-<tt>~/.config/agentd/hooks/&lt;name&gt;</tt> and <tt>.agentd/hooks/&lt;name&gt;</tt>. They
+<code>~/.config/agentd/hooks/&lt;name&gt;</code> and <code>.agentd/hooks/&lt;name&gt;</code>. They
 read one line of JSON on stdin and get the hook name, session id, and working directory as
-<tt>argv[1]</tt>, <tt>argv[2]</tt>, and <tt>argv[3]</tt>; a nonzero exit from a
-<tt>before-*</tt> hook blocks the prompt or tool call.
+<code>argv[1]</code>, <code>argv[2]</code>, and <code>argv[3]</code>; a nonzero exit from a
+<code>before-*</code> hook blocks the prompt or tool call.
 </p>
 
 <h2>Two project hooks</h2>
 
-<p><tt>.agentd/hooks/before-prompt</tt> -- logs the payload and refuses prompts that deploy
+<p><code>.agentd/hooks/before-prompt</code> -- logs the payload and refuses prompts that deploy
 to production:</p>
 
 <pre>
@@ -47,7 +51,7 @@ esac
 exit 0
 </pre>
 
-<p><tt>.agentd/hooks/after-prompt</tt> -- notified when a run finishes:</p>
+<p><code>.agentd/hooks/after-prompt</code> -- notified when a run finishes:</p>
 
 <pre>
 #!/bin/sh
@@ -83,22 +87,22 @@ after-prompt: outcome=complete session=b1c56a85-3f2f-4d65-b1e7-afb5910f2e43
 
 <ul>
 <li>The blocked prompt exited 1 with the hook's message and nothing was recorded: no
-    session id appears in the first <tt>before-prompt</tt> payload, and no
-    <tt>after-prompt</tt> ran for it.</li>
-<li>The second prompt went through, ran one turn, and its <tt>after-prompt</tt> hook saw
-    <tt>AGENTD_OUTCOME=complete</tt> and the session id in its environment.</li>
-<li>The payload carries the run's selection (<tt>provider</tt>, <tt>model</tt>,
-    <tt>effort</tt>, <tt>preset</tt>) next to the event fields, so a hook can route or veto
+    session id appears in the first <code>before-prompt</code> payload, and no
+    <code>after-prompt</code> ran for it.</li>
+<li>The second prompt went through, ran one turn, and its <code>after-prompt</code> hook saw
+    <code>AGENTD_OUTCOME=complete</code> and the session id in its environment.</li>
+<li>The payload carries the run's selection (<code>provider</code>, <code>model</code>,
+    <code>effort</code>, <code>preset</code>) next to the event fields, so a hook can route or veto
     by model as well as by text.</li>
 </ul>
 
 <p>
-The four hooks are <tt>before-prompt</tt>, <tt>after-prompt</tt>, <tt>before-tool</tt>,
-and <tt>after-tool</tt>. Global hooks run before project hooks, and project hooks run from
-the Git repository root down to the session working directory. A <tt>before-tool</tt> hook
-that exits nonzero blocks the tool call and returns its message to the model; <tt>after-*</tt>
-hooks all run and their exit status is ignored. Each hook gets <tt>hooks.timeout</tt> (30
-seconds by default, process group killed on expiry), and <tt>AGENTD_NO_HOOKS=1</tt> turns
+The four hooks are <code>before-prompt</code>, <code>after-prompt</code>, <code>before-tool</code>,
+and <code>after-tool</code>. Global hooks run before project hooks, and project hooks run from
+the Git repository root down to the session working directory. A <code>before-tool</code> hook
+that exits nonzero blocks the tool call and returns its message to the model; <code>after-*</code>
+hooks all run and their exit status is ignored. Each hook gets <code>hooks.timeout</code> (30
+seconds by default, process group killed on expiry), and <code>AGENTD_NO_HOOKS=1</code> turns
 them off.
 </p>
 

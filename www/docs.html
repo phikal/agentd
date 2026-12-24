@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agentd documentation</title>
+<link rel="home" href="index.html">
 </head>
 <body>
 
 <header>
 <nav>
 <a href="index.html">agentd</a> |
-<b>documentation</b> |
+<strong>documentation</strong> |
 <a href="demos/index.html">demos</a> |
 <a href="man/index.html">manual pages</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -47,9 +48,9 @@ presets, and sandbox.
 <h2 id="install">Install</h2>
 
 <p>
-Dependencies: OCaml 5, dune, and opam. <tt>make</tt> installs the opam dependencies itself,
-creating a local switch in <tt>./_opam</tt> when none is selected. OCaml 5 and the libraries
-pinned in <tt>agentd.opam</tt> are the whole dependency set: no C code, no second language.
+Dependencies: OCaml 5, dune, and opam. <code>make</code> installs the opam dependencies itself,
+creating a local switch in <code>./_opam</code> when none is selected. OCaml 5 and the libraries
+pinned in <code>agentd.opam</code> are the whole dependency set: no C code, no second language.
 </p>
 
 <pre>
@@ -60,18 +61,18 @@ pinned in <tt>agentd.opam</tt> are the whole dependency set: no C code, no secon
 </pre>
 
 <p>
-The binaries are <tt>agentd</tt> and <tt>agentctl</tt>; the manual pages are installed with
-them. There is no service to enable: <tt>agentctl</tt> starts the daemon it needs.
+The binaries are <code>agentd</code> and <code>agentctl</code>; the manual pages are installed with
+them. There is no service to enable: <code>agentctl</code> starts the daemon it needs.
 </p>
 
 <h2 id="provider">Configure a provider</h2>
 
 <p>
 Credentials are read by the daemon, so they belong in the environment the daemon starts in.
-The built-in providers are <tt>openai</tt>, <tt>anthropic</tt>, <tt>openrouter</tt>,
-<tt>opencode-zen</tt>, <tt>opencode-go</tt>, <tt>deepseek</tt>, <tt>llamacpp</tt>,
-<tt>ollama</tt>, <tt>openai-compatible</tt>, <tt>anthropic-compatible</tt>, and
-<tt>mock</tt>.
+The built-in providers are <code>openai</code>, <code>anthropic</code>, <code>openrouter</code>,
+<code>opencode-zen</code>, <code>opencode-go</code>, <code>deepseek</code>, <code>llamacpp</code>,
+<code>ollama</code>, <code>openai-compatible</code>, <code>anthropic-compatible</code>, and
+<code>mock</code>.
 </p>
 
 <pre>
@@ -82,8 +83,8 @@ The built-in providers are <tt>openai</tt>, <tt>anthropic</tt>, <tt>openrouter</
 </pre>
 
 <p>
-Anything else is a <tt>providers.&lt;id&gt;</tt> block in
-<tt>~/.config/agentd/config.json</tt>; a block with a built-in id overlays that provider:
+Anything else is a <code>providers.&lt;id&gt;</code> block in
+<code>~/.config/agentd/config.json</code>; a block with a built-in id overlays that provider:
 </p>
 
 <pre>
@@ -102,12 +103,12 @@ Anything else is a <tt>providers.&lt;id&gt;</tt> block in
 </pre>
 
 <p>
-Fields are <tt>type</tt> (<tt>openai</tt> or <tt>anthropic</tt>), <tt>base_url</tt>,
-<tt>display_name</tt>, <tt>api_key_env</tt>, <tt>default_model</tt>, <tt>headers</tt>,
-<tt>extra_body</tt>, <tt>context_limit</tt>, <tt>max_tokens</tt>, and <tt>port</tt> for
-<tt>llamacpp</tt> and <tt>ollama</tt>. With no model selected, the daemon infers one from
-the provider's <tt>/models</tt> listing, and remembers it for the run.
-<tt>/provider</tt> in the REPL lists the configured providers and whether their
+Fields are <code>type</code> (<code>openai</code> or <code>anthropic</code>), <code>base_url</code>,
+<code>display_name</code>, <code>api_key_env</code>, <code>default_model</code>, <code>headers</code>,
+<code>extra_body</code>, <code>context_limit</code>, <code>max_tokens</code>, and <code>port</code> for
+<code>llamacpp</code> and <code>ollama</code>. With no model selected, the daemon infers one from
+the provider's <code>/models</code> listing, and remembers it for the run.
+<code>/provider</code> in the REPL lists the configured providers and whether their
 credentials are present.
 </p>
 
@@ -129,30 +130,30 @@ Everything else is a variation on those two.
 
 <p>
 The first positional argument is a subcommand
-(<tt>shell</tt>, <tt>do</tt>, <tt>attach</tt>, <tt>daemon</tt>, <tt>stop</tt>, or
-<tt>kill</tt>); with none, <tt>shell</tt> is used. Options may appear before or after
-<tt>do</tt>. Piped or redirected input is appended after positional prompt arguments as
+(<code>shell</code>, <code>do</code>, <code>attach</code>, <code>daemon</code>, <code>stop</code>, or
+<code>kill</code>); with none, <code>shell</code> is used. Options may appear before or after
+<code>do</code>. Piped or redirected input is appended after positional prompt arguments as
 context; with no arguments, that input becomes the prompt.
 </p>
 
 <p>
 Output is strictly line-oriented: complete plain-text lines, no cursor movement, no raw
-terminal mode. One-shot and <tt>--json</tt> output never contain escape sequences; only the
+terminal mode. One-shot and <code>--json</code> output never contain escape sequences; only the
 interactive REPL may color its output, ring the completion bell, and send an OSC 9
-job-finished notification (<tt>ui.color</tt>, <tt>ui.bell</tt>, <tt>ui.notify</tt>).
+job-finished notification (<code>ui.color</code>, <code>ui.bell</code>, <code>ui.notify</code>).
 Notifications are sent only on terminals known to support OSC 9 (iTerm2, WezTerm, and kitty)
-unless <tt>ui.notify=on</tt>. With the default <tt>ui.color=auto</tt> the
-environment decides: <tt>NO_COLOR</tt>, <tt>CLICOLOR=0</tt>, and <tt>TERM=dumb</tt> disable
-color, <tt>CLICOLOR_FORCE</tt> and <tt>FORCE_COLOR</tt> enable it even off a terminal, and
+unless <code>ui.notify=on</code>. With the default <code>ui.color=auto</code> the
+environment decides: <code>NO_COLOR</code>, <code>CLICOLOR=0</code>, and <code>TERM=dumb</code> disable
+color, <code>CLICOLOR_FORCE</code> and <code>FORCE_COLOR</code> enable it even off a terminal, and
 otherwise it follows the terminal. The final assistant message goes to stdout; the provider
 banner, usage, queue notices, errors, and resume hints go to stderr.
 </p>
 
 <p>
-Useful flags: <tt>--provider</tt>, <tt>--model</tt>, <tt>--effort</tt>,
-<tt>--preset</tt>, <tt>--raw</tt> (send only the prompt: no system prompt, context, or
-tools), <tt>--bare</tt> (keep the base prompt and tools, skip <tt>AGENTS.md</tt> and
-skills), <tt>--no-session</tt>.
+Useful flags: <code>--provider</code>, <code>--model</code>, <code>--effort</code>,
+<code>--preset</code>, <code>--raw</code> (send only the prompt: no system prompt, context, or
+tools), <code>--bare</code> (keep the base prompt and tools, skip <code>AGENTS.md</code> and
+skills), <code>--no-session</code>.
 </p>
 
 <p>REPL commands:</p>
@@ -176,7 +177,7 @@ skills), <tt>--no-session</tt>.
 
 <p>
 Every conversation is recorded as a JSONL file under
-<tt>$XDG_STATE_HOME/agentd/sessions/</tt>, grouped by encoded working directory. Resume a
+<code>$XDG_STATE_HOME/agentd/sessions/</code>, grouped by encoded working directory. Resume a
 session by id or unique prefix, or continue the most recent one for the current directory:
 </p>
 
@@ -191,55 +192,55 @@ session by id or unique prefix, or continue the most recent one for the current 
 Provider, model, and effort resolve field by field from, highest first: explicit flags, the
 requested preset, the resumed session's recorded selection, environment and config
 settings, then the config preset. So resuming keeps the model the session was using unless
-you say otherwise. Sessions older than <tt>session_retention_days</tt> (30 by default) are
-pruned; <tt>--no-session</tt> and <tt>no_session</tt> turn recording off.
+you say otherwise. Sessions older than <code>session_retention_days</code> (30 by default) are
+pruned; <code>--no-session</code> and <code>no_session</code> turn recording off.
 </p>
 
 <p>
 When context grows near the window, older turns are compacted automatically
-(<tt>compact.auto</tt>, <tt>compact.threshold</tt> at 85%, <tt>context_limit</tt> at
-128000 tokens), or on demand with <tt>/compact [focus]</tt>.
+(<code>compact.auto</code>, <code>compact.threshold</code> at 85%, <code>context_limit</code> at
+128000 tokens), or on demand with <code>/compact [focus]</code>.
 </p>
 
 <h2 id="tools">Tools and background tasks</h2>
 
 <p>
-The model can call <tt>read</tt>, <tt>edit</tt>, <tt>write</tt>, <tt>bash</tt>, and
-<tt>task_wait</tt>. File tools resolve relative paths against the session directory; when
+The model can call <code>read</code>, <code>edit</code>, <code>write</code>, <code>bash</code>, and
+<code>task_wait</code>. File tools resolve relative paths against the session directory; when
 another daemon owns the target path, the serving daemon forwards the call to that daemon
-instead of touching the file itself. <tt>write</tt> and <tt>edit</tt> report the change as a
-unified diff produced by <tt>diff(1)</tt>; without <tt>diff</tt> on <tt>PATH</tt> they return
+instead of touching the file itself. <code>write</code> and <code>edit</code> report the change as a
+unified diff produced by <code>diff(1)</code>; without <code>diff</code> on <code>PATH</code> they return
 the summary line alone and the file is still edited.
 </p>
 
 <p>
-<tt>bash</tt> runs commands in the session directory with combined stdout and stderr. A
-command that outlives its timeout (2 minutes by default, <tt>bash.timeout</tt>) is not
+<code>bash</code> runs commands in the session directory with combined stdout and stderr. A
+command that outlives its timeout (2 minutes by default, <code>bash.timeout</code>) is not
 killed: it detaches into a background task that keeps running, and the model collects it
-with <tt>task_wait</tt> or from the REPL with <tt>/tasks</tt>. Tasks are bound to the
-session that started them, and <tt>no_tasks</tt> turns the whole mechanism off.
+with <code>task_wait</code> or from the REPL with <code>/tasks</code>. Tasks are bound to the
+session that started them, and <code>no_tasks</code> turns the whole mechanism off.
 </p>
 
 <p>
-Tool output returned to the model is capped (<tt>tool_output_cap</tt>, 50k by default),
+Tool output returned to the model is capped (<code>tool_output_cap</code>, 50k by default),
 keeping the head and tail with a note about the omitted middle. Git commits created through
-<tt>bash</tt> are authored by the agent (<tt>git.author_name</tt>,
-<tt>git.author_email</tt>) while the repository's configured user stays the committer.
+<code>bash</code> are authored by the agent (<code>git.author_name</code>,
+<code>git.author_email</code>) while the repository's configured user stays the committer.
 </p>
 
 <p>
-There are no permission prompts: <tt>agentd</tt> is not a security boundary, and the base
+There are no permission prompts: <code>agentd</code> is not a security boundary, and the base
 prompt tells the model to preserve existing work and ask before destructive actions. Use
-the sandbox below as a guardrail, <tt>max_turns</tt> to bound unattended runs, and a
+the sandbox below as a guardrail, <code>max_turns</code> to bound unattended runs, and a
 container or VM for untrusted input.
 </p>
 
 <h2 id="context">Project context: AGENTS.md and skills</h2>
 
 <p>
-Unless <tt>--raw</tt> is used, the model receives the base system prompt, an Environment
+Unless <code>--raw</code> is used, the model receives the base system prompt, an Environment
 section (working directory, home, OS, shell, model, Git root, available command-line
-tools), discovered <tt>AGENTS.md</tt> instructions and skill descriptions, and the tools.
+tools), discovered <code>AGENTS.md</code> instructions and skill descriptions, and the tools.
 </p>
 
 <pre>
@@ -251,18 +252,18 @@ tools), discovered <tt>AGENTS.md</tt> instructions and skill descriptions, and t
 </pre>
 
 <p>
-Nearer directories shadow wider ones, and only the YAML <tt>name</tt> and
-<tt>description</tt> front matter fields are shown to the model. <tt>no_agents_md</tt>,
-<tt>no_skills</tt>, and <tt>no_env</tt> switch the sections off.
+Nearer directories shadow wider ones, and only the YAML <code>name</code> and
+<code>description</code> front matter fields are shown to the model. <code>no_agents_md</code>,
+<code>no_skills</code>, and <code>no_env</code> switch the sections off.
 </p>
 
 <h2 id="hooks">Hooks</h2>
 
 <p>
-Like Git hooks, <tt>agentd</tt> runs executable files named after lifecycle events:
-<tt>before-prompt</tt>, <tt>after-prompt</tt>, <tt>before-tool</tt>, and
-<tt>after-tool</tt>. Global hooks live in <tt>$XDG_CONFIG_HOME/agentd/hooks/</tt> and run
-first, then project hooks in <tt>.agentd/hooks/</tt> from the Git root down to the working
+Like Git hooks, <code>agentd</code> runs executable files named after lifecycle events:
+<code>before-prompt</code>, <code>after-prompt</code>, <code>before-tool</code>, and
+<code>after-tool</code>. Global hooks live in <code>$XDG_CONFIG_HOME/agentd/hooks/</code> and run
+first, then project hooks in <code>.agentd/hooks/</code> from the Git root down to the working
 directory. Only executable regular files are considered.
 </p>
 
@@ -275,32 +276,32 @@ directory. Only executable regular files are considered.
 
 <p>
 Each hook gets the hook name, session id, and working directory as
-<tt>argv[1]</tt>, <tt>argv[2]</tt>, <tt>argv[3]</tt>, and one line of JSON on stdin with
-<tt>hook</tt>, <tt>cwd</tt>, <tt>session_id</tt>, <tt>provider</tt>, <tt>model</tt>,
-<tt>effort</tt>, <tt>preset</tt>, plus event fields: <tt>prompt</tt> and
-<tt>resumed</tt>; <tt>outcome</tt>, <tt>text</tt>, <tt>error</tt>, <tt>turns</tt>,
-<tt>elapsed_ms</tt>, <tt>cost</tt>, <tt>usage</tt>, <tt>context_tokens</tt>; and, for tool
-hooks, <tt>tool</tt> (<tt>call_id</tt>, <tt>tool_name</tt>, parsed <tt>arguments</tt>) and
-<tt>output</tt>. The environment also carries <tt>AGENTD_HOOK</tt>, <tt>AGENTD_CWD</tt>,
-<tt>AGENTD_SESSION_ID</tt>, <tt>AGENTD_PROVIDER</tt>, <tt>AGENTD_MODEL</tt>,
-<tt>AGENTD_EFFORT</tt>, <tt>AGENTD_PRESET</tt>, and <tt>AGENTD_OUTCOME</tt> or
-<tt>AGENTD_TOOL</tt> where they apply.
+<code>argv[1]</code>, <code>argv[2]</code>, <code>argv[3]</code>, and one line of JSON on stdin with
+<code>hook</code>, <code>cwd</code>, <code>session_id</code>, <code>provider</code>, <code>model</code>,
+<code>effort</code>, <code>preset</code>, plus event fields: <code>prompt</code> and
+<code>resumed</code>; <code>outcome</code>, <code>text</code>, <code>error</code>, <code>turns</code>,
+<code>elapsed_ms</code>, <code>cost</code>, <code>usage</code>, <code>context_tokens</code>; and, for tool
+hooks, <code>tool</code> (<code>call_id</code>, <code>tool_name</code>, parsed <code>arguments</code>) and
+<code>output</code>. The environment also carries <code>AGENTD_HOOK</code>, <code>AGENTD_CWD</code>,
+<code>AGENTD_SESSION_ID</code>, <code>AGENTD_PROVIDER</code>, <code>AGENTD_MODEL</code>,
+<code>AGENTD_EFFORT</code>, <code>AGENTD_PRESET</code>, and <code>AGENTD_OUTCOME</code> or
+<code>AGENTD_TOOL</code> where they apply.
 </p>
 
 <p>
-A nonzero exit from a <tt>before-*</tt> hook blocks the prompt or tool call and returns the
-hook's message; <tt>after-*</tt> hooks all run and their exit status is ignored. Each hook
-gets <tt>hooks.timeout</tt> (30 seconds by default), and <tt>no_hooks</tt>
-(<tt>AGENTD_NO_HOOKS=1</tt>) disables them.
+A nonzero exit from a <code>before-*</code> hook blocks the prompt or tool call and returns the
+hook's message; <code>after-*</code> hooks all run and their exit status is ignored. Each hook
+gets <code>hooks.timeout</code> (30 seconds by default), and <code>no_hooks</code>
+(<code>AGENTD_NO_HOOKS=1</code>) disables them.
 </p>
 
 <h2 id="sandbox">Sandbox</h2>
 
 <p>
-Where <tt>bwrap</tt> is available, <tt>bash</tt> commands and background tasks run under
-bubblewrap with the rest of the filesystem read-only, and the native <tt>write</tt> and
-<tt>edit</tt> tools refuse paths outside the session directory. The session directory,
-<tt>/tmp</tt>, and any directories named by <tt>sandbox.writable</tt> stay writable. The
+Where <code>bwrap</code> is available, <code>bash</code> commands and background tasks run under
+bubblewrap with the rest of the filesystem read-only, and the native <code>write</code> and
+<code>edit</code> tools refuse paths outside the session directory. The session directory,
+<code>/tmp</code>, and any directories named by <code>sandbox.writable</code> stay writable. The
 daemon, its provider connections, hooks, and client/daemon sockets are not sandboxed, so
 communication keeps working.
 </p>
@@ -312,21 +313,21 @@ communication keeps working.
 </pre>
 
 <p>
-Environment overrides are <tt>AGENTD_SANDBOX</tt>, <tt>AGENTD_SANDBOX_BWRAP</tt>, and
-<tt>AGENTD_SANDBOX_WRITABLE</tt>. The daemon resolves the setting, so restart a daemon after
-changing an environment variable; a <tt>config.json</tt> change is picked up without restarting.
+Environment overrides are <code>AGENTD_SANDBOX</code>, <code>AGENTD_SANDBOX_BWRAP</code>, and
+<code>AGENTD_SANDBOX_WRITABLE</code>. The daemon resolves the setting, so restart a daemon after
+changing an environment variable; a <code>config.json</code> change is picked up without restarting.
 </p>
 
 <h2 id="config">Configuration and presets</h2>
 
 <p>
-Settings live in <tt>~/.config/agentd/config.json</tt> (or
-<tt>$XDG_CONFIG_HOME/agentd/config.json</tt>), are overridden by <tt>AGENTD_</tt>
+Settings live in <code>~/.config/agentd/config.json</code> (or
+<code>$XDG_CONFIG_HOME/agentd/config.json</code>), are overridden by <code>AGENTD_</code>
 environment variables, and are overridden by CLI and REPL flags. Dotted keys work nested
-(<tt>{"compact":{"threshold":80}}</tt>) or flat
-(<tt>{"compact.threshold":80}</tt>); durations accept <tt>ms</tt>, <tt>s</tt>, <tt>m</tt>,
-<tt>h</tt>; sizes accept <tt>k</tt> and <tt>m</tt>; booleans accept <tt>1/0</tt>,
-<tt>true/false</tt>, <tt>yes/no</tt>, <tt>on/off</tt>.
+(<code>{"compact":{"threshold":80}}</code>) or flat
+(<code>{"compact.threshold":80}</code>); durations accept <code>ms</code>, <code>s</code>, <code>m</code>,
+<code>h</code>; sizes accept <code>k</code> and <code>m</code>; booleans accept <code>1/0</code>,
+<code>true/false</code>, <code>yes/no</code>, <code>on/off</code>.
 </p>
 
 <pre>
@@ -344,10 +345,10 @@ environment variables, and are overridden by CLI and REPL flags. Dotted keys wor
 
 <p>
 A preset names a favorite provider, model, and effort selection and can also override
-<tt>system_prompt</tt> and <tt>system_prompt_append</tt>. A first positional argument
-naming a preset is treated as <tt>--preset</tt>, so <tt>agentctl fast "quick question"</tt>
-and <tt>/preset fast</tt> both work. <tt>/config</tt> shows resolved settings;
-<tt>/config key</tt> shows one. The full setting list, with environment names and defaults,
+<code>system_prompt</code> and <code>system_prompt_append</code>. A first positional argument
+naming a preset is treated as <code>--preset</code>, so <code>agentctl fast "quick question"</code>
+and <code>/preset fast</code> both work. <code>/config</code> shows resolved settings;
+<code>/config key</code> shows one. The full setting list, with environment names and defaults,
 is in <a href="man/agentd.1.html#CONFIGURATION">agentd(1)</a>.
 </p>
 
@@ -355,7 +356,7 @@ is in <a href="man/agentd.1.html#CONFIGURATION">agentd(1)</a>.
 
 <p>
 A daemon owns one directory tree: every session, provider stream, tool execution, and
-background task for that tree. <tt>agentctl</tt> talks to the daemon with the longest root
+background task for that tree. <code>agentctl</code> talks to the daemon with the longest root
 matching its working directory, and starts one at the Git repository root (or the working
 directory outside Git) when none owns it.
 </p>
@@ -371,8 +372,8 @@ directory outside Git) when none owns it.
 
 <p>
 Roots may nest: a daemon inside another's tree owns its own subtree, and the nearest
-ancestor daemon hears <tt>child_started</tt> and <tt>child_stopped</tt> notifications.
-Registry entries and sockets live in <tt>$XDG_RUNTIME_DIR/agentd/</tt>; duplicate live
+ancestor daemon hears <code>child_started</code> and <code>child_stopped</code> notifications.
+Registry entries and sockets live in <code>$XDG_RUNTIME_DIR/agentd/</code>; duplicate live
 owners of the same root are refused and stale entries are cleaned. Daemons report a wire
 protocol generation, and a client replaces a daemon left over from an older build instead
 of failing on methods it has never heard of.
@@ -400,14 +401,14 @@ incomplete outcome, and 2 for a command-line usage error.
 <h2 id="scripting">Scripting and automation</h2>
 
 <p>
-<tt>agentctl --json</tt> turns stdout into a JSONL stream framed by two records: a leading
-<tt>type=session</tt> record with the session header fields, the records the run appends as
-they are written (<tt>user</tt>, <tt>assistant</tt>, <tt>tool_call</tt>,
-<tt>tool_result</tt>, <tt>turn_usage</tt>, <tt>turn_boundary</tt>), and a closing
-<tt>type=result</tt> record with <tt>outcome</tt> (<tt>complete</tt>, <tt>error</tt>,
-<tt>interrupted</tt>, or <tt>max_turns</tt>), <tt>text</tt>, <tt>error</tt>,
-<tt>turns</tt>, <tt>elapsed_ms</tt>, <tt>context_tokens</tt>, <tt>cost</tt>,
-<tt>session_id</tt>, and <tt>run_id</tt>. Errors and warnings stay on stderr in both
+<code>agentctl --json</code> turns stdout into a JSONL stream framed by two records: a leading
+<code>type=session</code> record with the session header fields, the records the run appends as
+they are written (<code>user</code>, <code>assistant</code>, <code>tool_call</code>,
+<code>tool_result</code>, <code>turn_usage</code>, <code>turn_boundary</code>), and a closing
+<code>type=result</code> record with <code>outcome</code> (<code>complete</code>, <code>error</code>,
+<code>interrupted</code>, or <code>max_turns</code>), <code>text</code>, <code>error</code>,
+<code>turns</code>, <code>elapsed_ms</code>, <code>context_tokens</code>, <code>cost</code>,
+<code>session_id</code>, and <code>run_id</code>. Errors and warnings stay on stderr in both
 modes.
 </p>
 
@@ -422,9 +423,9 @@ modes.
 <p>
 The same substrate backs the worked example in
 <a href="https://github.com/phikal/agentd/tree/master/etc/mail">etc/mail/</a>, which answers
-mail through <tt>agentctl do --json</tt> and <tt>--resume</tt>, and the daemon itself speaks
+mail through <code>agentctl do --json</code> and <code>--resume</code>, and the daemon itself speaks
 newline-delimited JSON over Unix sockets (documented at the top of
-<tt>lib/protocol.ml</tt>). See the <a href="demos/index.html">demos</a> for recorded output.
+<code>lib/protocol.ml</code>). See the <a href="demos/index.html">demos</a> for recorded output.
 </p>
 
 <h2 id="files">Files and environment</h2>
@@ -445,11 +446,11 @@ newline-delimited JSON over Unix sockets (documented at the top of
 </pre>
 
 <p>
-For debugging, <tt>AGENTD_TRACE=path</tt> logs redacted provider request bodies and SSE
-lines, <tt>AGENTD_TRANSCRIPT=path</tt> appends the model-facing conversation, and
-<tt>AGENTD_MOCK_SCRIPT=path</tt> drives the scripted <tt>mock</tt> provider (directives are
-listed at the top of <tt>lib/providers/provider_mock.ml</tt>). Point
-<tt>XDG_STATE_HOME</tt>, <tt>XDG_CONFIG_HOME</tt>, and <tt>XDG_RUNTIME_DIR</tt> at scratch
+For debugging, <code>AGENTD_TRACE=path</code> logs redacted provider request bodies and SSE
+lines, <code>AGENTD_TRANSCRIPT=path</code> appends the model-facing conversation, and
+<code>AGENTD_MOCK_SCRIPT=path</code> drives the scripted <code>mock</code> provider (directives are
+listed at the top of <code>lib/providers/provider_mock.ml</code>). Point
+<code>XDG_STATE_HOME</code>, <code>XDG_CONFIG_HOME</code>, and <code>XDG_RUNTIME_DIR</code> at scratch
 directories when experimenting so your own sessions and daemons stay untouched.
 </p>
 

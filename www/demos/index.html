@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agentd demos</title>
+<link rel="home" href="../index.html">
+<link rel="next" href="one-shot.html">
 </head>
 <body>
 
@@ -11,7 +13,7 @@
 <nav>
 <a href="../index.html">agentd</a> |
 <a href="../docs.html">documentation</a> |
-<b>demos</b> |
+<strong>demos</strong> |
 <a href="../man/index.html">manual pages</a> |
 <a href="https://github.com/phikal/agentd">source</a>
 </nav>
@@ -23,23 +25,23 @@
 
 <p>
 Recorded terminal sessions. Every transcript on these pages is a real run, captured with the
-scripted <tt>mock</tt> provider (<tt>--provider mock</tt> and <tt>AGENTD_MOCK_SCRIPT</tt>),
+scripted <code>mock</code> provider (<code>--provider mock</code> and <code>AGENTD_MOCK_SCRIPT</code>),
 so each one replays offline and is reproducible on your own machine. Paths and session ids
 are shortened for reading; nothing else is edited.
 </p>
 
 <ul>
-<li><a href="one-shot.html">One-shot runs</a> -- <tt>agentctl do</tt>, the <tt>--json</tt>
-    record stream, continuing a session with <tt>-c</tt>, and the daemon commands.</li>
+<li><a href="one-shot.html">One-shot runs</a> -- <code>agentctl do</code>, the <code>--json</code>
+    record stream, continuing a session with <code>-c</code>, and the daemon commands.</li>
 <li><a href="repl.html">The REPL</a> -- an interactive conversation with a tool call, the
-    <tt>[tool]</tt> rendering, and the <tt>/session</tt> and <tt>/tasks</tt> commands.</li>
-<li><a href="tasks.html">Tools and background tasks</a> -- a <tt>bash</tt> command that
+    <code>[tool]</code> rendering, and the <code>/session</code> and <code>/tasks</code> commands.</li>
+<li><a href="tasks.html">Tools and background tasks</a> -- a <code>bash</code> command that
     outlives its timeout, detaches into a task, and is collected later with
-    <tt>task_wait</tt>.</li>
-<li><a href="hooks.html">Hooks</a> -- a <tt>before-prompt</tt> hook that vetoes a prompt and
-    an <tt>after-prompt</tt> hook that logs the outcome of every run.</li>
-<li><a href="mail.html">Mail front end</a> -- <tt>etc/mail/agentd-mail</tt>, which answers
-    mail through <tt>agentctl do --json</tt> and one session per mail thread.</li>
+    <code>task_wait</code>.</li>
+<li><a href="hooks.html">Hooks</a> -- a <code>before-prompt</code> hook that vetoes a prompt and
+    an <code>after-prompt</code> hook that logs the outcome of every run.</li>
+<li><a href="mail.html">Mail front end</a> -- <code>etc/mail/agentd-mail</code>, which answers
+    mail through <code>agentctl do --json</code> and one session per mail thread.</li>
 </ul>
 
 </main>
