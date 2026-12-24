@@ -49,6 +49,12 @@ Modules under `lib/`:
 `etc/` holds examples built on the CLI rather than on new core code; `etc/mail/` is an email
 front end that drives `agentctl do --json` and `--resume` from IMAP and SMTP.
 
+The website published to GitHub Pages is kept on the `website` branch rather than in this
+tree: it holds the hand-written HTML5 pages in `www/`, the `scripts/build-site.sh` renderer,
+and the `.github/workflows/pages.yml` deploy workflow, and its README records the site's
+conventions. `make website` checks that branch out as a git worktree beside this checkout
+(`../agentd-website`) and `make site` renders the manual pages into it from `docs/man/`.
+
 The manual page sources in `docs/man/` are written in mdoc's semantic macros (`Fl`, `Cm`, `Ev`,
 `Pa`, `Ar`, `Op`, `Sy`, `Xr`, `Sx`) and never with font escapes.
 

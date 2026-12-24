@@ -1,4 +1,4 @@
-# Build, test, and check the documentation on every push and pull request.
+# Build and test on every push and pull request.
 
 name: ci
 

@@ -22,7 +22,7 @@ endif
 # opam metadata changes or the switch disappears.
 DEPS_STAMP := .deps-stamp
 
-.PHONY: all build test tests install uninstall clean switch deps
+.PHONY: all build test tests install uninstall clean switch deps site website
 
 all: build
 
@@ -70,3 +70,21 @@ uninstall:
 
 clean:
 	$(DUNE) clean
+
+# The website lives on the website branch rather than in this tree. Check it out as a git
+# worktree beside this checkout so the pages can be edited and previewed without carrying
+# them here.
+WEBSITE_BRANCH := website
+WEBSITE_WORKTREE ?= ../$(notdir $(CURDIR))-website
+
+website:
+	@if [ -d "$(WEBSITE_WORKTREE)/www" ]; then \
+	  echo "website worktree already at $(WEBSITE_WORKTREE)"; \
+	else \
+	  git worktree add "$(WEBSITE_WORKTREE)" $(WEBSITE_BRANCH) || exit 1; \
+	fi
+
+# Render the manual pages into the website worktree (needs mandoc), reading docs/man/ from
+# this checkout.
+site: website
+	MAN_DIR="$(CURDIR)/docs/man" "$(WEBSITE_WORKTREE)/scripts/build-site.sh" "$(WEBSITE_WORKTREE)/www"
