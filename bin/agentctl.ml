@@ -7,6 +7,7 @@ open Cmdliner
 
 type opts = {
   json : bool;
+  verbose : bool;
   continue : bool;
   resume : string option;
   review : bool;
@@ -215,7 +216,7 @@ let stream_renderer ?(style = Style.disabled) () =
 
 (* Report a finished run and return the process exit code. [streamed] is true when the assistant
    text was already rendered from events, so the final text is not printed a second time. *)
-let report_run_result ~json_mode ~streamed ~was_interrupted ~run_id (result : Jsonu.t) =
+let report_run_result ~json_mode ~verbose ~streamed ~was_interrupted ~run_id (result : Jsonu.t) =
   let outcome = Option.value (Jsonu.get_string "outcome" result) ~default:"error" in
   if json_mode then begin
     print_json_line (result_record ~run_id result);
@@ -244,11 +245,13 @@ let report_run_result ~json_mode ~streamed ~was_interrupted ~run_id (result : Js
             ^ Option.value (Jsonu.get_string "error" result) ~default:"run failed");
           1
     in
-    print_stats result;
-    (match Jsonu.get_string "session_id" result with
-    | Some id -> prerr_endline (Printf.sprintf "resume with: agentctl do --resume=%s" id)
-    | None -> ());
-    prerr_endline (Printf.sprintf "re-attach with: agentctl attach %s" run_id);
+    if verbose then begin
+      print_stats result;
+      (match Jsonu.get_string "session_id" result with
+      | Some id -> prerr_endline (Printf.sprintf "resume with: agentctl do --resume=%s" id)
+      | None -> ());
+      prerr_endline (Printf.sprintf "re-attach with: agentctl attach %s" run_id)
+    end;
     if was_interrupted && exit_code = 0 then 130 else exit_code
   end
 
@@ -273,14 +276,14 @@ let run_once ~env ~sw ~conn ~daemon ~cwd ~opts ~selection ~prompt =
                ~model:(Option.value (Jsonu.get_string "model" event) ~default:"")
                ~effort:(Jsonu.get_string "effort" event)
                ~preset:(Jsonu.get_string "preset" event))
-        else print_banner event
+        else if opts.verbose then print_banner event
     | Some "item" -> (
         if json_mode then
           match Jsonu.get_obj "record" event with
           | Some record -> print_json_line record
           | None -> ())
-    | Some "retry" -> prerr_endline (retry_line event)
-    | Some "queued" -> prerr_endline (queued_line event)
+    | Some "retry" when opts.verbose -> prerr_endline (retry_line event)
+    | Some "queued" when opts.verbose -> prerr_endline (queued_line event)
     | _ -> ()
   in
   let result, was_interrupted =
@@ -292,7 +295,9 @@ let run_once ~env ~sw ~conn ~daemon ~cwd ~opts ~selection ~prompt =
   | Error message ->
       prerr_endline ("agentctl: " ^ message);
       1
-  | Ok result -> report_run_result ~json_mode ~streamed:false ~was_interrupted ~run_id result
+  | Ok result ->
+      report_run_result ~json_mode ~verbose:opts.verbose ~streamed:false ~was_interrupted ~run_id
+        result
 
 (* ---- Attaching to a run in the daemon ---- *)
 
@@ -379,7 +384,8 @@ let run_attach ~env ~sw ~conn ~daemon ~cwd ~attach ~(opts : opts) =
           prerr_endline ("agentctl: " ^ message);
           1
       | Ok result ->
-          report_run_result ~json_mode ~streamed:true ~was_interrupted ~run_id result
+          report_run_result ~json_mode ~verbose:true ~streamed:true ~was_interrupted ~run_id
+            result
 
 (* ---- Interactive REPL ---- *)
 
@@ -1372,6 +1378,12 @@ let json_term =
   in
   Arg.(value & flag & info [ "j"; "json" ] ~doc)
 
+let verbose_term =
+  let doc =
+    "Show the diagnostics that are not part of the assistant's response on standard error."
+  in
+  Arg.(value & flag & info [ "v"; "verbose" ] ~doc)
+
 let continue_term =
   let doc = "Resume the most recent session for this directory." in
   Arg.(value & flag & info [ "c"; "continue" ] ~doc)
@@ -1426,10 +1438,11 @@ let prompt_args_term =
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
-let make_opts json continue resume review no_session raw bare provider model effort preset
-    prompt_args =
+let make_opts json verbose continue resume review no_session raw bare provider model effort
+    preset prompt_args =
   {
     json;
+    verbose;
     continue;
     resume;
     review;
@@ -1461,9 +1474,9 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ json_term $ continue_term $ resume_term $ review_term
-      $ no_session_term $ raw_term $ bare_term $ provider_term $ model_term
-      $ effort_term $ preset_term $ prompt_args_term)
+      const make_opts $ json_term $ verbose_term $ continue_term $ resume_term
+      $ review_term $ no_session_term $ raw_term $ bare_term $ provider_term
+      $ model_term $ effort_term $ preset_term $ prompt_args_term)
   in
   let term = Term.(const run $ opts_term) in
   Cmd.v info term
