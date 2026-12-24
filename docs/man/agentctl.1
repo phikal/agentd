@@ -102,11 +102,10 @@ The REPL reads complete lines with a plain
 prompt and never enters raw mode.
 The final assistant message goes to standard output; the provider banner, usage
 statistics, queue notices, errors, and resume hints go to standard error.
-Model output is printed as written (bold cyan when color is enabled); tool calls
-appear as
-.Ql [tool] argument-summary
-lines and tool results as tab-prefixed output rows (dimmed when color is
-enabled).
+Model output is printed as written (bold cyan when color is enabled); everything
+else is preceded by an annotation as described in
+.Sx OUTPUT ANNOTATIONS
+(dimmed when color is enabled for tool calls and their output).
 .Pp
 In
 .Fl -json
@@ -286,6 +285,69 @@ At the interactive prompt,
 .Dv SIGINT
 redraws the prompt; during a run it sends a cancel request while keeping the
 session open.
+.Sh OUTPUT ANNOTATIONS
+A line that reports something other than model text starts with an annotation:
+one bracketed lowercase label naming the kind of record, followed by a one-line
+summary.
+A tool call is labelled with the tool's name and a finished run with its
+outcome, the same names the records use in the
+.Fl -json
+stream and in the session files described in
+.Xr agentd 1 ;
+every other kind is one word.
+Multi-line detail, such as tool results and a background task's output, follows
+its annotation on tab-indented rows, so output is never mistaken for another
+annotation.
+.Bl -tag -width "[task_wait] id"
+.It Cm [bash] Ar command
+A
+.Cm bash
+tool call, with the command it runs.
+.It Cm [read] Ar path , Cm [write] Ar path , Cm [edit] Ar path
+A file tool call, with the path it addresses.
+.It Cm [task_wait] Ar id
+A
+.Cm task_wait
+tool call, with the id or name of the background task.
+.It Cm [task] Ar name Ns Cm \&: Ar status
+A background task finished, with its exit status; the rest of its output is on
+the tab-indented rows that follow.
+.It Cm [compacted]
+A compaction seed replaced the older context.
+.It Cm [interrupted]
+The run was cancelled; completed work is kept and the session stays resumable.
+.It Cm [max_turns]
+The run stopped after the configured
+.Cm max_turns
+limit.
+.It Cm [exit Ar n ]
+A command run by
+.Cm bash
+or by a REPL shell escape exited with status
+.Ar n .
+.It Cm [signal Ar name ]
+A command run by
+.Cm bash
+or by a REPL shell escape was killed by a signal, named as in
+.Xr signal 7
+.Pq Cm TERM , Cm KILL , No and so on .
+A signal outside the standard set keeps its number.
+.El
+.Pp
+The run outcomes
+.Cm [interrupted]
+and
+.Cm [max_turns]
+and the error message of a failed run are written to standard error, like the
+other messages of
+.Nm :
+the provider banner, usage statistics, queue notices
+.Pq Ql agentctl: queued ,
+retry notices
+.Pq Ql retrying ,
+errors
+.Pq Ql error: Ar message ,
+and the resume and re-attach hints.
 .Sh PROJECT CONTEXT
 Unless
 .Fl -raw

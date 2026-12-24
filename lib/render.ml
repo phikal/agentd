@@ -4,8 +4,14 @@
 
    All output is strictly line-oriented: complete lines only, no escape sequences, cursor
    movement, carriage returns, or live redraws, and the REPL reads whole lines with a plain
-   "> " prompt rather than raw mode. Model output is printed as written; tool calls appear as
-   "[tool] argument-summary" lines and tool results as tab-prefixed output rows. *)
+   "> " prompt rather than raw mode. Model output is printed as written.
+   Every other line that is not model text begins with an annotation: one bracketed lowercase
+   label naming the kind of record, followed by a one-line summary. Tool calls use the tool
+   name as the label ("[bash] ls", "[read] path"), so the annotation matches the tool_name
+   recorded in the session file and in the --json stream; the other kinds use "[task]",
+   "[compacted]", "[interrupted]", and "[max_turns]". Multi-line detail — tool results and a
+   background task's output — follows on tab-indented rows, so it reads as output and never as
+   another annotation. *)
 
 let one_line text =
   let buf = Buffer.create (String.length text) in
@@ -34,6 +40,13 @@ let gutter_lines output =
   in
   String.concat "\n" (List.map (fun line -> "\t" ^ line) lines)
 
+(* Split a background-task report into its one-line summary ("t1: exited 0") and the output
+   that follows it. *)
+let task_report text =
+  match String.index_opt text '\n' with
+  | Some i -> (String.sub text 0 i, String.sub text (i + 1) (String.length text - i - 1))
+  | None -> (text, "")
+
 (* Render an appended session record for the REPL. Assistant text is streamed separately via
    text_delta events, so assistant items return None here. *)
 let render_item json =
@@ -41,8 +54,12 @@ let render_item json =
   | Some "user" -> (
       let text = Option.value (Jsonu.get_string "text" json) ~default:"" in
       match Jsonu.get_string "origin" json with
-      | Some "task_note" -> Some ("[task update]\n" ^ text)
-      | Some "compact_seed" -> Some "[compacted context]"
+      | Some "task_note" -> (
+          let head, body = task_report text in
+          match String.trim body with
+          | "" -> Some ("[task] " ^ head)
+          | _ -> Some ("[task] " ^ head ^ "\n" ^ gutter_lines body))
+      | Some "compact_seed" -> Some "[compacted]"
       | Some "continuation" -> None
       | Some _ -> None
       | None -> None)

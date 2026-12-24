@@ -113,7 +113,7 @@ let format_failure hook_name ~timed_out ~timeout_s ~spawn_error ~stderr status =
         | Some (`Signaled s) ->
             Some
               (if stderr <> "" then Printf.sprintf "%s hook failed: %s" hook_name stderr
-               else Printf.sprintf "%s hook was killed by signal %d" hook_name s)
+               else Printf.sprintf "%s hook was killed by signal %s" hook_name (Posix_signal.name s))
         | None ->
             Some
               (if stderr <> "" then Printf.sprintf "%s hook failed: %s" hook_name stderr

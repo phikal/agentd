@@ -156,7 +156,7 @@ let queued_line event =
 
 (* Plain rendering of a streamed run: assistant text as it arrives, session records through
    [Render], retry notices on stderr. When [style] enables color (interactive REPL only) the
-   assistant text is bold cyan, tool lines are dimmed, and task updates are yellow. Returns the
+   assistant text is bold cyan, tool lines are dimmed, and task reports are yellow. Returns the
    printer and a finisher that closes a dangling line before anything else is printed. *)
 let stream_renderer ?(style = Style.disabled) () =
   let needs_newline = ref false in
@@ -445,7 +445,7 @@ let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~te
             (Style.error style
                ("error: " ^ Option.value (Jsonu.get_string "error" result) ~default:"run failed"))
       | "interrupted" -> prerr_endline (Style.warning style "[interrupted]")
-      | "max_turns" -> prerr_endline (Style.warning style "[stopped: max_turns]")
+      | "max_turns" -> prerr_endline (Style.warning style "[max_turns]")
       | _ -> ());
       (* Notify that the prompt finished; a cancelled run was acknowledged by the user's Ctrl-C. *)
       if outcome <> "interrupted" then begin

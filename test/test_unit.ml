@@ -726,6 +726,30 @@ let test_style () =
   check bool "notify off overrides iterm" false
     (Style.notify_enabled ~setting:"off" ~is_tty:true ~env:(env iterm))
 
+(* Every rendered record is one bracketed lowercase label naming its kind, a one-line summary,
+   and tab-indented detail, so output rows can never be read as annotations. *)
+let test_render () =
+  let item json = Render.render_item (Option.get (Jsonu.parse_opt json)) in
+  check (option string) "bash call" (Some "[bash] ls -la")
+    (item {|{"kind":"tool_call","tool_name":"bash","arguments":"{\"command\":\"ls -la\"}"}|});
+  check (option string) "read call" (Some "[read] lib/render.ml")
+    (item {|{"kind":"tool_call","tool_name":"read","arguments":"{\"path\":\"lib/render.ml\"}"}|});
+  check (option string) "task_wait call" (Some "[task_wait] t1")
+    (item {|{"kind":"tool_call","tool_name":"task_wait","arguments":"{\"id\":\"t1\"}"}|});
+  check (option string) "tool result rows are indented" (Some "\tone\n\ttwo")
+    (item {|{"kind":"tool_result","output":"one\ntwo\n"}|});
+  check (option string) "task report" (Some "[task] t1: exited 0\n\tbuild ok")
+    (item {|{"kind":"user","origin":"task_note","text":"t1: exited 0\nbuild ok"}|});
+  check (option string) "task report without output" (Some "[task] t1: exited 3")
+    (item {|{"kind":"user","origin":"task_note","text":"t1: exited 3"}|});
+  check (option string) "compaction seed" (Some "[compacted]")
+    (item
+       {|{"kind":"user","origin":"compact_seed","text":"Summary of earlier conversation:\n\nstuff"}|});
+  check (option string) "continuation draws nothing" None
+    (item {|{"kind":"user","origin":"continuation","text":"continue"}|});
+  check (option string) "assistant text is streamed instead" None
+    (item {|{"kind":"assistant","text":"hi"}|})
+
 let test_tools () =
   Eio_main.run @@ fun env ->
   let dir = temp_dir "agentd-tools" in
@@ -1064,6 +1088,7 @@ let tests =
     test_case "turn state machine" `Quick test_turn;
     test_case "tools" `Quick test_tools;
     test_case "terminal style" `Quick test_style;
+    test_case "record rendering" `Quick test_render;
     test_case "run journals" `Quick test_runs;
     test_case "git author env" `Quick test_git_author_env;
     test_case "provider request json" `Quick test_provider_json;
