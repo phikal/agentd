@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `agentctl` now takes a subcommand as its first positional argument: `attach` replaces
+  `--attach`, and stopping a daemon is `agentctl stop` (graceful: refuse new prompts, cancel
+  queued runs, let the in-flight run finish, then exit) or `agentctl kill` (forceful,
+  escalating to `SIGKILL`). Both stop the closest daemon and every daemon rooted below it,
+  children first; `daemon stop` and `--attach` are gone.
 - The bubblewrap sandbox now keeps `/tmp` writable (many programs, including Git, need a
   writable temporary directory) and accepts a `sandbox.writable` setting
   (`AGENTD_SANDBOX_WRITABLE`, a colon-separated list) for additional directories to keep

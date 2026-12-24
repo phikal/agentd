@@ -13,6 +13,7 @@ type state = {
   runs : Runs.registry;
   jobs : (string, unit -> Agent.result) Hashtbl.t;
   stop_flag : bool ref;
+  stopping : bool ref;
 }
 
 let net st = Eio.Stdenv.net st.env
@@ -601,6 +602,10 @@ let handle_cancel (st : state) params =
              | Runs.Finished -> ()
              | Runs.Queued | Runs.Running -> cancel_run st summary.id)
 
+let has_live_runs st =
+  Runs.list st.runs ()
+  |> List.exists (fun (summary : Runs.summary) -> summary.status <> Runs.Finished)
+
 let dispatch (st : state) conn ~id ~method_name ~params =
   match method_name with
   | "hello" ->
@@ -617,7 +622,10 @@ let dispatch (st : state) conn ~id ~method_name ~params =
   | "sessions" -> handle_sessions st conn ~id ~params
   | "session_info" -> handle_session_info st conn ~id ~params
   | "resolve" -> handle_resolve st conn ~id ~params
-  | "prompt" -> handle_prompt st conn ~id ~params
+  | "prompt" ->
+      if !(st.stopping) then
+        Protocol.send conn (Protocol.error ~id "daemon is stopping")
+      else handle_prompt st conn ~id ~params
   | "attach" -> handle_attach st conn ~id ~params
   | "runs" -> handle_runs st conn ~id ~params
   | "compact" -> handle_compact st conn ~id ~params
@@ -627,7 +635,19 @@ let dispatch (st : state) conn ~id ~method_name ~params =
   | "config" -> handle_config st conn ~id ~params
   | "child_started" | "child_stopped" ->
       Protocol.send conn (Protocol.result ~id [ Jsonu.field "ok" (`Bool true) ])
-  | "shutdown" ->
+  | "stop" ->
+      (* Graceful stop: reject new prompts, cancel queued runs, and exit once the in-flight run
+         finishes on its own. *)
+      st.stopping := true;
+      Runs.list st.runs ()
+      |> List.iter (fun (summary : Runs.summary) ->
+             match summary.status with
+             | Runs.Queued -> cancel_run st summary.id
+             | Runs.Finished | Runs.Running -> ());
+      Protocol.send conn (Protocol.result ~id [ Jsonu.field "stopping" (`Bool true) ])
+  | "kill" | "shutdown" ->
+      (* Forceful stop: tear the switch down now, interrupting in-flight work. "shutdown" is kept
+         for the stale-daemon replacement path in the client. *)
       Protocol.send conn (Protocol.result ~id [ Jsonu.field "stopping" (`Bool true) ]);
       st.stop_flag := true
   | other -> Protocol.send conn (Protocol.error ~id ("unknown method: " ^ other))
@@ -721,6 +741,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
                     runs = Runs.create_registry ~keep:16;
                     jobs = Hashtbl.create 8;
                     stop_flag = ref false;
+                    stopping = ref false;
                   }
                 in
                 (match Registry.parent_of root with
@@ -747,9 +768,16 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
                       accept_loop ()
                     in
                     accept_loop ());
-                while not !(st.stop_flag) do
-                  Eio.Time.sleep (Eio.Stdenv.clock env) 0.1
-                done;
+                (* Exit when told to stop, or once a graceful stop has drained all live runs. *)
+                let rec wait_for_exit () =
+                  if !(st.stop_flag) then ()
+                  else if !(st.stopping) && not (has_live_runs st) then ()
+                  else begin
+                    Eio.Time.sleep (Eio.Stdenv.clock env) 0.1;
+                    wait_for_exit ()
+                  end
+                in
+                wait_for_exit ();
                 raise Shutdown
       with
       | Shutdown -> Ok ()
