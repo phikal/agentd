@@ -8,6 +8,7 @@
 .Nm
 .Op Cm shell
 .Op Fl c
+.Op Fl -new
 .Op Fl -resume Op = Ns Ar id
 .Op Fl -no-session
 .Op Fl -raw
@@ -20,6 +21,7 @@
 .Cm do
 .Op Fl -json
 .Op Fl c
+.Op Fl -new
 .Op Fl -resume Op = Ns Ar id
 .Op Fl -no-session
 .Op Fl -raw
@@ -51,6 +53,10 @@ is the command-line client for
 It connects to the closest daemon owning the current working directory over a
 Unix domain socket, starting a daemon at the Git repository root (or at the
 current directory outside Git) when none owns the directory.
+With
+.Fl -new ,
+it instead starts a sub-agent rooted at the current directory, even when a
+daemon already owns a parent directory.
 .Pp
 The first positional argument selects a subcommand; with no subcommand (or with
 .Cm shell )
@@ -141,6 +147,9 @@ and
 .Cm attach .
 .It Fl c , Fl -continue
 Resume the most recent session for the current directory.
+.It Fl -new
+Start a sub-agent in the current directory instead of using the closest
+owning agent, even when a daemon already owns a parent directory.
 .It Fl -resume Op = Ns Ar id
 Resume a session by
 .Ar id
@@ -262,36 +271,6 @@ and every daemon rooted below it, escalating to
 .Dv SIGKILL
 for any daemon that has not exited after a short grace period.
 .El
-.Ss REPL commands
-.Bl -tag -width Ds
-.It Cm /new Op preset
-Start a fresh conversation, optionally with a preset.
-.It Cm /resume Op id
-List sessions or resume one by id or prefix.
-.It Cm /provider Op id
-List the configured providers with their availability and default model, or
-switch provider; switching to an unavailable provider warns.
-.It Cm /model Op id
-Show or set the model.
-.It Cm /effort Op level
-Show or set reasoning effort;
-.Cm none
-clears it.
-.It Cm /preset Op name
-List or apply a preset.
-.It Cm /compact Op focus
-Summarize older context, optionally emphasizing a focus.
-.It Cm /tasks Op Ar kill id ... | kill all
-List or stop background tasks.
-.It Cm /session
-Show the current session's selection and cost.
-.It Cm /config Op key
-Show resolved settings or one setting.
-.It Cm /help
-List commands.
-.It Cm /quit
-Exit.
-.El
 .Pp
 Lines beginning with
 .Sq \&!
@@ -305,9 +284,7 @@ adds the command and its output, truncated to
 to the next prompt as context;
 .Cm \&!\&! Ns Ar command
 runs the command without adding anything to the prompt.
-Pending context is discarded by
-.Cm /new
-and after it is sent with the next prompt.
+Pending context is sent with the next prompt.
 .Pp
 At the interactive prompt,
 .Dv SIGINT
@@ -433,9 +410,7 @@ A command that outlives its timeout detaches into a background task rather
 than being killed; use
 .Cm task_wait
 to collect its output or kill it.
-Background tasks started in a session are visible with
-.Cm /tasks
-and are bound to that session.
+Background tasks started in a session are bound to that session.
 .Pp
 Git commits created through
 .Cm bash

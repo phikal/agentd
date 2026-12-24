@@ -8,6 +8,7 @@ open Cmdliner
 type opts = {
   json : bool;
   verbose : bool;
+  new_daemon : bool;
   continue : bool;
   resume : string option;
   review : bool;
@@ -398,8 +399,6 @@ type repl_state = {
   no_session : bool;
 }
 
-exception Quit
-
 let list_sessions conn ~cwd =
   match
     Client.call conn ~method_name:"sessions"
@@ -416,18 +415,6 @@ let session_selection (session : Jsonu.t) : Selection.t =
       effort = nonempty (Jsonu.get_string "effort" session);
       preset = nonempty (Jsonu.get_string "preset" session);
     }
-
-let apply_preset_to_selection (cfg : Config.t) (selection : Selection.t) name =
-  match Config.find_preset cfg name with
-  | None -> Error (Printf.sprintf "unknown preset: %s" name)
-  | Some preset ->
-      Ok
-        {
-          Selection.provider = (match preset.Config.provider with Some _ -> preset.provider | None -> selection.provider);
-          model = (match preset.model with Some _ -> preset.model | None -> selection.model);
-          effort = (match preset.effort with Some _ -> preset.effort | None -> selection.effort);
-          preset = Some name;
-        }
 
 let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
@@ -585,327 +572,6 @@ let handle_shell_escape ~env ~cwd ~cfg ~(state : repl_state) (escape : Repl.shel
             state.pending_context @ [ { Repl.command = escape.command; output; status } ]
         end
 
-let slash_help =
-  String.concat "\n"
-    [
-      "commands:";
-      "  /new [preset]          start a fresh conversation";
-      "  /resume [id]           list or resume a past session";
-      "  /provider [id]         list providers or switch provider";
-      "  /model [id]            show or set the model";
-      "  /effort [level]        show or set reasoning effort";
-      "  /preset [name]         list or apply a preset";
-      "  /compact [focus]       summarize older context";
-      "  /tasks [kill <id>|all] list or stop background tasks";
-      "  /session               show the current session and usage";
-      "  /config [key]          show resolved settings";
-      "  /help                  list commands";
-      "  /quit                  exit";
-      "shell escapes:";
-      "  !command               run in a shell; add the output to the next prompt as context";
-      "  !!command              run in a shell without adding the output to the context";
-    ]
-
-let handle_slash ~conn ~cwd ~(state : repl_state) ~(cfg : Config.t) line =
-  let body =
-    if String.length line > 0 && line.[0] = '/' then String.sub line 1 (String.length line - 1)
-    else line
-  in
-  let command, rest =
-    match String.index_opt body ' ' with
-    | Some i ->
-        ( String.sub body 0 i,
-          String.trim (String.sub body (i + 1) (String.length body - i - 1)) )
-    | None -> (String.trim body, "")
-  in
-  match command with
-  | "help" -> print_endline slash_help
-  | "quit" | "exit" -> raise Quit
-  | "new" -> (
-      state.session_id <- None;
-      state.selection <- Selection.empty;
-      (match (if rest = "" then None else Some rest) with
-      | None -> ()
-      | Some name -> (
-          match apply_preset_to_selection cfg state.selection name with
-          | Ok selection -> state.selection <- selection
-          | Error e -> prerr_endline e));
-      print_endline "new conversation")
-  | "resume" -> (
-      match list_sessions conn ~cwd with
-      | Error e -> prerr_endline ("agentctl: " ^ e)
-      | Ok [] -> print_endline "no sessions for this directory"
-      | Ok sessions ->
-          if rest = "" then
-            List.iter
-              (fun (session : Jsonu.t) ->
-                print_endline
-                  (Printf.sprintf "%s  %s  %s/%s  %d msgs"
-                     (Option.value (Jsonu.get_string "id" session) ~default:"?")
-                     (Option.value (Jsonu.get_string "timestamp" session) ~default:"?")
-                     (Option.value (Jsonu.get_string "provider" session) ~default:"?")
-                     (Option.value (Jsonu.get_string "model" session) ~default:"?")
-                     (Option.value (Jsonu.get_int "items" session) ~default:0)))
-              sessions
-          else
-            let match_session (session : Jsonu.t) =
-              match Jsonu.get_string "id" session with
-              | Some id -> String.length rest <= String.length id && String.sub id 0 (String.length rest) = rest
-              | None -> false
-            in
-            (match List.find_opt match_session sessions with
-            | None -> prerr_endline ("no session matching " ^ rest)
-            | Some session ->
-                state.session_id <- Jsonu.get_string "id" session;
-                state.selection <- session_selection session;
-                print_endline
-                  ("resumed "
-                  ^ Option.value (Jsonu.get_string "id" session) ~default:"?")))
-  | "provider" -> (
-      match
-        Client.call conn ~method_name:"providers" ~params:(Jsonu.obj [])
-      with
-      | Error e -> prerr_endline ("agentctl: " ^ e)
-      | Ok result -> (
-          let providers = Option.value (Jsonu.get_list "providers" result) ~default:[] in
-          if rest = "" then
-            List.iter
-              (fun (provider : Jsonu.t) ->
-                let id = Option.value (Jsonu.get_string "id" provider) ~default:"?" in
-                let name =
-                  Option.value (Jsonu.get_string "display_name" provider) ~default:id
-                in
-                let available = Option.value (Jsonu.get_bool "available" provider) ~default:false in
-                let marker =
-                  if state.selection.Selection.provider = Some id then "*" else " "
-                in
-                let status =
-                  if available then "available"
-                  else
-                    "unavailable: "
-                    ^ Option.value (Jsonu.get_string "reason" provider) ~default:"unknown"
-                in
-                let model =
-                  match Jsonu.get_string "default_model" provider with
-                  | Some m -> " (default model: " ^ m ^ ")"
-                  | None -> ""
-                in
-                print_endline
-                  (Printf.sprintf "%s %s (%s) - %s%s" marker id name status model))
-              providers
-          else
-            match List.find_opt (fun (p : Jsonu.t) -> Jsonu.get_string "id" p = Some rest) providers with
-            | None -> prerr_endline ("unknown provider: " ^ rest)
-            | Some provider ->
-                if not (Option.value (Jsonu.get_bool "available" provider) ~default:false) then
-                  prerr_endline
-                    ("warning: provider " ^ rest ^ " is unavailable: "
-                    ^ Option.value (Jsonu.get_string "reason" provider) ~default:"unknown");
-                state.selection <-
-                  {
-                    state.selection with
-                    provider = Some rest;
-                    model = Jsonu.get_string "default_model" provider;
-                  };
-                print_endline ("provider: " ^ rest)))
-  | "model" ->
-      if rest = "" then
-        print_endline
-          ("model: "
-          ^ match state.selection.Selection.model with Some m -> m | None -> "(not set)")
-      else begin
-        state.selection <- { state.selection with model = Some rest };
-        print_endline ("model: " ^ rest)
-      end
-  | "effort" ->
-      if rest = "" then
-        print_endline
-          ("effort: "
-          ^ match state.selection.Selection.effort with Some e -> e | None -> "(default)")
-      else if rest = "none" || rest = "default" then begin
-        state.selection <- { state.selection with effort = None };
-        print_endline "effort: (default)"
-      end
-      else begin
-        state.selection <- { state.selection with effort = Some rest };
-        print_endline ("effort: " ^ rest)
-      end
-  | "preset" ->
-      let presets = Config.presets cfg in
-      if rest = "" then
-        if presets = [] then print_endline "no presets configured"
-        else
-          List.iter
-            (fun (p : Config.preset) ->
-              let marker =
-                if state.selection.Selection.preset = Some p.name then "*" else " "
-              in
-              let desc =
-                match p.description with Some d -> " - " ^ d | None -> ""
-              in
-              print_endline
-                (Printf.sprintf "%s %s%s%s" marker p.name
-                   (match p.provider, p.model with
-                   | Some prov, Some model -> Printf.sprintf " (%s/%s)" prov model
-                   | Some prov, None -> Printf.sprintf " (%s)" prov
-                   | None, _ -> "")
-                   desc))
-            presets
-      else
-        (match apply_preset_to_selection cfg state.selection rest with
-        | Error e -> prerr_endline e
-        | Ok selection ->
-            state.selection <- selection;
-            print_endline ("preset: " ^ rest))
-  | "session" -> (
-      match state.session_id with
-      | None -> print_endline "no session yet"
-      | Some id -> (
-          match
-            Client.call conn ~method_name:"session_info"
-              ~params:
-                (Jsonu.obj
-                   [
-                     Jsonu.field "cwd" (`String cwd);
-                     Jsonu.field "session_id" (`String id);
-                   ])
-          with
-          | Error e -> prerr_endline ("agentctl: " ^ e)
-          | Ok result -> (
-              match Jsonu.get_obj "session" result with
-              | None -> print_endline "no session info"
-              | Some session ->
-                  print_endline
-                    (Printf.sprintf "session %s"
-                       (Option.value (Jsonu.get_string "id" session) ~default:id));
-                  print_endline
-                    (Printf.sprintf "provider: %s"
-                       (Option.value (Jsonu.get_string "provider" session) ~default:"(none)"));
-                  print_endline
-                    (Printf.sprintf "model: %s"
-                       (Option.value (Jsonu.get_string "model" session) ~default:"(none)"));
-                  (match Jsonu.get_string "effort" session with
-                  | Some e -> print_endline ("effort: " ^ e)
-                  | None -> ());
-                  print_endline
-                    (Printf.sprintf "messages: %d"
-                       (Option.value (Jsonu.get_int "items" session) ~default:0));
-                  (match Jsonu.get_float "cost" session with
-                  | Some cost -> print_endline (Printf.sprintf "cost: $%.4f" cost)
-                  | None -> ()))))
-  | "compact" -> (
-      match state.session_id with
-      | None -> prerr_endline "no session to compact"
-      | Some session_id -> (
-          let params =
-            Jsonu.obj
-              [
-                Jsonu.field "cwd" (`String cwd);
-                Jsonu.field "session_id" (`String session_id);
-                Jsonu.f_string "focus" (if rest = "" then None else Some rest);
-              ]
-          in
-          let on_event event =
-            match Jsonu.get_string "kind" event with
-            | Some "retry" -> prerr_endline (retry_line event)
-            | Some "item" -> (
-                match Jsonu.get_obj "record" event with
-                | Some record -> (
-                    match Render.render_item record with
-                    | Some rendered -> print_endline rendered
-                    | None -> ())
-                | None -> ())
-            | _ -> ()
-          in
-          match Client.stream_call conn ~method_name:"compact" ~params ~on_event with
-          | Ok _ -> ()
-          | Error e -> prerr_endline ("compaction failed: " ^ e)))
-  | "tasks" -> (
-      let session_id = Option.value state.session_id ~default:"" in
-      match Client.call conn ~method_name:"tasks" ~params:(Jsonu.obj [ Jsonu.field "session_id" (`String session_id) ]) with
-      | Error e -> prerr_endline ("agentctl: " ^ e)
-      | Ok result ->
-          let tasks = Option.value (Jsonu.get_list "tasks" result) ~default:[] in
-          let split_words s =
-            String.split_on_char ' ' s |> List.filter (fun w -> w <> "")
-          in
-          if rest = "" then begin
-            if tasks = [] then print_endline "no background tasks"
-            else
-              List.iter
-                (fun (task : Jsonu.t) ->
-                  print_endline
-                    (Printf.sprintf "%s%s  %s  %s"
-                       (Option.value (Jsonu.get_string "id" task) ~default:"?")
-                       (match Jsonu.get_string "name" task with
-                       | Some n -> " (" ^ n ^ ")"
-                       | None -> "")
-                       (Option.value (Jsonu.get_string "status" task) ~default:"?")
-                       (Option.value (Jsonu.get_string "command" task) ~default:"")))
-                tasks
-          end
-          else
-            match split_words rest with
-            | "kill" :: targets ->
-                let ids =
-                  if targets = [ "all" ] then
-                    List.filter_map (fun (t : Jsonu.t) ->
-                        if Option.value (Jsonu.get_bool "running" t) ~default:false then
-                          Jsonu.get_string "id" t
-                        else None)
-                      tasks
-                  else targets
-                in
-                List.iter
-                  (fun id ->
-                    match
-                      Client.call conn ~method_name:"task_kill"
-                        ~params:
-                          (Jsonu.obj
-                             [
-                               Jsonu.field "session_id" (`String session_id);
-                               Jsonu.field "id" (`String id);
-                             ])
-                    with
-                    | Ok _ -> print_endline ("killed " ^ id)
-                    | Error e -> prerr_endline ("task_kill: " ^ e))
-                  ids
-            | _ -> prerr_endline "usage: /tasks [kill <id>... | kill all]")
-  | "config" -> (
-      let key, value =
-        match String.index_opt rest ' ' with
-        | Some i ->
-            ( String.sub rest 0 i,
-              String.trim (String.sub rest (i + 1) (String.length rest - i - 1)) )
-        | None -> (rest, "")
-      in
-      if key = "" then
-        match Client.call conn ~method_name:"config" ~params:(Jsonu.obj []) with
-        | Error e -> prerr_endline ("agentctl: " ^ e)
-        | Ok result ->
-            let settings = Option.value (Jsonu.get_list "settings" result) ~default:[] in
-            List.iter
-              (fun (setting : Jsonu.t) ->
-                let key = Option.value (Jsonu.get_string "key" setting) ~default:"?" in
-                let value = Option.value (Jsonu.get_string "value" setting) ~default:"" in
-                let displayed = if value = "" then "(unset)" else value in
-                print_endline (Printf.sprintf "%s = %s" key displayed))
-              settings
-      else if value <> "" then
-        prerr_endline
-          "config overrides are not supported; set AGENTD_* variables or edit ~/.config/agentd/config.sh"
-      else
-        match
-          Client.call conn ~method_name:"config"
-            ~params:(Jsonu.obj [ Jsonu.field "key" (`String key) ])
-        with
-        | Error e -> prerr_endline ("agentctl: " ^ e)
-        | Ok result ->
-            print_endline
-              (Option.value (Jsonu.get_string "value" result) ~default:"(unset)"))
-  | "" -> ()
-  | other -> prerr_endline ("unknown command: /" ^ other ^ " (try /help)")
-
 let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
   let cfg = Config.load () in
   let style = Style.for_interactive cfg in
@@ -981,15 +647,8 @@ let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
                   handle_shell_escape ~env ~cwd ~cfg ~state escape;
                   loop ()
               | None ->
-                  if trimmed.[0] = '/' then (
-                    try
-                      handle_slash ~conn ~cwd ~state ~cfg trimmed;
-                      loop ()
-                    with Quit -> 0)
-                  else begin
-                    run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~state ~style ~text:trimmed;
-                    loop ()
-                  end
+                  run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~state ~style ~text:trimmed;
+                  loop ()
       in
       loop ()
 
@@ -1144,10 +803,10 @@ let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
       preset;
     }
 
-let list_sessions_exit ~env ~cwd =
+let list_sessions_exit ~new_daemon ~env ~cwd =
   let result =
     Eio.Switch.run @@ fun _sw ->
-    Client.with_daemon ~env ~cwd (fun conn _daemon -> list_sessions conn ~cwd)
+    Client.with_daemon ~new_daemon ~env ~cwd (fun conn _daemon -> list_sessions conn ~cwd)
   in
   match result with
   | Ok (Ok sessions) ->
@@ -1192,7 +851,7 @@ let do_main opts rest =
     let selection = selection_from_opts ~cfg ~opts:{ opts with preset } in
     let args_text = String.concat " " rest in
     let resuming = opts.resume <> None || opts.continue in
-    if opts.resume = Some "latest" then list_sessions_exit ~env ~cwd
+    if opts.resume = Some "latest" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
     else if String.trim args_text = "" && Unix.isatty Unix.stdin && not resuming then begin
       prerr_endline "agentctl: no prompt provided";
       2
@@ -1203,7 +862,7 @@ let do_main opts rest =
       in
       let resolved =
         match
-          Client.with_daemon ~env ~cwd (fun conn _daemon ->
+          Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
               resolve_selection conn ~cwd ~selection ~resume_id ~continue:opts.continue)
         with
         | Error e -> Error e
@@ -1234,7 +893,7 @@ let do_main opts rest =
           end
           else
             match
-              Client.with_daemon ~env ~cwd (fun conn daemon ->
+              Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
                   Eio.Switch.run @@ fun sw ->
                   run_once ~env ~sw ~conn ~daemon ~cwd ~opts ~selection ~prompt)
             with
@@ -1256,10 +915,10 @@ let shell_main opts =
     let cfg = Config.load () in
     let cwd = Paths.canonical (Sys.getcwd ()) in
     let selection = selection_from_opts ~cfg ~opts in
-    if opts.resume = Some "latest" then list_sessions_exit ~env ~cwd
+    if opts.resume = Some "latest" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
     else
       match
-        Client.with_daemon ~env ~cwd (fun conn daemon ->
+        Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
             (* The REPL needs a switch for its cancel-signal fibers; with_daemon owns one
                internally, but with_cancel_signal attaches to the daemon-level switch provided by
                the Eio runtime root. Use a long-lived child switch here. *)
@@ -1376,13 +1035,19 @@ let json_term =
   let doc =
     "With 'agentctl do', write JSONL output: conversation records and a result record."
   in
-  Arg.(value & flag & info [ "j"; "json" ] ~doc)
+  Arg.(value & flag & info [ "json" ] ~doc)
 
 let verbose_term =
   let doc =
     "Show the diagnostics that are not part of the assistant's response on standard error."
   in
   Arg.(value & flag & info [ "v"; "verbose" ] ~doc)
+
+let new_term =
+  let doc =
+    "Start a sub-agent in the current directory instead of using the closest owning agent."
+  in
+  Arg.(value & flag & info [ "new" ] ~doc)
 
 let continue_term =
   let doc = "Resume the most recent session for this directory." in
@@ -1401,19 +1066,19 @@ let review_term =
 
 let no_session_term =
   let doc = "Do not record this conversation." in
-  Arg.(value & flag & info [ "n"; "no-session" ] ~doc)
+  Arg.(value & flag & info [ "no-session" ] ~doc)
 
 let raw_term =
   let doc = "Send only the prompt: no system prompt, context, or tools." in
-  Arg.(value & flag & info [ "w"; "raw" ] ~doc)
+  Arg.(value & flag & info [ "raw" ] ~doc)
 
 let bare_term =
   let doc = "Keep the base prompt, environment, and tools, but omit project context." in
-  Arg.(value & flag & info [ "b"; "bare" ] ~doc)
+  Arg.(value & flag & info [ "bare" ] ~doc)
 
 let provider_term =
   let doc = "Select the provider for this run." in
-  Arg.(value & opt (some string) None & info [ "p"; "provider" ] ~docv:"NAME" ~doc)
+  Arg.(value & opt (some string) None & info [ "provider" ] ~docv:"NAME" ~doc)
 
 let model_term =
   let doc =
@@ -1438,11 +1103,12 @@ let prompt_args_term =
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
-let make_opts json verbose continue resume review no_session raw bare provider model effort
-    preset prompt_args =
+let make_opts json verbose new_daemon continue resume review no_session raw bare provider model
+    effort preset prompt_args =
   {
     json;
     verbose;
+    new_daemon;
     continue;
     resume;
     review;
@@ -1465,7 +1131,8 @@ let cmd =
           `S Manpage.s_description;
           `P
             "Talks to the closest agentd daemon owning the current directory, starting one when \
-             needed. With no subcommand (or with 'shell') it runs an interactive line-oriented \
+             needed; '--new' instead starts a sub-agent rooted at the current directory. With no \
+             subcommand (or with 'shell') it runs an interactive line-oriented \
              REPL. 'agentctl do <prompt...>' runs a single prompt to completion and exits, \
              'agentctl attach [ID]' follows a run already executing in the daemon, 'agentctl \
              daemon <list|status|start>' manages daemons, and 'agentctl stop' / 'agentctl kill' \
@@ -1474,7 +1141,7 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ json_term $ verbose_term $ continue_term $ resume_term
+      const make_opts $ json_term $ verbose_term $ new_term $ continue_term $ resume_term
       $ review_term $ no_session_term $ raw_term $ bare_term $ provider_term
       $ model_term $ effort_term $ preset_term $ prompt_args_term)
   in

@@ -876,7 +876,7 @@ let test_e2e_repl_shell_escapes () =
     "repl-shell" (fun t ->
       let input = Filename.concat t.root "repl-input.txt" in
       write_file input
-        "!printf kept-output; pwd\nquestion one\n!!printf unkept-output\nquestion two\n/quit\n";
+        "!printf kept-output; pwd\nquestion one\n!!printf unkept-output\nquestion two\n";
       let result =
         agentctl ~stdin_path:input t [ "shell"; "--provider"; "mock" ] []
       in

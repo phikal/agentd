@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- `agentctl` gains a `--new` flag that starts a sub-agent in the current directory instead of
+  using the closest owning agent; the single-letter `-n`, `-p`, `-w`, `-b`, and `-j` flags are
+  gone, leaving their long forms (`--no-session`, `--provider`, `--raw`, `--bare`, `--json`).
+
+- The interactive REPL no longer has slash commands (`/new`, `/resume`, `/provider`, `/model`,
+  `/effort`, `/preset`, `/compact`, `/tasks`, `/session`, `/config`, `/help`, `/quit`). A line
+  is now either a prompt or a `!`/`!!` shell escape; `Ctrl-D` ends the session.
+
 - Documentation is consolidated into the manual pages: the website's separate documentation
   page is gone, and its overview (installation, providers, sessions and resume, tools and
   background tasks, project context, hooks, sandbox, daemons, scripting, files and environment)
