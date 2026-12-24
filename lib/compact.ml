@@ -1,10 +1,9 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
-(* Conversation compaction: summarize the current context window into a seed message. /compact
-   triggers it manually with an optional focus; the daemon also compacts automatically before a
-   model request when estimated context usage crosses [compact.threshold] percent of
-   [context_limit] (unless [compact.auto] is off). The seed is appended to the session and later
-   context windows start there. *)
+(* Conversation compaction: summarize the current context window into a seed message. The
+   daemon compacts automatically before a model request when estimated context usage crosses
+   [compact.threshold] percent of [context_limit] (unless [compact.auto] is off). The seed is
+   appended to the session and later context windows start there. *)
 
 type result = {
   summary : string option;

@@ -6,7 +6,7 @@
    target path, the serving daemon forwards the call to that daemon instead of touching the file
    itself. [bash] runs commands in the session directory with combined stdout and stderr. A
    command that outlives its timeout detaches into a background task rather than being killed;
-   [task_wait] collects its output or kills it, /tasks lists or stops tasks, and background
+   [task_wait] collects its output or kills it, and background
    tasks are bound to the session that started them. [no_tasks] disables background tasks and
    task_wait. *)
 
@@ -673,7 +673,7 @@ let task_wait_tool ctx args =
         | Error e, _, _ | _, Error e, _ | _, _, Error e -> e
         | Ok id, Ok timeout_seconds, Ok kill -> (
             match Task.lookup ctx.tasks id with
-            | None -> Printf.sprintf "no such task: %s (use /tasks to list)" id
+            | None -> Printf.sprintf "no such task: %s" id
             | Some task ->
                 let kill = Option.value kill ~default:false in
                 let clock = Eio.Stdenv.clock ctx.env in

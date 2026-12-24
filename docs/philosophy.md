@@ -39,7 +39,7 @@ setting), but this is a guardrail rather than a hardened container. Use the oper
 to preserve existing work and ask before destructive actions, and `max_turns` bounds unattended
 runs.
 
-### No custom slash commands
+### No slash commands
 
 Reusable prompts are files; mention one by path. Project conventions belong in `AGENTS.md`.
 

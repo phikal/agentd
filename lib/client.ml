@@ -127,26 +127,31 @@ let kill_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
     order;
   List.for_all (fun d -> wait_gone ~env d ~tries:100) order
 
-(* Resolve the closest daemon for [cwd], starting one at the git root (or cwd) if none owns it.
-   Returns the daemon record and the connection handle callback result.
+(* Resolve the daemon for [cwd], starting one at the git root (or cwd) if none owns it. When
+   [new_daemon] is true, instead start (or reuse) a daemon rooted at [cwd] itself, so work runs
+   under a sub-agent of the current directory rather than the closest owning daemon. Returns the
+   daemon record and the connection handle callback result.
 
    A daemon outlives the binary that spawned it, so a client that has just been rebuilt can meet
    a daemon that has never heard of the methods it needs. Such a daemon is detected by the
    protocol generation it reports from [hello]: when it is older it is stopped and a daemon from
    this binary takes over its root, and when it is newer the client reports that it is the one
    out of date. *)
-let with_daemon ~(env : Eio_unix.Stdenv.base) ~cwd (f : Protocol.conn -> Registry.daemon -> 'a)
-    : ('a, string) result =
+let with_daemon ?(new_daemon = false) ~(env : Eio_unix.Stdenv.base) ~cwd
+    (f : Protocol.conn -> Registry.daemon -> 'a) : ('a, string) result =
   let cwd = Paths.canonical cwd in
+  let root = if new_daemon then cwd else match Prompt.git_root cwd with Some root -> root | None -> cwd in
   let clock = Eio.Stdenv.clock env in
   let net = Eio.Stdenv.net env in
+  (* [owner] is the daemon to talk to: the closest owner of [cwd], or the daemon rooted at [cwd]
+     itself when a sub-agent was requested. *)
+  let owner () = if new_daemon then Registry.find_by_root root else Registry.owner_of cwd in
   let spawn () =
-    let root = match Prompt.git_root cwd with Some root -> root | None -> cwd in
     spawn_daemon ~env ~root;
     let rec wait_ready n =
       if n <= 0 then ()
       else
-        match Registry.owner_of cwd with
+        match owner () with
         | Some _ -> ()
         | None ->
             Eio.Time.sleep clock 0.05;
@@ -157,7 +162,7 @@ let with_daemon ~(env : Eio_unix.Stdenv.base) ~cwd (f : Protocol.conn -> Registr
   (* [replaced] bounds the recovery to one restart, so a daemon that is still out of date after
      being respawned reports its protocol instead of looping. *)
   let rec try_connect attempts spawned replaced =
-    match Registry.owner_of cwd with
+    match owner () with
     | Some daemon -> (
         match
           try
@@ -188,7 +193,7 @@ let with_daemon ~(env : Eio_unix.Stdenv.base) ~cwd (f : Protocol.conn -> Registr
                    stale.Registry.root protocol Protocol.version stale.Registry.root)
             else begin
               stop_daemon ~env stale;
-              match Registry.owner_of cwd with
+              match owner () with
               | Some current when current.Registry.id = stale.id ->
                   Error
                     (Printf.sprintf

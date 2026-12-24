@@ -116,11 +116,6 @@ and
 .Cm 1/0 , true/false , yes/no ,
 and
 .Cm on/off .
-.Pp
-.Cm /config
-in the REPL shows resolved settings;
-.Cm /config Ar key
-shows one.
 .Ss Settings
 .Bl -tag -width session_retention_days
 .It Cm provider Pq Ev AGENTD_PROVIDER
@@ -403,10 +398,6 @@ for
 .Fl -model .
 The inferred model is recorded in the session together with the rest of the
 resolved selection.
-.Cm /provider
-in
-.Xr agentctl 1
-lists the configured providers and whether their credentials are present.
 .Cm effort
 is sent as
 .Ql reasoning_effort
@@ -494,8 +485,7 @@ in
 .Xr agentctl 1 )
 turns recording off.
 .Pp
-.Cm /compact
-summarizes older context into a compaction seed; automatic compaction runs
+Automatic compaction summarizes older context into a compaction seed; it runs
 before a model request when estimated context usage crosses
 .Cm compact.threshold
 percent of
