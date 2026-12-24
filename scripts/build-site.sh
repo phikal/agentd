@@ -7,12 +7,16 @@
 # www/man/ is generated here from docs/man/*.1 by mandoc, with the navigation bar of the
 # site spliced in and mandoc's default stylesheet removed so it matches the rest.
 #
-# Usage: scripts/build-site.sh   (run from anywhere; needs mandoc)
+# Usage: scripts/build-site.sh [SITE_DIR]   (run from anywhere; needs mandoc)
+#
+# SITE_DIR is the website tree to render into and defaults to www/. It need not be
+# inside the checkout, which lets CI generate the site without writing to the repo.
 
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-out="$root/www/man"
+site=${1:-"$root/www"}
+out="$site/man"
 
 if ! command -v mandoc >/dev/null 2>&1; then
   echo "build-site.sh: mandoc is required to render the manual pages" >&2
