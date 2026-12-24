@@ -29,7 +29,7 @@ It is published under <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-
 </p>
 
 <p>
-agentd is a LLM-driven rewrite of
+agentd is a LLM-driven rewrite from C to OCaml of
 <a href="https://usehax.dev/">hax</a>, Oleksandr Chekhovskyi's coding
 assistant, which is the source and inspiration for this project.
 </p>
@@ -70,41 +70,6 @@ printf "explain x" | agentctl do   # prompt from stdin
 agentctl -c                    # continue the latest session here
 agentctl daemon list           # inspect running daemons
 </pre>
-
-<p>
-Requires OCaml, dune, and opam.
-Credentials are read by the daemon process, not by the client.
-</p>
-
-<h2>Documentation</h2>
-
-<dl>
-<dt><a href="man/index.html">manual pages</a>
-<dd>
-the documentation and the installed reference:
-<a href="man/agentctl.1.html">agentctl(1)</a> for the client (every flag, the REPL
-commands, runs and re-attachment, project context, tools, hooks, exit status,
-examples) and
-<a href="man/agentd.1.html">agentd(1)</a> for the daemon (install, options, every
-setting, the provider blocks, presets, the sandbox, sessions, files, diagnostics).
-
-<dt><a href="demos/index.html">demos</a>
-<dd>
-recorded terminal sessions: one-shot runs, the REPL, tools and background tasks, hooks, and the mail front end.
-
-<dt><a href="https://github.com/phikal/agentd/blob/master/docs/philosophy.md">philosophy</a>
-<dd>
-what agentd deliberately does not have, and why.
-
-<dt><a href="https://github.com/phikal/agentd/blob/master/docs/CHANGELOG.md">changelog</a>
-<dd>
-what changed.
-
-<dt><a href="https://github.com/phikal/agentd/blob/master/AGENTS.md">AGENTS.md</a>
-<dd>
-the repository's own guide to its layout, conventions, and tests.
-
-</dl>
 
 <h2>How it is put together</h2>
 
