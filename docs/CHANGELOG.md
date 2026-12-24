@@ -22,6 +22,12 @@
   in a shell to fill in settings that are not already set in the process environment;
   explicit environment variables override the script.
 
+- The interactive REPL now accepts shell escapes. A line beginning with `!` runs the rest of
+  the line in a shell (`bash.shell`, defaulting to bash or sh) from the session directory and
+  prints its combined output. `!command` appends the command and its output, capped by
+  `tool_output_cap`, to the next prompt as context; `!!command` runs it without adding
+  context. `/new` discards pending context.
+
 - The website (the hand-written pages in `www/`, `scripts/build-site.sh`, and the Pages
   workflow) now lives on the `website` branch rather than in the main tree; `make website`
   checks it out as a git worktree at `website/` inside this checkout and `make site` renders

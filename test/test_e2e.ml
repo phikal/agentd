@@ -865,6 +865,44 @@ let test_e2e_preset_continue () =
       check (option string) "the follow-up answered" (Some "continued answer")
         (Jsonu.get_string "text" second_result))
 
+let test_e2e_repl_shell_escapes () =
+  with_integration ~script_text:"text first answer\nend-turn\ntext second answer\nend-turn\n"
+    "repl-shell" (fun t ->
+      let input = Filename.concat t.root "repl-input.txt" in
+      write_file input
+        "!printf kept-output; pwd\nquestion one\n!!printf unkept-output\nquestion two\n/quit\n";
+      let result =
+        agentctl ~stdin_path:input t [ "shell"; "--provider"; "mock" ] []
+      in
+      check int "shell exit 0" 0 (exit_code result);
+      check bool "kept shell output is printed" true
+        (contains_substring ~sub:"kept-output" result.stdout);
+      check bool "unkept shell output is printed" true
+        (contains_substring ~sub:"unkept-output" result.stdout);
+      check bool "both prompts answered" true
+        (contains_substring ~sub:"first answer" result.stdout
+        && contains_substring ~sub:"second answer" result.stdout);
+      with_env_var "XDG_STATE_HOME" t.state (fun () ->
+          let user_texts =
+            match Session.newest ~cwd:t.proj with
+            | None -> fail "expected a session file"
+            | Some session ->
+                List.filter_map
+                  (function
+                    | Types.User { text; _ } -> Some text
+                    | _ -> None)
+                  session.Session.items
+          in
+          match user_texts with
+          | first :: second :: _ ->
+              check bool "kept context reaches the next prompt" true
+                (contains_substring ~sub:"question one" first
+                && contains_substring ~sub:"$ printf kept-output; pwd" first
+                && contains_substring ~sub:"kept-output" first
+                && contains_substring ~sub:t.proj first);
+              check string "unkept context is not forwarded" "question two" second
+          | _ -> fail "expected two user prompts"))
+
 (* The daemon commands report the protocol generation, list the owner, and clean up on stop. *)
 let test_e2e_daemon_lifecycle () =
   with_integration ~script_text:"text hi\nend-turn\n" "daemon-lifecycle" (fun t ->
@@ -905,6 +943,7 @@ let tests =
     test_case "error outcome" `Quick test_e2e_error_outcome;
     test_case "max_turns" `Quick test_e2e_max_turns;
     test_case "preset and continue" `Quick test_e2e_preset_continue;
+    test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
     test_case "cross daemon" `Quick test_e2e_cross_daemon;
     test_case "stale daemon" `Quick test_e2e_stale_daemon;
