@@ -1,4 +1,4 @@
-.Dd December 24, 2026
+.Dd December 25, 2026
 .Dt AGENTCTL 1
 .Os
 .Sh NAME
@@ -116,7 +116,9 @@ mode, standard output is a JSONL stream framed by two records: a leading
 .Ql type=session
 record carrying the session header fields without a timestamp
 .Pq with Cm id No omitted when recording is disabled ,
-the records the run appends as they are written, and a closing
+the records the run appends as they are written
+.Pq Cm user , assistant , reasoning , tool_call , tool_result , turn_usage , No and Cm turn_boundary ,
+and a closing
 .Ql type=result
 record carrying
 .Cm outcome
@@ -267,7 +269,8 @@ Start a fresh conversation, optionally with a preset.
 .It Cm /resume Op id
 List sessions or resume one by id or prefix.
 .It Cm /provider Op id
-List providers or switch provider.
+List the configured providers with their availability and default model, or
+switch provider; switching to an unavailable provider warns.
 .It Cm /model Op id
 Show or set the model.
 .It Cm /effort Op level
@@ -399,6 +402,14 @@ nearer directories shadow wider ones, and only the YAML
 and
 .Cm description
 front matter fields are shown to the model.
+.Cm no_agents_md , no_skills ,
+and
+.Cm no_env
+switch the sections off;
+.Fl -bare
+omits
+.Pa AGENTS.md
+and skills while keeping the base prompt, environment, and tools.
 .Sh TOOLS AND BACKGROUND TASKS
 The model can call
 .Cm read , edit , write , bash ,
@@ -425,9 +436,26 @@ to collect its output or kill it.
 Background tasks started in a session are visible with
 .Cm /tasks
 and are bound to that session.
-See the SANDBOX section of
+.Pp
+Git commits created through
+.Cm bash
+are authored by the model that made them, with
+.Cm git.author_name
+and
+.Cm git.author_email
+overriding the author when set; the repository's configured Git user remains
+the committer.
+.Pp
+There are no permission prompts:
 .Xr agentd 1
-for the setting that confines tool writes to the session directory.
+is not a security boundary, and the base prompt tells the model to preserve
+existing work and ask before destructive actions.
+Use the sandbox described in the SANDBOX section of
+.Xr agentd 1
+as a guardrail,
+.Cm max_turns
+to bound unattended runs, and a container or virtual machine for untrusted
+input.
 .Sh HOOKS
 Like Git hooks,
 .Nm
@@ -562,6 +590,16 @@ agentctl do --json "update the documentation"
 agentctl attach --review run-id
 .Ed
 .Pp
+Extract fields from the JSONL stream with
+.Xr jq 1 :
+.Bd -literal -offset indent
+agentctl do --json "summarize this" |
+    jq -r 'select(.type == "result") | .text' > summary.txt
+
+printf "explain x" | agentctl do --json |
+    jq -r 'select(.type == "result") | .session_id'
+.Ed
+.Pp
 Queue a second prompt behind the active run for this directory:
 .Bd -literal -offset indent
 agentctl do "run the test suite"
@@ -594,6 +632,12 @@ printf 'agentd run finished in %s\en' "$AGENTD_CWD" |
 .Xr agentd 1
 .Pp
 The
+.Pa etc/mail/
+directory shipped with the source drives
+.Nm do Fl -json
+and
+.Fl -resume
+from IMAP and SMTP, and
 .Pa docs/philosophy.md
-file shipped with the source describes the design choices behind
+describes the design choices behind
 .Nm .
