@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Provider HTTP requests and model discovery now release their socket as soon as the request
+  finishes instead of holding it for the daemon's lifetime. Long-running daemons no longer leak
+  a file descriptor per request until they fail to open session files with "Too many open
+  files".
+
 - Output annotations are documented in the OUTPUT ANNOTATIONS section of agentctl(1) and now
   follow one scheme: a bracketed lowercase label naming the kind of record, then a one-line
   summary, with multi-line detail on tab-indented rows. A background task's report is

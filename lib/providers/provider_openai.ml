@@ -163,7 +163,7 @@ type tool_state = {
   mutable emitted_len : int;
 }
 
-let stream_once ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(def : Config.provider_def)
+let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def)
     ~(cancel : Cancel.t) (request : Llm.request) ~model ~(on_event : Llm.event -> unit) :
     Wire.attempt =
   Cancel.check cancel;
@@ -298,7 +298,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(def : Conf
                       | None -> ()))
               | Some [] -> ()))
   in
-  match Http_client.post_stream ~env ~sw ~url ~headers ~body ~timeout_s ~on_line:process_line with
+  match Http_client.post_stream ~env ~url ~headers ~body ~timeout_s ~on_line:process_line with
   | Error message -> Error (Wire.error ~message ~http_status:None ~retryable:true)
   | Ok (status, body) ->
       if status < 200 || status >= 300 then

@@ -295,7 +295,7 @@ let handle_resolve (st : state) conn ~id ~params =
         Option.value (Jsonu.get_bool "continue" params) ~default:false
       in
       (match
-         Agent.resolve ~env:st.env ~sw:st.sw ~cfg ~requested ~cwd ~resume_id
+         Agent.resolve ~env:st.env ~cfg ~requested ~cwd ~resume_id
            ~continue_session
        with
       | Error message -> Protocol.send conn (Protocol.error ~id message)
@@ -397,7 +397,7 @@ let handle_compact (st : state) conn ~id ~params =
         | None -> ()
       in
       match
-        Agent.compact_session ~env:st.env ~sw:st.sw ~cfg ~requested:selected ~cwd ~session_id
+        Agent.compact_session ~env:st.env ~cfg ~requested:selected ~cwd ~session_id
           ~focus ~on_event
       with
       | Ok () -> Protocol.send conn (Protocol.result ~id [ Jsonu.field "compacted" (`Bool true) ])

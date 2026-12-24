@@ -21,7 +21,7 @@ let system_prompt =
    outcomes, errors encountered, and remaining work. Be concise but complete, and preserve \
    exact paths, identifiers, and unresolved questions."
 
-let run ~session_id ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t)
+let run ~session_id ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
     ~(def : Config.provider_def) ~(cancel : Cancel.t) ~model ~(items : Types.item list) ~focus
     ~(on_event : Llm.event -> unit) : result =
   let items =
@@ -71,7 +71,7 @@ let run ~session_id ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t)
         Turn.consume turn event
     | Llm.Retry _ | Llm.Progress _ | Llm.Reasoning_delta _ -> ()
   in
-  Provider.stream ~env ~sw ~cfg ~def ~cancel request ~model ~on_event:emit_event;
+  Provider.stream ~env ~cfg ~def ~cancel request ~model ~on_event:emit_event;
   let elapsed_ms =
     int_of_float ((Eio.Time.now (Eio.Stdenv.clock env) -. started) *. 1000.)
   in

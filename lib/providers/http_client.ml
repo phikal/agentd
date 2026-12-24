@@ -29,9 +29,15 @@ let make_client (env : Eio_unix.Stdenv.base) =
 let header_list headers =
   Http.Header.of_list (("content-type", "application/json") :: headers)
 
+(* [Cohttp_eio.Client] creates its socket with the switch passed to the request and never closes
+   it itself; the connection lives until that switch ends. Each call therefore runs in its own
+   switch so the descriptor is released as soon as the request completes, instead of piling up
+   on the daemon's long-lived switch. *)
+
 (* Send a POST request and stream response body lines to [on_line] for 2xx responses.
    Returns (status, body) where body is only collected for non-2xx responses. *)
-let post_stream ~(env : Eio_unix.Stdenv.base) ~sw ~url ~headers ~body ~timeout_s ~on_line =
+let post_stream ~(env : Eio_unix.Stdenv.base) ~url ~headers ~body ~timeout_s ~on_line =
+  Eio.Switch.run @@ fun sw ->
   let uri = Uri.of_string url in
   let clock = Eio.Stdenv.clock env in
   let client = make_client env in
@@ -67,7 +73,8 @@ let post_stream ~(env : Eio_unix.Stdenv.base) ~sw ~url ~headers ~body ~timeout_s
          | Cancel.Cancelled -> raise Cancel.Cancelled
          | exn -> Error (Printexc.to_string exn)))
 
-let get_json ~(env : Eio_unix.Stdenv.base) ~sw ~url ~headers ~timeout_s =
+let get_json ~(env : Eio_unix.Stdenv.base) ~url ~headers ~timeout_s =
+  Eio.Switch.run @@ fun sw ->
   let uri = Uri.of_string url in
   let clock = Eio.Stdenv.clock env in
   let client = make_client env in
