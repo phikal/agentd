@@ -26,6 +26,9 @@
   or `never` wins over the environment. One-shot and `--json` output still never produces escape
   sequences.
 
+- The mail-flow diagram in `etc/mail/README.md` is drawn as a mermaid flowchart rather than
+  ASCII art.
+
 - Daemons report a wire-protocol generation from `hello` and `status` (also shown by
   `agentctl daemon status`), and `agentctl` checks it on every connection. A daemon outlives the
   binary that spawned it, so a rebuilt `agentctl` could meet one that had never heard of the
