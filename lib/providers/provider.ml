@@ -18,7 +18,7 @@ let stream_once (def : Config.provider_def) =
   | Config.Anthropic -> Provider_anthropic.stream_once
   | Config.Mock -> Provider_mock.stream_once
 
-let stream ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(def : Config.provider_def)
+let stream ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def)
     ~(cancel : Cancel.t) (request : Llm.request) ~model ~(on_event : Llm.event -> unit) =
   let attempt_fn = stream_once def in
   let max_attempts = 1 + max 0 (Config.int cfg "http.max_retries") in
@@ -34,7 +34,7 @@ let stream ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(def : Config.pr
       | _ -> ());
       on_event event
     in
-    match attempt_fn ~env ~sw ~cfg ~def ~cancel request ~model ~on_event:emit with
+    match attempt_fn ~env ~cfg ~def ~cancel request ~model ~on_event:emit with
     | Ok () -> ()
     | Error err ->
         if err.retryable && (not !emitted_content) && n < max_attempts then begin
@@ -72,9 +72,9 @@ let discovery_headers (def : Config.provider_def) =
   | _ ->
       (match Config.api_key def with Some key -> [ ("authorization", "Bearer " ^ key) ] | None -> [])
 
-let list_models ~(env : Eio_unix.Stdenv.base) ~sw ~(def : Config.provider_def) =
+let list_models ~(env : Eio_unix.Stdenv.base) ~(def : Config.provider_def) =
   match
-    Http_client.get_json ~env ~sw ~url:(models_url def) ~headers:(discovery_headers def)
+    Http_client.get_json ~env ~url:(models_url def) ~headers:(discovery_headers def)
       ~timeout_s:5.0
   with
   | Error e -> Error e
@@ -190,10 +190,10 @@ let choose_model ~(kind : Config.provider_kind) (ids : string list) =
   let pool = if chat_models = [] then ids else chat_models in
   match List.sort (compare_candidates kind) pool with id :: _ -> Some id | [] -> None
 
-let infer_model ~(env : Eio_unix.Stdenv.base) ~sw ~(def : Config.provider_def) =
+let infer_model ~(env : Eio_unix.Stdenv.base) ~(def : Config.provider_def) =
   if def.kind = Config.Mock then Ok "mock"
   else
-    match list_models ~env ~sw ~def with
+    match list_models ~env ~def with
     | Error e -> Error e
     | Ok ids -> (
         match choose_model ~kind:def.kind ids with
@@ -202,7 +202,7 @@ let infer_model ~(env : Eio_unix.Stdenv.base) ~sw ~(def : Config.provider_def) =
 
 (* Resolution order: an explicit model, the provider's configured [default_model], then
    inference from the provider's model catalog. An explicit [auto] skips [default_model]. *)
-let resolve_model ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t)
+let resolve_model ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
     ~(def : Config.provider_def) selection_model =
   let _ = cfg in
   match selection_model with
@@ -216,7 +216,7 @@ let resolve_model ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t)
       match configured with
       | Some m when m <> "" -> Ok m
       | _ -> (
-          match infer_model ~env ~sw ~def with
+          match infer_model ~env ~def with
           | Ok m -> Ok m
           | Error why ->
               Error

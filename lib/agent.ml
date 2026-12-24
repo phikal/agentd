@@ -100,7 +100,7 @@ type resolution = {
 
 (* Fully resolve provider and model for a request, running model inference when needed. Shared
    by the run loop and the [resolve] protocol method so clients can fail before a prompt. *)
-let resolve ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
+let resolve ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
     ~resume_id ~continue_session =
   match load_existing ~cwd ~resume_id ~continue_session with
   | Error message -> Error message
@@ -114,7 +114,7 @@ let resolve ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(requested : Se
       | Error message -> Error message
       | Ok resolved -> (
           let def = resolved.Selection.provider_def in
-          match Provider.resolve_model ~env ~sw ~cfg ~def resolved.Selection.model with
+          match Provider.resolve_model ~env ~cfg ~def resolved.Selection.model with
           | Error message -> Error message
           | Ok model ->
               Ok
@@ -142,7 +142,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
     result
   in
   match
-    resolve ~env ~sw ~cfg ~requested:req.selection ~cwd:req.cwd ~resume_id:req.resume_id
+    resolve ~env ~cfg ~requested:req.selection ~cwd:req.cwd ~resume_id:req.resume_id
       ~continue_session:req.continue_session
   with
   | Error message -> fail message
@@ -350,7 +350,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                       | _ -> ()
                     in
                     let summary_result =
-                      Compact.run ~session_id ~env ~sw ~cfg ~def ~cancel:req.cancel ~model ~items:window ~focus
+                      Compact.run ~session_id ~env ~cfg ~def ~cancel:req.cancel ~model ~items:window ~focus
                         ~on_event:compact_events
                     in
                     match summary_result.Compact.summary with
@@ -439,7 +439,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                       in
                       Diag.log_transcript cfg ~system ~tools request.Llm.items;
                       let cancelled = ref false in
-                      (try Provider.stream ~env ~sw ~cfg ~def ~cancel:req.cancel request ~model ~on_event:emit_llm
+                      (try Provider.stream ~env ~cfg ~def ~cancel:req.cancel request ~model ~on_event:emit_llm
                        with Cancel.Cancelled -> cancelled := true);
                       let turn_elapsed_ms =
                         int_of_float ((Eio.Time.now (Eio.Stdenv.clock env) -. turn_started) *. 1000.)
@@ -571,7 +571,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                   in
                   (try loop () with Cancel.Cancelled -> finish `Interrupted None None))))
 
-let compact_session ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t)
+let compact_session ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
     ~(requested : Selection.t) ~cwd ~session_id ~focus ~(on_event : event -> unit) =
   match Session.find ~cwd session_id with
   | None -> Error (Printf.sprintf "no session matching %s for this directory" session_id)
@@ -583,7 +583,7 @@ let compact_session ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t)
       | Error message -> Error message
       | Ok resolved -> (
           let def = resolved.Selection.provider_def in
-          match Provider.resolve_model ~env ~sw ~cfg ~def resolved.Selection.model with
+          match Provider.resolve_model ~env ~cfg ~def resolved.Selection.model with
           | Error message -> Error message
           | Ok model ->
               let window = Types.context_window loaded.Session.items in
@@ -602,7 +602,7 @@ let compact_session ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t)
                 | _ -> ()
               in
               let summary_result =
-                Compact.run ~session_id:(Some loaded.header.id) ~env ~sw ~cfg ~def ~cancel:(Cancel.create ()) ~model ~items:window ~focus ~on_event:compact_events
+                Compact.run ~session_id:(Some loaded.header.id) ~env ~cfg ~def ~cancel:(Cancel.create ()) ~model ~items:window ~focus ~on_event:compact_events
               in
               (match summary_result.Compact.summary with
               | None ->

@@ -86,7 +86,7 @@ let build_json (request : Llm.request) ~model =
 
 type tool_state = { id : string; name : string; mutable args : string }
 
-let stream_once ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(def : Config.provider_def)
+let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def)
     ~(cancel : Cancel.t) (request : Llm.request) ~model ~(on_event : Llm.event -> unit) : attempt =
   Cancel.check cancel;
   let url = Config.endpoint def "/messages" in
@@ -242,7 +242,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(def : Conf
       match Jsonu.parse_opt payload with Some json -> process_json json | None -> ()
     end
   in
-  match Http_client.post_stream ~env ~sw ~url ~headers ~body ~timeout_s ~on_line:process_line with
+  match Http_client.post_stream ~env ~url ~headers ~body ~timeout_s ~on_line:process_line with
   | Error message -> Error (error ~message ~http_status:None ~retryable:(true))
   | Ok (status, body) ->
       if status < 200 || status >= 300 then

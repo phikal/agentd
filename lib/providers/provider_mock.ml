@@ -134,9 +134,8 @@ let sleep_interruptible ~clock ~cancel ms =
   in
   loop ()
 
-let stream_once ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(def : Config.provider_def)
+let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def)
     ~(cancel : Cancel.t) (request : Llm.request) ~model ~(on_event : Llm.event -> unit) : attempt =
-  ignore sw;
   ignore def;
   Cancel.check cancel;
   let clock = Eio.Stdenv.clock env in
