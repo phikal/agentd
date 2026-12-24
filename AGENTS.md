@@ -85,6 +85,8 @@ requests use `Types.context_window` starting at the newest `compact_seed`.
 
 ## Tests
 
-Unit and end-to-end tests live in `tests/test_agentd.ml` (alcotest). End-to-end tests spawn the
-built binaries with isolated temporary XDG directories and stop their daemons afterwards; keep
-them fast and hermetic. Add unit tests next to the module that owns the behavior.
+Tests live in `test/` (alcotest) as two executables sharing `test/helpers.ml` fixtures:
+`test_unit` exercises the pure modules and has no dependency on the built binaries, while
+`test_e2e` depends on `../bin/*.exe` and spawns them with isolated temporary XDG directories,
+stopping their daemons afterwards; keep both fast and hermetic. Add unit tests next to the
+module that owns the behavior.

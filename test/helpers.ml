@@ -1,0 +1,176 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+
+open Agentd_lib
+
+(* ---- Test helpers ---- *)
+
+let temp_dir prefix =
+  let base = Filename.get_temp_dir_name () in
+  let rec attempt n =
+    let path =
+      Filename.concat base (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) n)
+    in
+    try
+      Unix.mkdir path 0o755;
+      path
+    with Unix.Unix_error (Unix.EEXIST, _, _) -> attempt (n + 1)
+  in
+  attempt (Random.int 100000)
+
+let rec rm_rf path =
+  match (try Some (Unix.lstat path) with Unix.Unix_error _ -> None) with
+  | None -> ()
+  | Some st ->
+      if st.Unix.st_kind = Unix.S_DIR then begin
+        Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
+        try Unix.rmdir path with Unix.Unix_error _ -> ()
+      end
+      else ( try Unix.unlink path with Unix.Unix_error _ -> ())
+
+let write_file path content =
+  Paths.mkdir_p (Filename.dirname path);
+  Paths.write_file path content
+
+let write_exec path content =
+  write_file path content;
+  Unix.chmod path 0o755
+
+let contains_substring ~sub s =
+  let n = String.length sub in
+  let m = String.length s in
+  let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
+  n = 0 || go 0
+
+let with_env_var name value f =
+  let previous = Sys.getenv_opt name in
+  Unix.putenv name value;
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.putenv name (Option.value previous ~default:""))
+    f
+
+let with_isolated_xdg f =
+  let dir = temp_dir "agentd-unit" in
+  let config = Filename.concat dir "config" in
+  let state = Filename.concat dir "state" in
+  let cache = Filename.concat dir "cache" in
+  let runtime = Filename.concat dir "run" in
+  Fun.protect
+    ~finally:(fun () -> rm_rf dir)
+    (fun () ->
+      with_env_var "XDG_CONFIG_HOME" config (fun () ->
+          with_env_var "XDG_STATE_HOME" state (fun () ->
+              with_env_var "XDG_CACHE_HOME" cache (fun () ->
+                  with_env_var "XDG_RUNTIME_DIR" runtime (fun () ->
+                      f ~dir ~config ~state)))))
+
+let find_binaries () =
+  let exe_dir = Filename.dirname Sys.executable_name in
+  let candidates =
+    [
+      (match Sys.getenv_opt "AGENTD_TEST_BIN" with Some d -> Some (Filename.concat d "agentctl.exe") | None -> None);
+      Some (Filename.concat exe_dir "agentctl.exe");
+      Some (Filename.concat exe_dir "../bin/agentctl.exe");
+      Some (Filename.concat (Sys.getcwd ()) "../bin/agentctl.exe");
+    ]
+  in
+  let agentctl =
+    List.find_map
+      (fun candidate ->
+        match candidate with
+        | Some path when Sys.file_exists path -> Some (Paths.canonical path)
+        | _ -> None)
+      candidates
+  in
+  match agentctl with
+  | Some agentctl ->
+      let agentd = Filename.concat (Filename.dirname agentctl) "agentd.exe" in
+      if Sys.file_exists agentd then (agentctl, agentd)
+      else failwith ("agentd.exe not found next to " ^ agentctl)
+  | None -> failwith "agentctl.exe not found for integration tests"
+
+type proc_result = { status : Unix.process_status; stdout : string; stderr : string }
+
+let env_array pairs =
+  Array.of_list (List.map (fun (k, v) -> k ^ "=" ^ v) pairs)
+
+let spawn_proc ?(new_session = false) ?(stdin_path = "/dev/null") ~prog ~args ~env ~cwd ~out_path
+    ~err_path () =
+  let devnull = Unix.openfile stdin_path [ Unix.O_RDONLY ] 0 in
+  let out_fd = Unix.openfile out_path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600 in
+  let err_fd = Unix.openfile err_path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600 in
+  let pid = Unix.fork () in
+  if pid = 0 then begin
+    (try Unix.chdir cwd with Unix.Unix_error _ -> exit 127);
+    if new_session then (try ignore (Unix.setsid ()) with Unix.Unix_error _ -> ());
+    Unix.dup2 devnull Unix.stdin;
+    Unix.dup2 out_fd Unix.stdout;
+    Unix.dup2 err_fd Unix.stderr;
+    Unix.close devnull;
+    Unix.close out_fd;
+    Unix.close err_fd;
+    (try Unix.execve prog (Array.of_list (prog :: args)) (env_array env)
+     with Unix.Unix_error _ -> exit 127)
+  end
+  else begin
+    Unix.close devnull;
+    Unix.close out_fd;
+    Unix.close err_fd;
+    pid
+  end
+
+let read_proc_result io_dir pid timeout =
+  let out_path = Filename.concat io_dir "stdout" in
+  let err_path = Filename.concat io_dir "stderr" in
+  let deadline = Unix.gettimeofday () +. timeout in
+  let rec wait () =
+    match Unix.waitpid [ Unix.WNOHANG ] pid with
+    | 0, _ ->
+        if Unix.gettimeofday () > deadline then begin
+          (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+          ignore (Unix.waitpid [] pid);
+          failwith "process timed out"
+        end
+        else begin
+          Unix.sleepf 0.02;
+          wait ()
+        end
+    | _, status -> status
+    | exception Unix.Unix_error (Unix.ECHILD, _, _) -> failwith "child vanished"
+  in
+  let status = wait () in
+  let result =
+    {
+      status;
+      stdout = Option.value (Paths.read_file_opt out_path) ~default:"";
+      stderr = Option.value (Paths.read_file_opt err_path) ~default:"";
+    }
+  in
+  rm_rf io_dir;
+  result
+
+let run_proc ?(timeout = 30.) ?stdin_path ~prog ~args ~env ~cwd () =
+  let io_dir = temp_dir "agentd-proc" in
+  let out_path = Filename.concat io_dir "stdout" in
+  let err_path = Filename.concat io_dir "stderr" in
+  let pid = spawn_proc ?stdin_path ~prog ~args ~env ~cwd ~out_path ~err_path () in
+  read_proc_result io_dir pid timeout
+
+let exit_code result =
+  match result.status with Unix.WEXITED n -> n | Unix.WSIGNALED s -> 128 + s | Unix.WSTOPPED s -> 128 + s
+
+let integration_env ~home ~config ~state ~runtime extra =
+  [
+    ("HOME", home);
+    ("XDG_CONFIG_HOME", config);
+    ("XDG_STATE_HOME", state);
+    ("XDG_RUNTIME_DIR", runtime);
+    ("PATH", "/usr/local/bin:/usr/bin:/bin");
+    ("TERM", "dumb");
+  ]
+  @ extra
+
+let json_lines text =
+  String.split_on_char '\n' text
+  |> List.filter (fun line -> String.trim line <> "")
+  |> List.map (fun line -> Option.value (Jsonu.parse_opt line) ~default:(`Assoc []))
