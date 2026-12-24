@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AGENTD(1)</title>
+</head>
+<body>
+<table class="head">
+  <tr>
+    <td class="head-ltitle">AGENTD(1)</td>
+    <td class="head-vol">General Commands Manual</td>
+    <td class="head-rtitle">AGENTD(1)</td>
+  </tr>
+</table>
+<p><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="agentctl.1.html">agentctl(1)</a> | <a href="agentd.1.html">agentd(1)</a> | <a href="https://github.com/phikal/agentd">source</a></p>
+<hr>
+<div class="manual-text">
+<section class="Sh">
+<h1 class="Sh" id="NAME"><a class="permalink" href="#NAME">NAME</a></h1>
+<p class="Pp"><code class="Nm">agentd</code> &#x2014;
+    <span class="Nd">per-directory daemon for the agentd coding
+  assistant</span></p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="SYNOPSIS"><a class="permalink" href="#SYNOPSIS">SYNOPSIS</a></h1>
+<table class="Nm">
+  <tr>
+    <td><code class="Nm">agentd</code></td>
+    <td>[<code class="Fl">--root</code> <var class="Ar">directory</var>]</td>
+  </tr>
+</table>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="DESCRIPTION"><a class="permalink" href="#DESCRIPTION">DESCRIPTION</a></h1>
+<p class="Pp"><code class="Nm">agentd</code> is the server behind
+    <a class="Xr" href="agentctl.1.html">agentctl(1)</a>. It owns one directory
+    tree and keeps that tree's sessions, provider streams, tool executions,
+    background tasks, and queued prompt runs alive across client invocations and
+    connections. Clients talk to the closest daemon over a Unix domain socket
+    using newline-delimited JSON.</p>
+<p class="Pp">A daemon normally starts automatically when
+    <a class="Xr" href="agentctl.1.html">agentctl(1)</a> runs in a directory no
+    daemon owns. Directories that contain another daemon's root belong to that
+    nested daemon; a daemon forwards requests and file-tool calls for a
+    directory owned by a peer. Duplicate live owners of the same root are
+    refused, and stale registry entries are cleaned on startup.</p>
+<p class="Pp">Prompt runs execute one at a time per working directory in
+    submission order. A run that arrives while another run is active for the
+    same directory waits in a queue, reports its position, and can be cancelled
+    before it starts. Run output stays in a daemon-side journal so clients
+    render all output themselves and can attach, detach, and re-attach to a run
+    without losing events.</p>
+<p class="Pp">The daemon does not write user-facing rendered output; it serves
+    structured events, session records, and results. It exits cleanly on
+    <code class="Dv">SIGINT</code> or <code class="Dv">SIGTERM</code> after
+    removing its registry entry.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="OPTIONS"><a class="permalink" href="#OPTIONS">OPTIONS</a></h1>
+<dl class="Bl-tag">
+  <dt id="root"><a class="permalink" href="#root"><code class="Fl">--root</code></a>
+    <var class="Ar">directory</var></dt>
+  <dd>Directory tree this daemon owns, including subdirectories without their
+      own daemon. Defaults to the current working directory.</dd>
+</dl>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="CONFIGURATION"><a class="permalink" href="#CONFIGURATION">CONFIGURATION</a></h1>
+<p class="Pp">Configuration is optional. Settings live in
+    <span class="Pa">~/.config/agentd/config.json</span> (or
+    <span class="Pa">$XDG_CONFIG_HOME</span>/agentd/config.json) and are
+    overridden by <code class="Ev">AGENTD_</code><var class="Ar">SETTING</var>
+    environment variables and by CLI or REPL selection flags. For ordinary
+    settings, environment variables override
+    <span class="Pa">config.json</span>, which overrides the compiled-in
+    default.</p>
+<p class="Pp">Provider, model, and effort selection resolves field by field
+    from, highest first: the explicit request
+    (<code class="Fl">--provider</code>, <code class="Fl">--model</code>,
+    <code class="Fl">--effort</code>), the requested preset, the resumed
+    session's recorded selection, environment and config settings, then the
+    config preset.</p>
+<p class="Pp">Dotted keys may be nested objects
+    (&#x2018;<code class="Li">{&quot;compact&quot;:{&quot;threshold&quot;:80}}</code>&#x2019;)
+    or flat keys
+    (&#x2018;<code class="Li">{&quot;compact.threshold&quot;:80}</code>&#x2019;).
+    Durations accept the <code class="Cm">ms</code>, <code class="Cm">s</code>,
+    <code class="Cm">m</code>, and <code class="Cm">h</code> suffixes; byte
+    sizes accept <code class="Cm">k</code> and <code class="Cm">m</code>
+    (1024-based); booleans accept <code class="Cm">1/0</code>,
+    <code class="Cm">true/false</code>, <code class="Cm">yes/no</code>, and
+    <code class="Cm">on/off</code>.</p>
+<p class="Pp"><code class="Cm">/config</code> in the REPL shows resolved
+    settings; <code class="Cm">/config</code> <var class="Ar">key</var> shows
+    one.</p>
+<section class="Ss">
+<h2 class="Ss" id="Settings"><a class="permalink" href="#Settings">Settings</a></h2>
+<dl class="Bl-tag">
+  <dt id="provider"><a class="permalink" href="#provider"><code class="Cm">provider</code></a>
+    (<code class="Ev">AGENTD_PROVIDER</code>)</dt>
+  <dd>Selected provider id; a provider is auto-selected when unset.</dd>
+  <dt id="model"><a class="permalink" href="#model"><code class="Cm">model</code></a>
+    (<code class="Ev">AGENTD_MODEL</code>)</dt>
+  <dd>Model id; an unset value or <code class="Cm">auto</code> infers one from
+      the provider's <span class="Pa">/models</span> listing.</dd>
+  <dt id="effort"><a class="permalink" href="#effort"><code class="Cm">effort</code></a>
+    (<code class="Ev">AGENTD_EFFORT</code>)</dt>
+  <dd>Reasoning effort sent to the provider.</dd>
+  <dt id="preset"><a class="permalink" href="#preset"><code class="Cm">preset</code></a>
+    (<code class="Ev">AGENTD_PRESET</code>)</dt>
+  <dd>Preset applied as a selection layer.</dd>
+  <dt id="system_prompt"><a class="permalink" href="#system_prompt"><code class="Cm">system_prompt</code></a>
+    (<code class="Ev">AGENTD_SYSTEM_PROMPT</code>)</dt>
+  <dd>Base system prompt; built in by default.
+      &#x2018;<code class="Li">@path</code>&#x2019; reads a file and
+      &#x2018;<code class="Li">(none)</code>&#x2019; omits the prompt.</dd>
+  <dt id="system_prompt_append"><a class="permalink" href="#system_prompt_append"><code class="Cm">system_prompt_append</code></a>
+    (<code class="Ev">AGENTD_SYSTEM_PROMPT_APPEND</code>)</dt>
+  <dd>Text or &#x2018;<code class="Li">@path</code>&#x2019; appended to the
+      system prompt.</dd>
+  <dt id="max_turns"><a class="permalink" href="#max_turns"><code class="Cm">max_turns</code></a>
+    (<code class="Ev">AGENTD_MAX_TURNS</code>)</dt>
+  <dd>Abort after this many provider round-trips; default
+      <code class="Cm">0</code> is unlimited.</dd>
+  <dt id="compact.auto"><a class="permalink" href="#compact.auto"><code class="Cm">compact.auto</code></a>
+    (<code class="Ev">AGENTD_COMPACT_AUTO</code>)</dt>
+  <dd>Compact automatically near the context limit; default
+      <code class="Cm">1</code>.</dd>
+  <dt id="compact.threshold"><a class="permalink" href="#compact.threshold"><code class="Cm">compact.threshold</code></a>
+    (<code class="Ev">AGENTD_COMPACT_THRESHOLD</code>)</dt>
+  <dd>Context usage percent that triggers auto compaction; default
+      <code class="Cm">85</code>.</dd>
+  <dt id="context_limit"><a class="permalink" href="#context_limit"><code class="Cm">context_limit</code></a>
+    (<code class="Ev">AGENTD_CONTEXT_LIMIT</code>)</dt>
+  <dd>Context window in tokens used for compaction decisions; default
+      <code class="Cm">128000</code>.</dd>
+  <dt id="no_session"><a class="permalink" href="#no_session"><code class="Cm">no_session</code></a>
+    (<code class="Ev">AGENTD_NO_SESSION</code>)</dt>
+  <dd>Do not record conversations; default <code class="Cm">0</code>.</dd>
+  <dt id="session_retention_days"><a class="permalink" href="#session_retention_days"><code class="Cm">session_retention_days</code></a>
+    (<code class="Ev">AGENTD_SESSION_RETENTION_DAYS</code>)</dt>
+  <dd>Delete sessions idle for this many days; default
+      <code class="Cm">30</code>.</dd>
+  <dt id="no_agents_md"><a class="permalink" href="#no_agents_md"><code class="Cm">no_agents_md</code></a>
+    (<code class="Ev">AGENTD_NO_AGENTS_MD</code>)</dt>
+  <dd>Skip <span class="Pa">AGENTS.md</span> discovery; default
+      <code class="Cm">0</code>.</dd>
+  <dt id="no_env"><a class="permalink" href="#no_env"><code class="Cm">no_env</code></a>
+    (<code class="Ev">AGENTD_NO_ENV</code>)</dt>
+  <dd>Skip the Environment prompt section; default
+    <code class="Cm">0</code>.</dd>
+  <dt id="no_skills"><a class="permalink" href="#no_skills"><code class="Cm">no_skills</code></a>
+    (<code class="Ev">AGENTD_NO_SKILLS</code>)</dt>
+  <dd>Skip skill discovery; default <code class="Cm">0</code>.</dd>
+  <dt id="no_tasks"><a class="permalink" href="#no_tasks"><code class="Cm">no_tasks</code></a>
+    (<code class="Ev">AGENTD_NO_TASKS</code>)</dt>
+  <dd>Disable background tasks and <code class="Cm">task_wait</code>; default
+      <code class="Cm">0</code>.</dd>
+  <dt id="no_hooks"><a class="permalink" href="#no_hooks"><code class="Cm">no_hooks</code></a>
+    (<code class="Ev">AGENTD_NO_HOOKS</code>)</dt>
+  <dd>Do not run executable hooks; default <code class="Cm">0</code>.</dd>
+  <dt id="hooks.timeout"><a class="permalink" href="#hooks.timeout"><code class="Cm">hooks.timeout</code></a>
+    (<code class="Ev">AGENTD_HOOKS_TIMEOUT</code>)</dt>
+  <dd>Timeout for each executable hook; default
+    <code class="Cm">30s</code>.</dd>
+  <dt id="tool_output_cap"><a class="permalink" href="#tool_output_cap"><code class="Cm">tool_output_cap</code></a>
+    (<code class="Ev">AGENTD_TOOL_OUTPUT_CAP</code>)</dt>
+  <dd>Maximum tool output bytes returned to the model; default
+      <code class="Cm">50k</code>.</dd>
+  <dt id="bash.timeout"><a class="permalink" href="#bash.timeout"><code class="Cm">bash.timeout</code></a>
+    (<code class="Ev">AGENTD_BASH_TIMEOUT</code>)</dt>
+  <dd>Default bash timeout before the command detaches as a background task;
+      default <code class="Cm">2m</code>.</dd>
+  <dt id="bash.timeout_max"><a class="permalink" href="#bash.timeout_max"><code class="Cm">bash.timeout_max</code></a>
+    (<code class="Ev">AGENTD_BASH_TIMEOUT_MAX</code>)</dt>
+  <dd>Upper bound for a requested bash timeout; default
+      <code class="Cm">30m</code>.</dd>
+  <dt id="bash.shell"><a class="permalink" href="#bash.shell"><code class="Cm">bash.shell</code></a>
+    (<code class="Ev">AGENTD_BASH_SHELL</code>)</dt>
+  <dd>Shell used by the bash tool; default <code class="Cm">bash</code>, else
+      <code class="Cm">sh</code>.</dd>
+  <dt id="sandbox"><a class="permalink" href="#sandbox"><code class="Cm">sandbox</code></a>
+    (<code class="Ev">AGENTD_SANDBOX</code>)</dt>
+  <dd>Confine tool writes to the session directory with
+      bwrap(1); default
+      <code class="Cm">auto</code>. See
+      <a class="Sx" href="#SANDBOX">Sandbox</a>.</dd>
+  <dt id="sandbox.bwrap"><a class="permalink" href="#sandbox.bwrap"><code class="Cm">sandbox.bwrap</code></a>
+    (<code class="Ev">AGENTD_SANDBOX_BWRAP</code>)</dt>
+  <dd>Explicit path to the bubblewrap binary; default
+      <code class="Cm">bwrap</code> on <code class="Ev">PATH</code>.</dd>
+  <dt id="git.author_name"><a class="permalink" href="#git.author_name"><code class="Cm">git.author_name</code></a>
+    (<code class="Ev">AGENTD_GIT_AUTHOR_NAME</code>)</dt>
+  <dd>Author name for Git commits created by tools; default
+      <code class="Cm">agentd</code>.</dd>
+  <dt id="git.author_email"><a class="permalink" href="#git.author_email"><code class="Cm">git.author_email</code></a>
+    (<code class="Ev">AGENTD_GIT_AUTHOR_EMAIL</code>)</dt>
+  <dd>Author email for Git commits created by tools; default
+      <code class="Cm">agentd@localhost</code>.</dd>
+  <dt id="task.wait_timeout"><a class="permalink" href="#task.wait_timeout"><code class="Cm">task.wait_timeout</code></a>
+    (<code class="Ev">AGENTD_TASK_WAIT_TIMEOUT</code>)</dt>
+  <dd>Default <code class="Cm">task_wait</code> timeout; default
+      <code class="Cm">10m</code>.</dd>
+  <dt id="task.max_running"><a class="permalink" href="#task.max_running"><code class="Cm">task.max_running</code></a>
+    (<code class="Ev">AGENTD_TASK_MAX_RUNNING</code>)</dt>
+  <dd>Maximum running background tasks; default <code class="Cm">32</code>.</dd>
+  <dt id="http.max_retries"><a class="permalink" href="#http.max_retries"><code class="Cm">http.max_retries</code></a>
+    (<code class="Ev">AGENTD_HTTP_MAX_RETRIES</code>)</dt>
+  <dd>Retries for transient HTTP failures; default
+    <code class="Cm">4</code>.</dd>
+  <dt id="http.retry_base"><a class="permalink" href="#http.retry_base"><code class="Cm">http.retry_base</code></a>
+    (<code class="Ev">AGENTD_HTTP_RETRY_BASE</code>)</dt>
+  <dd>Base delay for exponential backoff; default
+    <code class="Cm">1s</code>.</dd>
+  <dt id="http.timeout"><a class="permalink" href="#http.timeout"><code class="Cm">http.timeout</code></a>
+    (<code class="Ev">AGENTD_HTTP_TIMEOUT</code>)</dt>
+  <dd>HTTP request and read timeout; default <code class="Cm">10m</code>.</dd>
+  <dt id="transcript"><a class="permalink" href="#transcript"><code class="Cm">transcript</code></a>
+    (<code class="Ev">AGENTD_TRANSCRIPT</code>)</dt>
+  <dd>Append the model-facing transcript to this file; unset by default.</dd>
+  <dt id="trace"><a class="permalink" href="#trace"><code class="Cm">trace</code></a>
+    (<code class="Ev">AGENTD_TRACE</code>)</dt>
+  <dd>Append each provider request body and every SSE line received to this
+      file; unset by default, and request headers including credentials are
+      never logged.</dd>
+  <dt id="ui.color"><a class="permalink" href="#ui.color"><code class="Cm">ui.color</code></a>
+    (<code class="Ev">AGENTD_UI_COLOR</code>)</dt>
+  <dd>Color interactive REPL output: <code class="Cm">auto</code> (default),
+      <code class="Cm">always</code>, or <code class="Cm">never</code>. With
+      <code class="Cm">auto</code>, whether color is used is left to the
+      environment variables that exist for the purpose:
+      <code class="Ev">NO_COLOR</code> (set to any non-empty value),
+      <code class="Ev">CLICOLOR</code>=0, and <code class="Ev">TERM</code>=dumb
+      disable color; <code class="Ev">CLICOLOR_FORCE</code> and
+      <code class="Ev">FORCE_COLOR</code> (non-empty and not
+      <code class="Cm">0</code>) enable it even when output is not a terminal;
+      otherwise color is used when standard output or standard error is a
+      terminal. <code class="Ev">NO_COLOR</code> wins over the force variables,
+      while an explicit <code class="Cm">always</code> wins over
+      <code class="Ev">NO_COLOR</code>.</dd>
+  <dt id="ui.bell"><a class="permalink" href="#ui.bell"><code class="Cm">ui.bell</code></a>
+    (<code class="Ev">AGENTD_UI_BELL</code>)</dt>
+  <dd>Ring the terminal bell when an interactive prompt finishes; default
+      <code class="Cm">1</code>.</dd>
+</dl>
+</section>
+<section class="Ss">
+<h2 class="Ss" id="Providers"><a class="permalink" href="#Providers">Providers</a></h2>
+<p class="Pp">A &#x2018;<code class="Li">providers.&lt;id&gt;</code>&#x2019;
+    block overlays a built-in provider or defines a custom one:</p>
+<div class="Bd Pp Bd-indent Li">
+<pre>{
+  &quot;provider&quot;: &quot;vllm&quot;,
+  &quot;model&quot;: &quot;Qwen3-30B&quot;,
+  &quot;providers&quot;: {
+    &quot;vllm&quot;: {
+      &quot;type&quot;: &quot;openai&quot;,
+      &quot;base_url&quot;: &quot;http://127.0.0.1:8000/v1&quot;,
+      &quot;api_key_env&quot;: &quot;&quot;,
+      &quot;context_limit&quot;: 65536
+    }
+  }
+}</pre>
+</div>
+<p class="Pp">Fields are <code class="Cm">type</code>
+    (<code class="Cm">openai</code> <span class="No">or</span>
+    <code class="Cm">anthropic</code>), <code class="Cm">base_url</code>,
+    <code class="Cm">display_name</code>, <code class="Cm">api_key_env</code>,
+    <code class="Cm">default_model</code>, <code class="Cm">headers</code> (sent
+    with every request, with
+    &#x2018;<code class="Li">{session_id}</code>&#x2019; replaced by the session
+    id), <code class="Cm">extra_body</code> (merged into the request body),
+    <code class="Cm">context_limit</code>, <code class="Cm">max_tokens</code>,
+    and <code class="Cm">port</code> for <code class="Cm">llamacpp</code> and
+    <code class="Cm">ollama</code>.</p>
+<p class="Pp">Built-in providers:</p>
+<dl class="Bl-tag">
+  <dt id="openai"><a class="permalink" href="#openai"><code class="Cm">openai</code></a></dt>
+  <dd>OpenAI Chat Completions at
+      <a class="permalink" href="#https://api.openai.com/v1"><b class="Sy" id="https://api.openai.com/v1">https://api.openai.com/v1</b></a>,
+      credential <code class="Ev">OPENAI_API_KEY</code>.</dd>
+  <dt id="anthropic"><a class="permalink" href="#anthropic"><code class="Cm">anthropic</code></a></dt>
+  <dd>Anthropic Messages at
+      <a class="permalink" href="#https://api.anthropic.com/v1"><b class="Sy" id="https://api.anthropic.com/v1">https://api.anthropic.com/v1</b></a>,
+      credential <code class="Ev">ANTHROPIC_API_KEY</code>.</dd>
+  <dt id="openrouter"><a class="permalink" href="#openrouter"><code class="Cm">openrouter</code></a></dt>
+  <dd>OpenAI Chat Completions at
+      <a class="permalink" href="#https://openrouter.ai/api/v1"><b class="Sy" id="https://openrouter.ai/api/v1">https://openrouter.ai/api/v1</b></a>,
+      credential <code class="Ev">OPENROUTER_API_KEY</code>.</dd>
+  <dt id="opencode-zen"><a class="permalink" href="#opencode-zen"><code class="Cm">opencode-zen</code></a>,
+    <code class="Cm">opencode-go</code></dt>
+  <dd>OpenAI Chat Completions at
+      <a class="permalink" href="#https://opencode.ai/zen/v1"><b class="Sy" id="https://opencode.ai/zen/v1">https://opencode.ai/zen/v1</b></a>
+      and
+      <a class="permalink" href="#https://opencode.ai/zen/go/v1"><b class="Sy" id="https://opencode.ai/zen/go/v1">https://opencode.ai/zen/go/v1</b></a>,
+      credential <code class="Ev">OPENCODE_API_KEY</code>.</dd>
+  <dt id="deepseek"><a class="permalink" href="#deepseek"><code class="Cm">deepseek</code></a></dt>
+  <dd>OpenAI Chat Completions at
+      <a class="permalink" href="#https://api.deepseek.com/v1"><b class="Sy" id="https://api.deepseek.com/v1">https://api.deepseek.com/v1</b></a>,
+      credential <code class="Ev">DEEPSEEK_API_KEY</code>.</dd>
+  <dt id="llamacpp"><a class="permalink" href="#llamacpp"><code class="Cm">llamacpp</code></a>,
+    <code class="Cm">ollama</code></dt>
+  <dd>Local OpenAI Chat Completions servers at
+      <a class="permalink" href="#http://127.0.0.1:9931/v1"><b class="Sy" id="http://127.0.0.1:9931/v1">http://127.0.0.1:9931/v1</b></a>
+      and
+      <a class="permalink" href="#http://127.0.0.1:11434/v1"><b class="Sy" id="http://127.0.0.1:11434/v1">http://127.0.0.1:11434/v1</b></a>,
+      no credential; ports are set with
+      <code class="Cm">providers.llamacpp.port</code> and
+      <code class="Cm">providers.ollama.port</code>
+      (<code class="Ev">AGENTD_LLAMACPP_PORT</code>,
+      <code class="Ev">AGENTD_OLLAMA_PORT</code>).</dd>
+  <dt id="openai-compatible"><a class="permalink" href="#openai-compatible"><code class="Cm">openai-compatible</code></a>,
+    <code class="Cm">anthropic-compatible</code></dt>
+  <dd>Custom endpoints that require <code class="Cm">base_url</code> and name
+      their credential variable with <code class="Cm">api_key_env</code>; they
+      also read <code class="Ev">AGENTD_OPENAI_BASE_URL</code> and
+      <code class="Ev">AGENTD_ANTHROPIC_BASE_URL</code> when no
+      <code class="Cm">base_url</code> field is set.</dd>
+  <dt id="mock"><a class="permalink" href="#mock"><code class="Cm">mock</code></a></dt>
+  <dd>The internal scripted provider for tests and offline demos, selected with
+      <code class="Fl">--provider</code> <code class="Cm">mock</code> and driven
+      by <code class="Ev">AGENTD_MOCK_SCRIPT</code>.</dd>
+</dl>
+<p class="Pp">When no provider is selected, <code class="Nm">agentd</code> picks
+    the first available public hosted provider in that order; local providers
+    are used only when selected explicitly, and an explicitly selected provider
+    that cannot start is an error.</p>
+<p class="Pp">When no model is selected (no flag, preset, resumed session,
+    config, or <code class="Cm">default_model</code>),
+    <code class="Nm">agentd</code> asks the provider's
+    <span class="Pa">/models</span> endpoint and picks from the returned
+    catalog, ranking chat models over non-chat ones, stable releases over
+    previews, newer versions, the provider's preferred family, and full-sized
+    over mini or nano tiers. <code class="Fl">--model</code>
+    <code class="Cm">auto</code> forces that inference; if discovery fails the
+    run reports the error and asks for <code class="Fl">--model</code>.
+    <code class="Cm">effort</code> is sent as
+    &#x2018;<code class="Li">reasoning_effort</code>&#x2019; for OpenAI-shaped
+    requests; Anthropic requests do not enable extended thinking.</p>
+</section>
+<section class="Ss">
+<h2 class="Ss" id="Presets"><a class="permalink" href="#Presets">Presets</a></h2>
+<p class="Pp">A preset names a favorite provider, model, and effort
+  selection:</p>
+<div class="Bd Pp Bd-indent Li">
+<pre>{
+  &quot;presets&quot;: {
+    &quot;fast&quot;: {
+      &quot;provider&quot;: &quot;openrouter&quot;,
+      &quot;model&quot;: &quot;anthropic/claude-haiku-5&quot;,
+      &quot;effort&quot;: &quot;low&quot;,
+      &quot;description&quot;: &quot;quick everyday model&quot;
+    }
+  }
+}</pre>
+</div>
+<p class="Pp">Presets also accept <code class="Cm">system_prompt</code> and
+    <code class="Cm">system_prompt_append</code>, which override the matching
+    settings while the preset is applied.</p>
+</section>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="SANDBOX"><a class="permalink" href="#SANDBOX">SANDBOX</a></h1>
+<p class="Pp">When bwrap(1) is available,
+    tool writes are confined to the session working directory:
+    <code class="Cm">bash</code> commands and background tasks run under
+    <code class="Cm">bwrap</code> with <span class="Pa">/</span> remounted
+    read-only, <span class="Pa">/dev</span> and <span class="Pa">/proc</span>
+    provided, and only the session directory bound writable, while the native
+    write and edit tools refuse paths outside that directory, including
+    symlinked parents. Reads remain unrestricted.</p>
+<p class="Pp">The daemon, provider HTTP connections, executable hooks, and
+    client and daemon-to-daemon Unix sockets stay outside the sandbox, and
+    commands inside <code class="Cm">bash</code> can still read the filesystem
+    and connect to the daemon socket.</p>
+<p class="Pp"><code class="Cm">sandbox</code>
+    (<code class="Ev">AGENTD_SANDBOX</code>) controls it:
+    <code class="Cm">auto</code> (default) enables the sandbox when
+    <code class="Cm">bwrap</code> is found, <code class="Cm">on</code> requires
+    it, and <code class="Cm">off</code> disables it.
+    <code class="Cm">sandbox.bwrap</code>
+    (<code class="Ev">AGENTD_SANDBOX_BWRAP</code>) selects a specific binary.
+    The daemon resolves the setting, so restart a daemon for
+    environment-variable changes to take effect, while a
+    <span class="Pa">config.json</span> change applies to the next run.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="SESSIONS"><a class="permalink" href="#SESSIONS">SESSIONS</a></h1>
+<p class="Pp">Conversations are recorded as append-only JSONL files under
+    <span class="Pa">~/.local/state/agentd/sessions/&lt;encoded-cwd&gt;/</span>,
+    flushed at each line. <code class="Cm">/compact</code> summarizes older
+    context into a compaction seed; automatic compaction runs before a model
+    request when estimated context usage crosses
+    <code class="Cm">compact.threshold</code> percent of
+    <code class="Cm">context_limit</code>. The same records appear in the
+    <a class="Xr" href="agentctl.1.html">agentctl(1)</a>
+    <code class="Fl">--json</code> stream.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="ENVIRONMENT"><a class="permalink" href="#ENVIRONMENT">ENVIRONMENT</a></h1>
+<dl class="Bl-tag">
+  <dt id="XDG_RUNTIME_DIR"><a class="permalink" href="#XDG_RUNTIME_DIR"><code class="Ev">XDG_RUNTIME_DIR</code></a></dt>
+  <dd>Holds the daemon registry and Unix sockets under
+      <span class="Pa">agentd/</span>; falls back to
+      <span class="Pa">~/.local/state/agentd/run/</span>.</dd>
+  <dt id="XDG_CONFIG_HOME"><a class="permalink" href="#XDG_CONFIG_HOME"><code class="Ev">XDG_CONFIG_HOME</code></a>,
+    <code class="Ev">XDG_STATE_HOME</code></dt>
+  <dd>Locate configuration and sessions.</dd>
+  <dt id="AGENTD_"><a class="permalink" href="#AGENTD_"><code class="Ev">AGENTD_</code></a><var class="Ar">SETTING</var></dt>
+  <dd>Configuration overrides such as <code class="Ev">AGENTD_PROVIDER</code>,
+      <code class="Ev">AGENTD_MODEL</code>,
+      <code class="Ev">AGENTD_SANDBOX</code>,
+      <code class="Ev">AGENTD_MOCK_SCRIPT</code>,
+      <code class="Ev">AGENTD_TRANSCRIPT</code>, and
+      <code class="Ev">AGENTD_TRACE</code>; environment variables override
+      <span class="Pa">config.json</span>. Point the XDG variables at scratch
+      directories to keep test sessions and daemons out of your own state.</dd>
+  <dt id="OPENAI_API_KEY"><a class="permalink" href="#OPENAI_API_KEY"><code class="Ev">OPENAI_API_KEY</code></a>,
+    <code class="Ev">ANTHROPIC_API_KEY</code>, <code class="Ev">...</code></dt>
+  <dd>Provider credentials. The daemon inherits its environment when started, so
+      export credentials before the daemon for a directory is first started or
+      start it explicitly with <code class="Cm">agentctl daemon
+    start</code>.</dd>
+</dl>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="FILES"><a class="permalink" href="#FILES">FILES</a></h1>
+<dl class="Bl-tag">
+  <dt><span class="Pa">~/.config/agentd/config.json</span></dt>
+  <dd>Settings, provider blocks, and presets.</dd>
+  <dt><span class="Pa">~/.config/agentd/AGENTS.md</span></dt>
+  <dd>Global instructions included in the system prompt.</dd>
+  <dt><span class="Pa">~/.config/agentd/hooks/</span></dt>
+  <dd>Global executable lifecycle hooks.</dd>
+  <dt><span class="Pa">.agentd/hooks/</span></dt>
+  <dd>Project executable lifecycle hooks.</dd>
+  <dt><span class="Pa">~/.local/state/agentd/sessions/</span></dt>
+  <dd>Append-only JSONL session files under encoded working directories.</dd>
+  <dt><span class="Pa">$XDG_RUNTIME_DIR/agentd/</span></dt>
+  <dd>Registry entries and Unix sockets for running daemons.</dd>
+</dl>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="DIAGNOSTICS"><a class="permalink" href="#DIAGNOSTICS">DIAGNOSTICS</a></h1>
+<p class="Pp">Startup failures, such as a missing root directory or a duplicate
+    owner for the same root, are written to standard error and exit 1. Daemon
+    ownership and sockets can be inspected with <code class="Cm">agentctl daemon
+    list</code> and <code class="Cm">agentctl daemon status</code>.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="SEE_ALSO"><a class="permalink" href="#SEE_ALSO">SEE
+  ALSO</a></h1>
+<p class="Pp"><a class="Xr" href="agentctl.1.html">agentctl(1)</a>,
+    bwrap(1)</p>
+</section>
+</div>
+<table class="foot">
+  <tr>
+    <td class="foot-date">December 24, 2026</td>
+    <td class="foot-os">Debian</td>
+  </tr>
+</table>
+<hr>
+<p><small><a href="../index.html">agentd</a> &middot; generated from docs/man/agentd.1 by scripts/build-site.sh &middot; <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a></small></p>
+</body>
+</html>

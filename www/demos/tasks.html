@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd demos: tools and background tasks</title>
+</head>
+<body>
+
+<h1>Tools and background tasks</h1>
+
+<p>
+<a href="../index.html">agentd</a> |
+<a href="../docs.html">documentation</a> |
+<a href="index.html">demos</a> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</p>
+
+<hr>
+
+<p>
+A <tt>bash</tt> command that outlives its timeout is not killed. It detaches into a
+background task owned by the daemon, the tool returns immediately with the task id, and the
+output is collected later with <tt>task_wait</tt> (or inspected from the REPL with
+<tt>/tasks</tt>).
+</p>
+
+<p>
+The model here ran <tt>sleep 6; echo build finished</tt> with <tt>timeout_seconds</tt> set
+to 1, so it detached as task <tt>t1</tt>. <tt>/tasks</tt> was then typed at the prompt,
+while the task was still running, and the second prompt collected it:
+</p>
+
+<pre>
+$ agentctl --provider mock
+&gt; [bash] sleep 6; echo build finished
+	command still running after 1s; started background task t1 (use task_wait to collect output)
+Started the build in the background; it is still running.
+&gt; t1  running  sleep 6; echo build finished
+&gt; [task_wait] t1
+	t1: exited 0
+	build finished
+The build finished.
+&gt; t1  exited 0  sleep 6; echo build finished
+&gt;
+</pre>
+
+<p>Lines typed at the prompt:</p>
+
+<pre>
+run the build
+/tasks
+collect its output
+/tasks
+/quit
+</pre>
+
+<h2>What happened</h2>
+
+<ul>
+<li>The first <tt>[bash]</tt> result reports the timeout and the task id instead of a
+    killed command: <tt>command still running after 1s; started background task t1 (use
+    task_wait to collect output)</tt>.</li>
+<li>The first <tt>/tasks</tt> shows <tt>t1  running  sleep 6; echo build finished</tt>.</li>
+<li><tt>[task_wait] t1</tt> blocks until the task ends and returns its exit status and
+    collected output: <tt>t1: exited 0</tt> followed by <tt>build finished</tt>.</li>
+<li>The second <tt>/tasks</tt> shows <tt>t1  exited 0</tt>, the finished state.</li>
+</ul>
+
+<p>
+The default timeout is <tt>bash.timeout</tt> (2 minutes); the model can pass
+<tt>timeout_seconds</tt> up to <tt>bash.timeout_max</tt> (30 minutes), or ask for
+<tt>background</tt> directly to start a task without waiting at all. Tasks are bound to the
+session that started them, so <tt>/tasks kill &lt;id&gt;</tt> or <tt>/tasks kill all</tt>
+stops them, and they keep running across client invocations because the daemon owns them,
+not the client. <tt>task_wait</tt> takes a timeout (<tt>task.wait_timeout</tt>, 10 minutes
+by default) and a <tt>kill</tt> flag. <tt>no_tasks</tt>
+(<tt>AGENTD_NO_TASKS=1</tt>) removes the whole mechanism, including the <tt>task_wait</tt>
+tool.
+</p>
+
+<p>
+The same model-facing tools are <tt>read</tt>, <tt>edit</tt>, <tt>write</tt>,
+<tt>bash</tt>, and <tt>task_wait</tt>. File tools resolve relative paths against the
+session directory and are forwarded to the daemon that owns the target path when it is not
+this one.
+</p>
+
+<hr>
+
+<p>
+<a href="repl.html">previous: the REPL</a> &middot;
+<a href="hooks.html">next: hooks</a> &middot;
+<a href="index.html">all demos</a> &middot;
+<a href="../index.html">home</a>
+</p>
+
+<p><small>
+<a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot;
+<a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a>
+</small></p>
+
+</body>
+</html>

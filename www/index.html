@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd -- a minimalist, unix-native coding assistant</title>
+</head>
+<body>
+
+<h1>agentd</h1>
+
+<p><b>a minimalist, unix-native coding assistant</b></p>
+
+<p>
+<a href="docs.html">documentation</a> |
+<a href="demos/index.html">demos</a> |
+<a href="man/agentctl.1.html">agentctl(1)</a> |
+<a href="man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</p>
+
+<hr>
+
+<p>
+<tt>agentd</tt> is a coding assistant you run from the terminal. A small daemon owns a
+directory tree and the <tt>agentctl</tt> client drives it from anywhere inside that tree.
+It talks to hosted or local models, executes tools, keeps plain-text sessions, and prints
+line-oriented output suitable for scripts, mail, and other automation.
+</p>
+
+<h2>What it does</h2>
+
+<ul>
+<li>Conversations: an interactive line-oriented REPL, or one-shot runs
+    (<tt>agentctl do</tt>) whose final answer goes to stdout.</li>
+<li>A per-directory daemon that keeps sessions, provider streams, tools, and background
+    tasks alive across client invocations, with prompts for a directory queued one at a
+    time.</li>
+<li>Providers: OpenAI and Anthropic compatible endpoints, hosted services, and local
+    servers such as llama.cpp and Ollama.</li>
+<li>Tools: <tt>read</tt>, <tt>write</tt>, <tt>edit</tt>, <tt>bash</tt>, and background
+    tasks that keep running when a command outlives its timeout.</li>
+<li>Plain-text JSONL sessions that resume later, with manual and automatic context
+    compaction.</li>
+<li>Git-style executable hooks for prompts and tool calls, plus an optional bubblewrap
+    sandbox that confines tool writes to the session directory.</li>
+<li>Automation: a <tt>--json</tt> record stream and newline-delimited JSON over Unix
+    sockets for scripts, mail, and orchestrators.</li>
+</ul>
+
+<h2>Quick start</h2>
+
+<pre>
+    make install                   # opam dependencies, then dune install
+
+    export OPENAI_API_KEY=...      # or ANTHROPIC_API_KEY, or a local server
+
+    agentctl                       # interactive REPL
+    agentctl do "list TODOs"       # one-shot answer on stdout
+    printf "explain x" | agentctl do   # prompt from stdin
+    agentctl -c                    # continue the latest session here
+    agentctl daemon list           # inspect running daemons
+</pre>
+
+<p>
+Requires OCaml 5, dune, and opam; no C code, no second language, no bundled HTTP binary.
+Credentials are read by the daemon process, not by the client.
+</p>
+
+<h2>Documentation</h2>
+
+<ul>
+<li><a href="docs.html">documentation</a> -- install, providers, sessions, tools, hooks,
+    sandbox, daemons, scripting, files and environment.</li>
+<li><a href="man/index.html">manual pages</a> -- the installed reference:
+    <a href="man/agentctl.1.html">agentctl(1)</a> for the client (every flag, the REPL
+    commands, runs and re-attachment, hooks, exit status, examples) and
+    <a href="man/agentd.1.html">agentd(1)</a> for the daemon (options, every setting, the
+    provider blocks, presets, the sandbox, sessions, diagnostics).</li>
+<li><a href="demos/index.html">demos</a> -- recorded terminal sessions: one-shot runs,
+    the REPL, tools and background tasks, hooks, and the mail front end.</li>
+<li><a href="https://github.com/phikal/agentd/blob/master/docs/philosophy.md">philosophy</a>
+    -- what agentd deliberately does not have, and why.</li>
+<li><a href="https://github.com/phikal/agentd/blob/master/docs/CHANGELOG.md">changelog</a>
+    -- what changed.</li>
+<li><a href="https://github.com/phikal/agentd/blob/master/AGENTS.md">AGENTS.md</a> -- the
+    repository's own guide to its layout, conventions, and tests.</li>
+</ul>
+
+<h2>How it is put together</h2>
+
+<pre>
+    agentctl (client) &lt;-- Unix socket, JSONL --&gt; agentd (per tree)
+                                                 |
+                                                 +--&gt; provider (HTTPS, streamed)
+                                                 +--&gt; tools (read, write, edit,
+                                                 |            bash, background tasks)
+                                                 +--&gt; hooks (global and project)
+                                                 +--&gt; sessions (XDG_STATE_HOME)
+</pre>
+
+<p>
+A daemon is started at the Git repository root (or the working directory outside Git) the
+first time a client needs it. Nested daemons own their own subtrees; a daemon that receives a
+request for a directory owned by a peer relays the request, its events, and its response, and
+file tools aimed at a peer's path are forwarded the same way.
+</p>
+
+<hr>
+
+<p><small>
+<a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot;
+new code is free software under the
+<a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License,
+version 3 or later</a>; portions derived from hax remain available under the
+<a href="https://opensource.org/license/mit">MIT License</a>.
+</small></p>
+
+</body>
+</html>

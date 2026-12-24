@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd demos: the REPL</title>
+</head>
+<body>
+
+<h1>The REPL</h1>
+
+<p>
+<a href="../index.html">agentd</a> |
+<a href="../docs.html">documentation</a> |
+<a href="index.html">demos</a> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</p>
+
+<hr>
+
+<p>
+<tt>agentctl</tt> with no arguments reads complete lines with a plain <tt>&gt;</tt> prompt
+and never enters raw mode. Two prompts were asked here: the first made the model write
+<tt>hello.py</tt> and run it, the second was a follow-up in the same conversation, and then
+<tt>/session</tt> and <tt>/tasks</tt> were run before <tt>/quit</tt>. (Input is not echoed in
+this recording, because it was piped in; the lines typed are listed below.)
+</p>
+
+<pre>
+$ agentctl --provider mock
+&gt; [write] hello.py
+	created hello.py (1 line, 22 bytes)
+[bash] python3 hello.py
+	hello, world
+Wrote hello.py and ran it: it prints hello, world.
+&gt; NOTES.md lists two TODOs.
+&gt; session b388c5ee-2c5a-4679-989f-6cdf55132ccc
+provider: mock
+model: mock
+messages: 16
+cost: $0.0013
+&gt; no background tasks
+&gt;
+</pre>
+
+<p>Lines typed at the prompt:</p>
+
+<pre>
+write and run a hello world script
+what does NOTES.md contain?
+/session
+/tasks
+/quit
+</pre>
+
+<h2>The rendering</h2>
+
+<ul>
+<li><tt>[write] hello.py</tt> -- a tool call line: the tool name in brackets, then the
+    argument summary. Tool results are the tab-prefixed rows under it, so they stay
+    distinguishable from model text when the output is copied into a log or a mail.</li>
+<li><tt>Wrote hello.py and ran it...</tt> -- assistant text, printed as written.</li>
+<li><tt>&gt; NOTES.md lists two TODOs.</tt> -- the answer to the second prompt, in the same
+    session, so the model still sees the file it wrote a moment ago.</li>
+<li><tt>/session</tt> -- the session id and the selection it is running under.</li>
+<li><tt>/tasks</tt> -- background tasks bound to this session; there were none here (see
+    <a href="tasks.html">the background task demo</a> for one that is running).</li>
+</ul>
+
+<p>
+Attached to a terminal, the REPL colors assistant text, tool lines, and errors and rings
+the completion bell; piped or redirected output (as recorded here) contains no escape
+sequences unless color is forced. <tt>ui.color</tt> and <tt>ui.bell</tt> control it, and
+with the default <tt>ui.color=auto</tt> the environment decides: <tt>NO_COLOR</tt>,
+<tt>CLICOLOR=0</tt>, and <tt>TERM=dumb</tt> switch color off, while
+<tt>CLICOLOR_FORCE</tt> and <tt>FORCE_COLOR</tt> switch it on even off a terminal.
+</p>
+
+<p>
+The slash commands are <tt>/new</tt>, <tt>/resume</tt>, <tt>/provider</tt>,
+<tt>/model</tt>, <tt>/effort</tt>, <tt>/preset</tt>, <tt>/compact</tt>,
+<tt>/tasks</tt>, <tt>/session</tt>, <tt>/config</tt>, <tt>/help</tt>, and
+<tt>/quit</tt>; each accepts arguments, so <tt>/model qwen3</tt> or <tt>/preset fast</tt>
+changes the selection for the rest of the conversation. At the prompt, Ctrl-C redraws the
+prompt; during a run it cancels the run while keeping the session open and resumable.
+</p>
+
+<hr>
+
+<p>
+<a href="one-shot.html">previous: one-shot runs</a> &middot;
+<a href="tasks.html">next: tools and background tasks</a> &middot;
+<a href="index.html">all demos</a> &middot;
+<a href="../index.html">home</a>
+</p>
+
+<p><small>
+<a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot;
+<a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a>
+</small></p>
+
+</body>
+</html>
