@@ -123,10 +123,14 @@ let settings : setting list =
       description =
         "Colon-separated directories kept writable inside the sandbox in addition to the \
          session directory; /tmp is always included" };
-    { key = "git.author_name"; env = "AGENTD_GIT_AUTHOR_NAME"; default = "agentd";
-      value_kind = `String; description = "Author name for Git commits created by tools" };
-    { key = "git.author_email"; env = "AGENTD_GIT_AUTHOR_EMAIL"; default = "agentd@localhost";
-      value_kind = `String; description = "Author email for Git commits created by tools" };
+    { key = "git.author_name"; env = "AGENTD_GIT_AUTHOR_NAME"; default = "";
+      value_kind = `String;
+      description =
+        "Author name for Git commits created by tools (default: the model that made them)" };
+    { key = "git.author_email"; env = "AGENTD_GIT_AUTHOR_EMAIL"; default = "";
+      value_kind = `String;
+      description =
+        "Author email for Git commits created by tools (default: <author name>@localhost)" };
     { key = "task.wait_timeout"; env = "AGENTD_TASK_WAIT_TIMEOUT"; default = "10m";
       value_kind = `Duration; description = "Default task_wait timeout" };
     { key = "task.max_running"; env = "AGENTD_TASK_MAX_RUNNING"; default = "32"; value_kind = `Int;

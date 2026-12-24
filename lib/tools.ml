@@ -34,6 +34,7 @@ and ctx = {
   session_id : string;
   tasks : Task.registry;
   cfg : Config.t;
+  model : string;
   cancel : Cancel.t;
   remote : path:string -> tool:string -> args:string -> string option;
 }
@@ -494,11 +495,21 @@ let wait_with_cancel ~ctx ~deadline task =
     Task.signal_group task Sys.sigkill;
     raise Cancel.Cancelled
 
-(* Commits made through the bash tool are authored by the agent; the committer stays the
-   repository's configured Git user because only GIT_AUTHOR_* is overridden. *)
-let git_author_env cfg =
-  let name = String.trim (Config.string cfg "git.author_name") in
-  let email = String.trim (Config.string cfg "git.author_email") in
+(* Commits made through the bash tool are authored by the model that made them, so history
+   names the model the same way the session file does, never the daemon that ran it; the
+   committer stays the repository's configured Git user because only GIT_AUTHOR_* is
+   overridden. [git.author_name] and [git.author_email] override the author when set. *)
+let git_author_env ~model cfg =
+  let name =
+    match String.trim (Config.string cfg "git.author_name") with
+    | "" -> String.trim model
+    | name -> name
+  in
+  let email =
+    match String.trim (Config.string cfg "git.author_email") with
+    | "" -> if name = "" then "" else name ^ "@localhost"
+    | email -> email
+  in
   if name = "" || email = "" then []
   else [ ("GIT_AUTHOR_NAME", name); ("GIT_AUTHOR_EMAIL", email) ]
 
@@ -554,7 +565,7 @@ let bash_tool ctx args =
                 | Error message -> message
                 | Ok (executable, argv) ->
                 let task = Task.create_task ~registry:ctx.tasks ~session_id:ctx.session_id ?name ~command () in
-                Task.launch ~executable ~argv ~env_overrides:(git_author_env ctx.cfg) ~env:ctx.env ~daemon_sw:ctx.sw ~cwd:ctx.cwd ~task;
+                Task.launch ~executable ~argv ~env_overrides:(git_author_env ~model:ctx.model ctx.cfg) ~env:ctx.env ~daemon_sw:ctx.sw ~cwd:ctx.cwd ~task;
                 let registered = ref false in
                 let register () =
                   if not !registered then begin

@@ -847,6 +847,7 @@ let test_tools () =
           session_id = "test";
           tasks;
           cfg;
+          model = "mock";
           cancel = Cancel.create ();
           remote = (fun ~path:_ ~tool:_ ~args:_ -> None);
         }
@@ -1024,15 +1025,22 @@ let test_runs () =
 let test_git_author_env () =
   with_isolated_xdg (fun ~dir:_ ~config:_ ~state:_ ->
       let cfg = Config.load () in
-      check (list (pair string string)) "default agent author"
-        [ ("GIT_AUTHOR_NAME", "agentd"); ("GIT_AUTHOR_EMAIL", "agentd@localhost") ]
-        (Tools.git_author_env cfg);
+      check (list (pair string string)) "default author is the model"
+        [ ("GIT_AUTHOR_NAME", "deepseek-flash"); ("GIT_AUTHOR_EMAIL", "deepseek-flash@localhost") ]
+        (Tools.git_author_env ~model:"deepseek-flash" cfg);
+      check (list (pair string string)) "no model and no setting names nobody" []
+        (Tools.git_author_env ~model:"" cfg);
+      with_env_var "AGENTD_GIT_AUTHOR_NAME" "bot" (fun () ->
+          let cfg = Config.load () in
+          check (list (pair string string)) "name overridden by env, email follows it"
+            [ ("GIT_AUTHOR_NAME", "bot"); ("GIT_AUTHOR_EMAIL", "bot@localhost") ]
+            (Tools.git_author_env ~model:"deepseek-flash" cfg));
       with_env_var "AGENTD_GIT_AUTHOR_NAME" "bot" (fun () ->
           with_env_var "AGENTD_GIT_AUTHOR_EMAIL" "bot@example.com" (fun () ->
               let cfg = Config.load () in
               check (list (pair string string)) "author overridden by env"
                 [ ("GIT_AUTHOR_NAME", "bot"); ("GIT_AUTHOR_EMAIL", "bot@example.com") ]
-                (Tools.git_author_env cfg))))
+                (Tools.git_author_env ~model:"deepseek-flash" cfg))))
 
 let test_provider_json () =
   let request : Llm.request =

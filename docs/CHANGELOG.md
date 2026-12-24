@@ -116,7 +116,10 @@
   `sandbox.bwrap` (`AGENTD_SANDBOX_BWRAP`) to choose the binary. The daemon, its provider
   connections, hooks, and client/daemon sockets are not sandboxed, so communication keeps working.
 - Tool results in the REPL are prefixed with a tab instead of the `  | ` gutter.
-- Git commits created through the bash tool are authored by the agent
-  (`agentd <agentd@localhost>` by default), while the repository's configured Git user remains
-  the committer. Override the author with `git.author_name` / `git.author_email` or their
-  `AGENTD_GIT_AUTHOR_NAME` / `AGENTD_GIT_AUTHOR_EMAIL` environment variables.
+- Git commits created through the bash tool are authored by the model that made them
+  (`<model> <model@localhost>`, so a commit by `deepseek-flash` is
+  `deepseek-flash <deepseek-flash@localhost>`), never by the daemon that ran the tool, while the
+  repository's configured Git user remains the committer. Override the author with
+  `git.author_name` / `git.author_email` or their `AGENTD_GIT_AUTHOR_NAME` /
+  `AGENTD_GIT_AUTHOR_EMAIL` environment variables; an explicit name without an email pairs with
+  `<name>@localhost`.

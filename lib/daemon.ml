@@ -415,6 +415,7 @@ let handle_tool (st : state) conn ~id ~params =
           session_id = "remote-tool";
           tasks = st.tasks;
           cfg;
+          model = Config.string cfg "model";
           cancel = Cancel.create ();
           remote = (fun ~path:_ ~tool:_ ~args:_ -> None);
         }

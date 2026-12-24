@@ -113,10 +113,10 @@ let test_e2e_git_identity () =
             else None)
           records
       in
-      check bool "agent author, repo committer" true
+      check bool "model author, repo committer" true
         (List.exists
            (fun o ->
-             contains_substring ~sub:"agentd|agentd@localhost|Repo User|repo@example.com" o)
+             contains_substring ~sub:"mock|mock@localhost|Repo User|repo@example.com" o)
            outputs))
 
 (* Wait until the daemon has created a session file for the project directory. *)

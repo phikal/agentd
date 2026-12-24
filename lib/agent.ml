@@ -539,6 +539,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                                               session_id = owner_id;
                                               tasks;
                                               cfg;
+                                              model;
                                               cancel = req.cancel;
                                               remote = req.remote;
                                             }
