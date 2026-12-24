@@ -7,10 +7,13 @@ mail client shows the exchange as one thread. Each thread is one agentd session,
 reply continues the same conversation. A recorded dry run against a fake mail server is on the
 [mail demo page](https://phikal.github.io/agentd/demos/mail.html).
 
-```text
-mail client ──SMTP──▶ mailbox ──IMAP──▶ agentd-mail ──agentctl do --json──▶ agentd ──▶ provider
-                                             │
-                                             └──SMTP──▶ threaded reply (Re: subject, In-Reply-To, References)
+```mermaid
+flowchart LR
+  client["mail client"] -->|SMTP| mailbox
+  mailbox -->|IMAP| mail["agentd-mail"]
+  mail -->|"agentctl do --json"| agentd
+  agentd --> provider
+  mail -->|SMTP| reply["threaded reply<br>Re: subject, In-Reply-To, References"]
 ```
 
 The script is Python 3 with the standard library only (`imaplib`, `smtplib`, `email`); agentd
