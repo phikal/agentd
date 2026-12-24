@@ -1,0 +1,43 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+
+(* Filesystem paths, XDG directories, and small file helpers. *)
+
+val getenv : string -> string option
+val getenv_nonempty : string -> string option
+
+val home : unit -> string
+val xdg : var:string -> fallback:string -> string
+
+val config_dir : unit -> string
+val state_dir : unit -> string
+val runtime_dir : unit -> string
+val config_file : unit -> string
+
+val mkdir_p : string -> unit
+
+val read_file : string -> string
+val read_file_opt : string -> string option
+val write_file : string -> string -> unit
+val write_file_atomic : string -> string -> unit
+
+(* Resolve symlinks when possible, and normalize lexically otherwise. *)
+val canonical : string -> string
+val normalize : string -> string
+
+val is_subpath : root:string -> string -> bool
+val expand_home : string -> string
+
+(* Resolve a user-supplied path against a working directory. *)
+val resolve : cwd:string -> string -> string
+
+val display_path : string -> string
+
+val md5_hex : string -> string
+val slug_of_path : string -> string
+
+val sessions_dir : cwd:string -> string
+
+val prune_old_files : days:int -> string -> unit
+
+val which : string -> string option
+val shell : unit -> string
