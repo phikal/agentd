@@ -107,6 +107,11 @@ let settings : setting list =
          on requires it; off disables)" };
     { key = "sandbox.bwrap"; env = "AGENTD_SANDBOX_BWRAP"; default = ""; value_kind = `String;
       description = "Path to the bubblewrap binary (default: bwrap on PATH)" };
+    { key = "sandbox.writable"; env = "AGENTD_SANDBOX_WRITABLE"; default = "/tmp";
+      value_kind = `String;
+      description =
+        "Colon-separated directories kept writable inside the sandbox in addition to the \
+         session directory; /tmp is always included" };
     { key = "git.author_name"; env = "AGENTD_GIT_AUTHOR_NAME"; default = "agentd";
       value_kind = `String; description = "Author name for Git commits created by tools" };
     { key = "git.author_email"; env = "AGENTD_GIT_AUTHOR_EMAIL"; default = "agentd@localhost";
@@ -131,6 +136,10 @@ let settings : setting list =
          FORCE_COLOR, and the terminal decide), always, or never" };
     { key = "ui.bell"; env = "AGENTD_UI_BELL"; default = "1"; value_kind = `Bool;
       description = "Ring the terminal bell when an interactive prompt finishes (not on dumb terminals)" };
+    { key = "ui.notify"; env = "AGENTD_UI_NOTIFY"; default = "auto"; value_kind = `String;
+      description =
+        "OSC 9 notification when a job finishes: auto (terminals known to support OSC 9, such \
+         as iTerm2, WezTerm, and kitty), on, or off" };
   ]
 
 let setting_of_key key = List.find_opt (fun s -> s.key = key) settings

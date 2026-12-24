@@ -61,12 +61,19 @@ movement or raw terminal mode.
 One-shot and
 .Fl -json
 output never contains escape sequences.
-Only the interactive REPL may emit SGR color attributes
-and the completion bell, controlled by the
+Only the interactive REPL may emit SGR color attributes,
+the completion bell, and OSC 9 job-finished notifications, controlled by the
 .Cm ui.color
-( auto by default, always, or never) and
-.Cm ui.bell
+( auto by default, always, or never),
+.Cm ui.bell ,
+and
+.Cm ui.notify
 settings.
+Notifications are sent only on terminals known to support OSC 9
+(iTerm2, WezTerm, and kitty) unless
+.Cm ui.notify
+is set to
+.Cm on .
 With
 .Cm auto ,
 the environment decides: NO_COLOR, CLICOLOR=0, and

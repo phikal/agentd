@@ -621,8 +621,9 @@ let bash_description ?(sandbox = false) ~tasks () =
   in
   if sandbox then
     body
-    ^ "\n- The filesystem sandbox confines writes to the session working directory; the rest \
-       of the filesystem is read-only, so commands that write elsewhere fail."
+    ^ "\n- The filesystem sandbox keeps the session working directory, /tmp, and any directories \
+       listed in `sandbox.writable` writable; the rest of the filesystem is read-only, so \
+       commands that write elsewhere fail."
   else body
 
 let bash_params ~tasks =
