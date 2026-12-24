@@ -246,15 +246,33 @@ let test_types_roundtrip () =
     (Types.is_typed_prompt (Types.User { text = "x"; origin = Some Types.Task_note }))
 
 let test_diff () =
-  let diff = Diff.unified ~old_path:"a" ~new_path:"a" ~old_text:"one\ntwo\nthree\n" ~new_text:"one\nTWO\nthree\n" in
-  check bool "has headers" true (String.length diff > 0);
-  check bool "has removal" true
-    (List.exists (fun line -> String.length line > 0 && line.[0] = '-' && not (String.length line >= 3 && String.sub line 0 3 = "---"))
-       (String.split_on_char '\n' diff));
-  check bool "has addition" true
-    (List.exists (fun line -> String.length line > 0 && line.[0] = '+' && not (String.length line >= 3 && String.sub line 0 3 = "+++"))
-       (String.split_on_char '\n' diff));
-  check string "identical yields empty" "" (Diff.unified ~old_path:"a" ~new_path:"a" ~old_text:"x" ~new_text:"x")
+  Eio_main.run @@ fun env ->
+  let unified ?(old_text = "one\ntwo\nthree\n") ?(new_text = "one\nTWO\nthree\n") () =
+    Diff.unified ~env ~old_path:"a" ~new_path:"a" ~old_text ~new_text
+  in
+  (match unified () with
+  | None -> fail "diff(1) produced no diff"
+  | Some diff ->
+      check bool "has headers" true (String.length diff > 0);
+      check bool "has old label" true (contains_substring ~sub:"--- a/a" diff);
+      check bool "has new label" true (contains_substring ~sub:"+++ b/a" diff);
+      check bool "has hunk header" true (contains_substring ~sub:"@@" diff);
+      check bool "has removal" true
+        (List.exists
+           (fun line ->
+             String.length line > 0 && line.[0] = '-'
+             && not (String.length line >= 3 && String.sub line 0 3 = "---"))
+           (String.split_on_char '\n' diff));
+      check bool "has addition" true
+        (List.exists
+           (fun line ->
+             String.length line > 0 && line.[0] = '+'
+             && not (String.length line >= 3 && String.sub line 0 3 = "+++"))
+           (String.split_on_char '\n' diff)));
+  check (option string) "identical yields empty" (Some "") (unified ~old_text:"x" ~new_text:"x" ());
+  (* A missing diff(1) is reported as [None], not as an empty diff. *)
+  with_env_var "PATH" "/nonexistent-path-for-diff" (fun () ->
+      check (option string) "missing diff(1) yields none" None (unified ()))
 
 let test_hooks_discovery () =
   with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
@@ -474,19 +492,34 @@ let test_turn () =
   | _ -> fail "expected interrupted assistant item"
 
 let test_style () =
+  let env pairs name = List.assoc_opt name pairs in
+  let xterm = [ ("TERM", "xterm-256color") ] in
   check bool "auto tty" true
-    (Style.color_enabled ~setting:"auto" ~is_tty:true ~term:(Some "xterm-256color") ~no_color:None);
+    (Style.color_enabled ~setting:"auto" ~is_tty:true ~env:(env xterm));
   check bool "auto not tty" false
-    (Style.color_enabled ~setting:"auto" ~is_tty:false ~term:(Some "xterm-256color") ~no_color:None);
+    (Style.color_enabled ~setting:"auto" ~is_tty:false ~env:(env xterm));
   check bool "auto dumb term" false
-    (Style.color_enabled ~setting:"auto" ~is_tty:true ~term:(Some "dumb") ~no_color:None);
+    (Style.color_enabled ~setting:"auto" ~is_tty:true ~env:(env [ ("TERM", "dumb") ]));
   check bool "auto NO_COLOR" false
-    (Style.color_enabled ~setting:"auto" ~is_tty:true ~term:(Some "xterm-256color")
-       ~no_color:(Some "1"));
+    (Style.color_enabled ~setting:"auto" ~is_tty:true
+       ~env:(env (("NO_COLOR", "1") :: xterm)));
+  check bool "auto CLICOLOR=0" false
+    (Style.color_enabled ~setting:"auto" ~is_tty:true
+       ~env:(env (("CLICOLOR", "0") :: xterm)));
+  check bool "auto CLICOLOR_FORCE off a tty" true
+    (Style.color_enabled ~setting:"auto" ~is_tty:false
+       ~env:(env [ ("CLICOLOR_FORCE", "1"); ("TERM", "dumb") ]));
+  check bool "auto FORCE_COLOR off a tty" true
+    (Style.color_enabled ~setting:"auto" ~is_tty:false
+       ~env:(env [ ("FORCE_COLOR", "1") ]));
+  check bool "auto NO_COLOR beats FORCE_COLOR" false
+    (Style.color_enabled ~setting:"auto" ~is_tty:true
+       ~env:(env [ ("NO_COLOR", "1"); ("FORCE_COLOR", "1"); ("CLICOLOR_FORCE", "1") ]));
   check bool "always ignores tty and NO_COLOR" true
-    (Style.color_enabled ~setting:"always" ~is_tty:false ~term:None ~no_color:(Some "1"));
+    (Style.color_enabled ~setting:"always" ~is_tty:false
+       ~env:(env [ ("NO_COLOR", "1") ]));
   check bool "never overrides tty" false
-    (Style.color_enabled ~setting:"never" ~is_tty:true ~term:(Some "xterm-256color") ~no_color:None);
+    (Style.color_enabled ~setting:"never" ~is_tty:true ~env:(env xterm));
   let styled = { Style.color = true; bell = true } in
   check string "assistant styled" "\027[1;36mhello\027[0m" (Style.assistant styled "hello");
   check string "assistant plain when disabled" "hello" (Style.assistant Style.disabled "hello");
@@ -543,6 +576,52 @@ let test_tools () =
       check bool "read shows line number" true
         (List.exists (fun line -> String.length line > 0)
            (String.split_on_char '\n' read_out));
+      (* An edits array applies in order and reports a unified diff from diff(1). *)
+      let multi =
+        Tools.run ctx ~name:"edit"
+          ~args:{|{"path":"a.txt","edits":[{"old_string":"0ne","new_string":"ONE"},{"old_string":"TWO","new_string":"TWO\nTHREE"}]}|}
+      in
+      check bool "multi edit succeeds" true (String.starts_with ~prefix:"edited a.txt" multi);
+      check bool "multi edit shows a unified diff" true
+        (contains_substring ~sub:"--- a/a.txt" multi
+        && contains_substring ~sub:"+THREE" multi);
+      check string "multi edit applied in order" "ONE\nTWO\nTHREE\n"
+        (Option.get (Paths.read_file_opt (Filename.concat dir "a.txt")));
+      (* A failing item leaves the file untouched. *)
+      let failed =
+        Tools.run ctx ~name:"edit"
+          ~args:{|{"path":"a.txt","edits":[{"old_string":"ONE","new_string":"1"},{"old_string":"missing","new_string":"x"}]}|}
+      in
+      check bool "failed multi edit is reported" true
+        (String.starts_with ~prefix:"edit failed (file unchanged)" failed);
+      check string "failed multi edit leaves the file alone" "ONE\nTWO\nTHREE\n"
+        (Option.get (Paths.read_file_opt (Filename.concat dir "a.txt")));
+      check bool "edit of a missing file is reported" true
+        (String.starts_with ~prefix:"edit: missing.txt: cannot read file"
+           (Tools.run ctx ~name:"edit"
+              ~args:{|{"path":"missing.txt","old_string":"a","new_string":"b"}|}));
+      check bool "unknown tool is reported" true
+        (Tools.run ctx ~name:"nope" ~args:"{}" = "unknown tool: nope");
+      (* write creates parent directories and tells an unchanged rewrite apart from an edit. *)
+      let nested = Tools.run ctx ~name:"write" ~args:{|{"path":"nested/dir/b.txt","content":"deep\n"}|} in
+      check bool "write creates parent directories" true
+        (String.starts_with ~prefix:"created nested/dir/b.txt" nested);
+      check string "nested file written" "deep\n"
+        (Option.get (Paths.read_file_opt (Filename.concat dir "nested/dir/b.txt")));
+      let unchanged =
+        Tools.run ctx ~name:"write" ~args:{|{"path":"nested/dir/b.txt","content":"deep\n"}|}
+      in
+      check bool "rewriting the same content reports unchanged" true
+        (contains_substring ~sub:"(unchanged)" unchanged);
+      let changed =
+        Tools.run ctx ~name:"write" ~args:{|{"path":"nested/dir/b.txt","content":"deeper\n"}|}
+      in
+      check bool "a changed rewrite shows a diff" true
+        (contains_substring ~sub:"--- a/nested/dir/b.txt" changed
+        && contains_substring ~sub:"+deeper" changed);
+      check bool "unknown task is reported" true
+        (contains_substring ~sub:"no such task: nope"
+           (Tools.run ctx ~name:"task_wait" ~args:{|{"id":"nope","timeout_seconds":0}|}));
       let remote_ctx = { ctx with remote = (fun ~path:_ ~tool:_ ~args:_ -> Some "forwarded output") } in
       check string "remote forwarding shortcut" "forwarded output"
         (Tools.run remote_ctx ~name:"read" ~args:{|{"path":"/elsewhere/x"}|}))

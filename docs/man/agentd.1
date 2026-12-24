@@ -209,14 +209,32 @@ unset by default, and request headers including credentials are never logged.
 .It Cm ui.color Pq Ev AGENTD_UI_COLOR
 Color interactive REPL output:
 .Cm auto
-(default; only when standard output is a terminal with a capable
-.Ev TERM
-and
-.Ev NO_COLOR
-is unset),
+(default),
 .Cm always ,
 or
 .Cm never .
+With
+.Cm auto ,
+whether color is used is left to the environment variables that exist for
+the purpose:
+.Ev NO_COLOR
+(set to any non-empty value),
+.Ev CLICOLOR Ns = Ns 0 ,
+and
+.Ev TERM Ns = Ns dumb
+disable color;
+.Ev CLICOLOR_FORCE
+and
+.Ev FORCE_COLOR
+(non-empty and not
+.Cm 0 )
+enable it even when output is not a terminal; otherwise color is used when
+standard output or standard error is a terminal.
+.Ev NO_COLOR
+wins over the force variables, while an explicit
+.Cm always
+wins over
+.Ev NO_COLOR .
 .It Cm ui.bell Pq Ev AGENTD_UI_BELL
 Ring the terminal bell when an interactive prompt finishes; default
 .Cm 1 .

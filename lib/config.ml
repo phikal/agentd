@@ -126,7 +126,9 @@ let settings : setting list =
     { key = "trace"; env = "AGENTD_TRACE"; default = ""; value_kind = `String;
       description = "Append redacted HTTP/SSE traffic to this file" };
     { key = "ui.color"; env = "AGENTD_UI_COLOR"; default = "auto"; value_kind = `String;
-      description = "Color interactive REPL output: auto (TTY only), always, or never" };
+      description =
+        "Color interactive REPL output: auto (NO_COLOR, CLICOLOR, TERM, CLICOLOR_FORCE, \
+         FORCE_COLOR, and the terminal decide), always, or never" };
     { key = "ui.bell"; env = "AGENTD_UI_BELL"; default = "1"; value_kind = `Bool;
       description = "Ring the terminal bell when an interactive prompt finishes" };
   ]
