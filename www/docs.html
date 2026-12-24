@@ -141,8 +141,10 @@ arguments as context; with no arguments, that input becomes the prompt.
 <p>
 Output is strictly line-oriented: complete plain-text lines, no cursor movement, no raw
 terminal mode. One-shot and <tt>--json</tt> output never contain escape sequences; only the
-interactive REPL may color its output and ring the completion bell
-(<tt>ui.color</tt>, <tt>ui.bell</tt>). With the default <tt>ui.color=auto</tt> the
+interactive REPL may color its output, ring the completion bell, and send an OSC 9
+job-finished notification (<tt>ui.color</tt>, <tt>ui.bell</tt>, <tt>ui.notify</tt>).
+Notifications are sent only on terminals known to support OSC 9 (iTerm2, WezTerm, and kitty)
+unless <tt>ui.notify=on</tt>. With the default <tt>ui.color=auto</tt> the
 environment decides: <tt>NO_COLOR</tt>, <tt>CLICOLOR=0</tt>, and <tt>TERM=dumb</tt> disable
 color, <tt>CLICOLOR_FORCE</tt> and <tt>FORCE_COLOR</tt> enable it even off a terminal, and
 otherwise it follows the terminal. The final assistant message goes to stdout; the provider
@@ -300,20 +302,22 @@ gets <tt>hooks.timeout</tt> (30 seconds by default), and <tt>no_hooks</tt>
 <p>
 Where <tt>bwrap</tt> is available, <tt>bash</tt> commands and background tasks run under
 bubblewrap with the rest of the filesystem read-only, and the native <tt>write</tt> and
-<tt>edit</tt> tools refuse paths outside the session directory. The daemon, its provider
-connections, hooks, and client/daemon sockets are not sandboxed, so communication keeps
-working.
+<tt>edit</tt> tools refuse paths outside the session directory. The session directory,
+<tt>/tmp</tt>, and any directories named by <tt>sandbox.writable</tt> stay writable. The
+daemon, its provider connections, hooks, and client/daemon sockets are not sandboxed, so
+communication keeps working.
 </p>
 
 <pre>
     "sandbox": "auto"      # auto (default; on when bwrap exists), on, or off
     "sandbox.bwrap": "bwrap"
+    "sandbox.writable": "/tmp"  # colon-separated; /tmp is always included
 </pre>
 
 <p>
-Environment overrides are <tt>AGENTD_SANDBOX</tt> and <tt>AGENTD_SANDBOX_BWRAP</tt>. The
-daemon resolves the setting, so restart a daemon after changing an environment variable; a
-<tt>config.json</tt> change is picked up without restarting.
+Environment overrides are <tt>AGENTD_SANDBOX</tt>, <tt>AGENTD_SANDBOX_BWRAP</tt>, and
+<tt>AGENTD_SANDBOX_WRITABLE</tt>. The daemon resolves the setting, so restart a daemon after
+changing an environment variable; a <tt>config.json</tt> change is picked up without restarting.
 </p>
 
 <h2 id="config">Configuration and presets</h2>
