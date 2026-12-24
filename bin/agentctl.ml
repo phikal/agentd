@@ -1004,6 +1004,32 @@ let daemon_command args =
 
 (* ---- Main ---- *)
 
+(* argv[0] may be a symlink named after a configured provider or preset, for example a
+   ~/.local/bin/deepseek link to agentctl. Use that name as a selection hint, resolved
+   dynamically against the configuration (providers and presets, including custom ones) rather
+   than from a hard-coded table. *)
+let argv0_selection cfg =
+  let prog = Filename.basename Sys.argv.(0) in
+  if prog = "" || prog = "agentctl" || prog = "agentctl.exe" then None
+  else
+    let lower = String.lowercase_ascii prog in
+    match
+      List.find_opt
+        (fun (p : Config.preset) -> String.lowercase_ascii p.Config.name = lower)
+        (Config.presets cfg)
+    with
+    | Some p -> Some (`Preset p.Config.name)
+    | None -> (
+        match
+          List.find_opt
+            (fun (d : Config.provider_def) ->
+              String.lowercase_ascii d.Config.id = lower
+              || String.lowercase_ascii d.Config.display_name = lower)
+            (Config.all_providers cfg)
+        with
+        | Some d -> Some (`Provider d.Config.id)
+        | None -> None)
+
 let run opts =
   if Array.length Sys.argv >= 2 && Sys.argv.(1) = "daemon" then
     daemon_command
@@ -1024,10 +1050,21 @@ let run opts =
           (rest, Some first)
       | args -> (args, opts.preset)
     in
+    (* An argv[0] symlink name acts as the lowest-priority provider/preset hint: it fills in
+       only when neither a flag nor a positional preset already named one. *)
+    let provider, preset =
+      match (opts.provider, preset) with
+      | Some _, _ | None, Some _ -> (opts.provider, preset)
+      | None, None -> (
+          match argv0_selection cfg with
+          | Some (`Preset name) -> (None, Some name)
+          | Some (`Provider id) -> (Some id, None)
+          | None -> (None, None))
+    in
     let selection : Selection.t =
       Selection.normalize
         {
-          provider = opts.provider;
+          provider;
           model = opts.model;
           effort = opts.effort;
           preset;
