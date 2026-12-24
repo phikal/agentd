@@ -485,7 +485,7 @@ let format_bash_result task =
       Printf.sprintf "%s[exit %d]" prefix n
   | Task.Signaled s ->
       let prefix = if output = "" then "" else output ^ "\n" in
-      Printf.sprintf "%s[killed by signal %d]" prefix s
+      Printf.sprintf "%s[signal %s]" prefix (Posix_signal.name s)
 
 let wait_with_cancel ~ctx ~deadline task =
   try

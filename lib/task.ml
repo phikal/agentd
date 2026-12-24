@@ -35,7 +35,7 @@ let status_text = function
   | Running -> "running"
   | Exited 0 -> "exited 0"
   | Exited n -> Printf.sprintf "exited %d" n
-  | Signaled s -> Printf.sprintf "killed by signal %d" s
+  | Signaled s -> Printf.sprintf "killed by signal %s" (Posix_signal.name s)
 
 let is_running task = Eio.Mutex.use_ro task.mutex (fun () -> task.status = Running)
 

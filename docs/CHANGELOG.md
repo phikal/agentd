@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Output annotations are documented in the OUTPUT ANNOTATIONS section of agentctl(1) and now
+  follow one scheme: a bracketed lowercase label naming the kind of record, then a one-line
+  summary, with multi-line detail on tab-indented rows. A background task's report is
+  `[task] t1: exited 0` with its output indented under it instead of a `[task update]` line,
+  a compaction seed is `[compacted]` instead of `[compacted context]`, a run stopped by the
+  turn limit is `[max_turns]` instead of `[stopped: max_turns]`, and a command killed by a
+  signal is `[signal NAME]` instead of `[killed by signal N]`.
+
 - The website (the hand-written pages in `www/`, `scripts/build-site.sh`, and the Pages
   workflow) now lives on the `website` branch rather than in the main tree; `make website`
   checks it out as a git worktree at `website/` inside this checkout and `make site` renders
