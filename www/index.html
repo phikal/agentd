@@ -9,7 +9,7 @@
 
 <header>
 <nav>
-<b>agentd</b> |
+<strong>agentd</strong> |
 <a href="docs.html">documentation</a> |
 <a href="demos/index.html">demos</a> |
 <a href="man/index.html">manual pages</a> |
@@ -43,7 +43,7 @@ conventions are carried over from hax under the
 <ul>
 <li>
 Conversations: an interactive line-oriented REPL, or one-shot runs
-(<tt>agentctl do</tt>) whose final answer goes to stdout.</li>
+(<code>agentctl do</code>) whose final answer goes to stdout.</li>
 <li>A per-directory daemon that keeps sessions, provider streams, tools, and background
 tasks alive across client invocations, with prompts for a directory queued one at a
 time.</li>
@@ -51,7 +51,7 @@ time.</li>
 Providers: OpenAI and Anthropic compatible endpoints, hosted services, and local
 servers such as llama.cpp and Ollama.</li>
 <li>
-Tools: <tt>read</tt>, <tt>write</tt>, <tt>edit</tt>, <tt>bash</tt>, and background
+Tools: <code>read</code>, <code>write</code>, <code>edit</code>, <code>bash</code>, and background
 tasks that keep running when a command outlives its timeout.</li>
 <li>
 Plain-text JSONL sessions that resume later, with manual and automatic context
@@ -60,7 +60,7 @@ compaction.</li>
 Git-style executable hooks for prompts and tool calls, plus an optional bubblewrap
 sandbox that confines tool writes to the session directory.</li>
 <li>
-Automation: a <tt>--json</tt> record stream and newline-delimited JSON over Unix
+Automation: a <code>--json</code> record stream and newline-delimited JSON over Unix
 sockets for scripts, mail, and orchestrators.</li>
 </ul>
 

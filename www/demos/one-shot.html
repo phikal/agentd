@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agentd demos: one-shot runs</title>
+<link rel="home" href="../index.html">
+<link rel="up" href="index.html">
+<link rel="next" href="repl.html">
 </head>
 <body>
 
@@ -11,7 +14,7 @@
 <nav>
 <a href="../index.html">agentd</a> |
 <a href="../docs.html">documentation</a> |
-<a href="index.html">demos</a>: <b>one-shot runs</b> |
+<a href="index.html">demos</a>: <strong>one-shot runs</strong> |
 <a href="../man/index.html">manual pages</a> |
 <a href="https://github.com/phikal/agentd">source</a>
 </nav>
@@ -24,10 +27,10 @@
 <h2>A single prompt, the answer on stdout</h2>
 
 <p>
-<tt>agentctl do</tt> runs one prompt to completion and exits. The final assistant answer
+<code>agentctl do</code> runs one prompt to completion and exits. The final assistant answer
 goes to stdout; the provider banner, usage line, and resume hints go to stderr, so
-<tt>agentctl do ... &gt; answer.txt</tt> is clean. Here the model wrote a file and counted
-its lines with <tt>bash</tt> before answering:
+<code>agentctl do ... &gt; answer.txt</code> is clean. Here the model wrote a file and counted
+its lines with <code>bash</code> before answering:
 </p>
 
 <pre>
@@ -41,16 +44,16 @@ re-attach with: agentctl --attach=7cb17514-1b5e-4a62-b752-0e3d7e0999e8
 </pre>
 
 <p>
-Three provider round-trips: <tt>write</tt>, <tt>bash</tt>, then the answer. The
-<tt>resume with:</tt> hint is the command that continues this conversation, and
-<tt>re-attach with:</tt> is the run id kept in the daemon's journal.
+Three provider round-trips: <code>write</code>, <code>bash</code>, then the answer. The
+<code>resume with:</code> hint is the command that continues this conversation, and
+<code>re-attach with:</code> is the run id kept in the daemon's journal.
 </p>
 
 <h2>The same run as a JSONL stream</h2>
 
 <p>
-<tt>--json</tt> replaces the human output on stdout with a record stream framed by a
-leading <tt>type=session</tt> record and a closing <tt>type=result</tt> record:
+<code>--json</code> replaces the human output on stdout with a record stream framed by a
+leading <code>type=session</code> record and a closing <code>type=result</code> record:
 </p>
 
 <pre>
@@ -85,8 +88,8 @@ $ agentctl do --json "summarize this" |
 <h2>Continuing a session, and the daemon commands</h2>
 
 <p>
-The session id on stderr is what <tt>-c</tt> (continue the latest session for this
-directory) or <tt>--resume=id</tt> picks up. The daemon keeps the conversation, so the
+The session id on stderr is what <code>-c</code> (continue the latest session for this
+directory) or <code>--resume=id</code> picks up. The daemon keeps the conversation, so the
 follow-up runs against the same session:
 </p>
 
@@ -121,9 +124,9 @@ tasks: 0
 </pre>
 
 <p>
-The daemon was started by the first <tt>agentctl</tt> invocation, at the Git repository root
+The daemon was started by the first <code>agentctl</code> invocation, at the Git repository root
 (or the working directory outside Git), and stays around: the second run printed
-<tt>(resumed)</tt> because it continued the session the first one left behind.
+<code>(resumed)</code> because it continued the session the first one left behind.
 </p>
 
 </main>

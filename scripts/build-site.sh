@@ -36,7 +36,8 @@ render() {
     echo "build-site.sh: missing $src" >&2
     exit 1
   fi
-  nav='<nav><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="index.html">manual pages</a>: <b>'"$name"'(1)</b> | <a href="https://github.com/phikal/agentd">source</a></nav>'
+  nav='<nav><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="index.html">manual pages</a>: <strong>'"$name"'(1)</strong> | <a href="https://github.com/phikal/agentd">source</a></nav>'
+  links='<link rel="home" href="../index.html"><link rel="up" href="index.html">'
   # -O style=/dev/null keeps mandoc from embedding its default stylesheet and man=%N.%S.html
   # turns Xr cross references between the manuals into links. The remaining post-processing:
   #   - drop the <link> that pointed at the stylesheet,
@@ -44,9 +45,10 @@ render() {
   #     of links is exactly the set of pages that exist,
   #   - repair fragments that do not match an id case-insensitively (mandoc writes
   #     href="#Sandbox" for Sx while the section carries id="SANDBOX"),
+  #   - point <head> at the site's home and the manual index with rel=home and rel=up,
   #   - put the site navigation bar under the manual's own title table.
   mandoc -T html -O style=/dev/null,man=%N.%S.html "$src" |
-    awk -v nav="$nav" '
+    awk -v nav="$nav" -v links="$links" '
       function fix_xr(line,    out, seg, inner) {
         out = ""
         while (match(line, /<a class="Xr" href="[^"]*"[^>]*>[^<]*<\/a>/)) {
@@ -91,6 +93,8 @@ render() {
           if (line ~ /<link rel="stylesheet"/)
             continue
           line = fix_fragment(fix_xr(line))
+          if (line == "</head>")
+            print links
           if (line == "<div class=\"manual-text\">") {
             print nav
             print "<hr>"

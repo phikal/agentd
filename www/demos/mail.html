@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agentd demos: the mail front end</title>
+<link rel="home" href="../index.html">
+<link rel="up" href="index.html">
+<link rel="prev" href="hooks.html">
 </head>
 <body>
 
@@ -11,7 +14,7 @@
 <nav>
 <a href="../index.html">agentd</a> |
 <a href="../docs.html">documentation</a> |
-<a href="index.html">demos</a>: <b>mail front end</b> |
+<a href="index.html">demos</a>: <strong>mail front end</strong> |
 <a href="../man/index.html">manual pages</a> |
 <a href="https://github.com/phikal/agentd">source</a>
 </nav>
@@ -22,12 +25,12 @@
 <main>
 
 <p>
-<tt>etc/mail/agentd-mail</tt> is a worked example of composing agentd as a Unix tool: it
+<code>etc/mail/agentd-mail</code> is a worked example of composing agentd as a Unix tool: it
 connects an agent to an ordinary email account. Mail sent to the agent's address becomes a
-prompt, the final answer is mailed back with <tt>In-Reply-To</tt> and <tt>References</tt>
+prompt, the final answer is mailed back with <code>In-Reply-To</code> and <code>References</code>
 headers so an ordinary mail client shows the exchange as one thread, and each thread is one
 agentd session, so a reply continues the same conversation. Nothing in the core is
-email-aware: it drives <tt>agentctl do --json</tt> and <tt>--resume</tt>.
+email-aware: it drives <code>agentctl do --json</code> and <code>--resume</code>.
 </p>
 
 <svg viewBox="0 0 780 165" width="780" height="165" role="img" aria-label="a mail client sends mail over SMTP to a mailbox; agentd-mail reads it over IMAP, runs agentctl do --json against agentd, which calls the provider, and mails the answer back over SMTP as a threaded reply.">
@@ -82,19 +85,19 @@ email-aware: it drives <tt>agentctl do --json</tt> and <tt>--resume</tt>.
 </pre>
 
 <p>
-<tt>AGENTD_MAIL_ADDRESS</tt>, <tt>AGENTD_MAIL_IMAP_HOST</tt>, and a password are required;
+<code>AGENTD_MAIL_ADDRESS</code>, <code>AGENTD_MAIL_IMAP_HOST</code>, and a password are required;
 the rest have defaults. Provider credentials are read by the daemon as usual, so export
 them where the poller runs. The script is Python 3 with the standard library only
-(<tt>imaplib</tt>, <tt>smtplib</tt>, <tt>email</tt>); agentd itself and its dependencies are
+(<code>imaplib</code>, <code>smtplib</code>, <code>email</code>); agentd itself and its dependencies are
 unchanged.
 </p>
 
 <h2>A dry run against a fake mail server</h2>
 
 <p>
-This is the poller answering one message from <tt>bob@example.com</tt> with
-<tt>--dry-run</tt>, so the reply was printed instead of sent and the message left unseen.
-The reply is on stdout and the <tt>agentd-mail:</tt> lines are <tt>--verbose</tt> output on
+This is the poller answering one message from <code>bob@example.com</code> with
+<code>--dry-run</code>, so the reply was printed instead of sent and the message left unseen.
+The reply is on stdout and the <code>agentd-mail:</code> lines are <code>--verbose</code> output on
 stderr:
 </p>
 
@@ -120,8 +123,8 @@ agentd-mail: running: agentctl do --json --provider mock
 agentd-mail: replied to bob@example.com (new session a02c0897-d18b-4e62-89d7-e165612a1c1f)
 </pre>
 
-<p>A follow-up to that thread resumes the session with <tt>--resume</tt>, so the model sees
-the earlier exchange, and the reply extends the <tt>References</tt> chain.</p>
+<p>A follow-up to that thread resumes the session with <code>--resume</code>, so the model sees
+the earlier exchange, and the reply extends the <code>References</code> chain.</p>
 
 <h2>The files</h2>
 
@@ -143,9 +146,9 @@ the earlier exchange, and the reply extends the <tt>References</tt> chain.</p>
 <h2>The end-to-end test</h2>
 
 <p>
-<tt>python3 etc/mail/test_mail.py</tt> runs the poller against a fake IMAP and SMTP server
-with the real <tt>agentctl</tt> and the scripted mock provider, and checks threading,
-session reuse, the filters, and <tt>--dry-run</tt>. It prints:
+<code>python3 etc/mail/test_mail.py</code> runs the poller against a fake IMAP and SMTP server
+with the real <code>agentctl</code> and the scripted mock provider, and checks threading,
+session reuse, the filters, and <code>--dry-run</code>. It prints:
 </p>
 
 <pre>
@@ -180,11 +183,11 @@ all mail example checks passed
 <h2>Security and limits</h2>
 
 <p>
-Treat the mailbox as a remote control for the directory in <tt>AGENTD_MAIL_DIR</tt>: set
-<tt>AGENTD_MAIL_ALLOW</tt> to the senders you trust (the default <tt>*</tt> accepts
-everyone), point <tt>AGENTD_MAIL_DIR</tt> at a dedicated directory rather than your home, use
-an app password stored in a <tt>chmod 600</tt> file, and keep <tt>max_turns</tt> and the
-sandbox in mind for unattended runs. <tt>From</tt> addresses are not authenticated, so the
+Treat the mailbox as a remote control for the directory in <code>AGENTD_MAIL_DIR</code>: set
+<code>AGENTD_MAIL_ALLOW</code> to the senders you trust (the default <code>*</code> accepts
+everyone), point <code>AGENTD_MAIL_DIR</code> at a dedicated directory rather than your home, use
+an app password stored in a <code>chmod 600</code> file, and keep <code>max_turns</code> and the
+sandbox in mind for unattended runs. <code>From</code> addresses are not authenticated, so the
 allowlist is only as good as your mail server's own filtering. Replies are plain text;
 attachments and HTML are ignored, and delivery is at-least-once.
 </p>
