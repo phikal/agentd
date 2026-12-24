@@ -55,12 +55,15 @@ let with_isolated_xdg f =
   let config = Filename.concat dir "config" in
   let state = Filename.concat dir "state" in
   let cache = Filename.concat dir "cache" in
+  let runtime = Filename.concat dir "run" in
   Fun.protect
     ~finally:(fun () -> rm_rf dir)
     (fun () ->
       with_env_var "XDG_CONFIG_HOME" config (fun () ->
           with_env_var "XDG_STATE_HOME" state (fun () ->
-              with_env_var "XDG_CACHE_HOME" cache (fun () -> f ~dir ~config ~state))))
+              with_env_var "XDG_CACHE_HOME" cache (fun () ->
+                  with_env_var "XDG_RUNTIME_DIR" runtime (fun () ->
+                      f ~dir ~config ~state)))))
 
 let find_binaries () =
   let exe_dir = Filename.dirname Sys.executable_name in
@@ -92,8 +95,9 @@ type proc_result = { status : Unix.process_status; stdout : string; stderr : str
 let env_array pairs =
   Array.of_list (List.map (fun (k, v) -> k ^ "=" ^ v) pairs)
 
-let spawn_proc ?(new_session = false) ~prog ~args ~env ~cwd ~out_path ~err_path () =
-  let devnull = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
+let spawn_proc ?(new_session = false) ?(stdin_path = "/dev/null") ~prog ~args ~env ~cwd ~out_path
+    ~err_path () =
+  let devnull = Unix.openfile stdin_path [ Unix.O_RDONLY ] 0 in
   let out_fd = Unix.openfile out_path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600 in
   let err_fd = Unix.openfile err_path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600 in
   let pid = Unix.fork () in
@@ -146,11 +150,11 @@ let read_proc_result io_dir pid timeout =
   rm_rf io_dir;
   result
 
-let run_proc ?(timeout = 30.) ~prog ~args ~env ~cwd () =
+let run_proc ?(timeout = 30.) ?stdin_path ~prog ~args ~env ~cwd () =
   let io_dir = temp_dir "agentd-proc" in
   let out_path = Filename.concat io_dir "stdout" in
   let err_path = Filename.concat io_dir "stderr" in
-  let pid = spawn_proc ~prog ~args ~env ~cwd ~out_path ~err_path () in
+  let pid = spawn_proc ?stdin_path ~prog ~args ~env ~cwd ~out_path ~err_path () in
   read_proc_result io_dir pid timeout
 
 let exit_code result =
@@ -274,6 +278,237 @@ let test_diff () =
   with_env_var "PATH" "/nonexistent-path-for-diff" (fun () ->
       check (option string) "missing diff(1) yields none" None (unified ()))
 
+let test_paths () =
+  with_env_var "HOME" "/home/me" (fun () ->
+      check string "normalize removes dot segments" "/a/b/c" (Paths.normalize "/a/./b/x/../c");
+      check string "normalize keeps the root" "/" (Paths.normalize "/");
+      check string "resolve relative to cwd" "/work/src/x.ml" (Paths.resolve ~cwd:"/work" "src/x.ml");
+      check string "resolve climbs with .." "/work/x.ml" (Paths.resolve ~cwd:"/work/sub" "../x.ml");
+      check string "resolve expands ~" "/home/me/notes.txt" (Paths.resolve ~cwd:"/work" "~/notes.txt");
+      check string "resolve keeps absolute paths" "/etc/hosts"
+        (Paths.resolve ~cwd:"/work" "/etc/hosts");
+      check bool "subpath under root" true (Paths.is_subpath ~root:"/a/b" "/a/b/c");
+      check bool "subpath of itself" true (Paths.is_subpath ~root:"/a/b" "/a/b");
+      check bool "sibling prefix is not a subpath" false (Paths.is_subpath ~root:"/a/b" "/a/bc");
+      check bool "trailing slash on root" true (Paths.is_subpath ~root:"/a/b/" "/a/b/c");
+      check bool "expand_home lone tilde" true (Paths.expand_home "~" = "/home/me");
+      check string "display shortens home" "~/x" (Paths.display_path "/home/me/x");
+      check string "display home itself" "~" (Paths.display_path "/home/me");
+      check string "display leaves others alone" "/tmp/x" (Paths.display_path "/tmp/x");
+      check bool "slug replaces separators" true
+        (String.starts_with ~prefix:"-home-me-proj-" (Paths.slug_of_path "/home/me/proj"));
+      check string "slug is stable" (Paths.slug_of_path "/x/y") (Paths.slug_of_path "/x/y");
+      check bool "slug is bounded" true
+        (String.length (Paths.slug_of_path ("/" ^ String.make 200 'a')) <= 70);
+      check int "md5 hex is 32 chars" 32 (String.length (Paths.md5_hex "anything"));
+      let dir = temp_dir "agentd-paths" in
+      Fun.protect
+        ~finally:(fun () -> rm_rf dir)
+        (fun () ->
+          let path = Filename.concat dir "file.txt" in
+          Paths.write_file path "one\ntwo";
+          check (option string) "read_file_opt" (Some "one\ntwo") (Paths.read_file_opt path);
+          check (option string) "missing file reads as none" None
+            (Paths.read_file_opt (path ^ ".missing"));
+          Paths.write_file_atomic path "atomic\n";
+          check (option string) "atomic write replaces the file" (Some "atomic\n")
+            (Paths.read_file_opt path);
+          let nested = Filename.concat dir "a/b/c.txt" in
+          Paths.write_file_atomic nested "deep";
+          check (option string) "atomic write creates parent directories" (Some "deep")
+            (Paths.read_file_opt nested)))
+
+let test_text () =
+  check bool "contains" true (Text.contains ~needle:"bc" "abcd");
+  check bool "empty needle is contained" true (Text.contains ~needle:"" "abc");
+  check bool "missing needle" false (Text.contains ~needle:"bd" "abcd");
+  check string "replace_first" "aXbc" (Text.replace_first ~needle:"b" ~replacement:"X" "abbc");
+  check string "replace_all" "aXXc" (Text.replace_all ~needle:"b" ~replacement:"X" "abbc");
+  check string "replace limit zero" "abbc" (Text.replace ~limit:0 ~needle:"b" ~replacement:"X" "abbc");
+  check string "empty needle is a no-op" "abbc"
+    (Text.replace_all ~needle:"" ~replacement:"X" "abbc");
+  check string "replacement can grow" "aBBBc"
+    (Text.replace_first ~needle:"b" ~replacement:"BBB" "abc");
+  check string "replacements do not overlap" "XX" (Text.replace_all ~needle:"aa" ~replacement:"X" "aaaa")
+
+let test_protocol () =
+  let request =
+    Protocol.request ~id:7 ~method_name:"resolve"
+      ~params:(Jsonu.obj [ Jsonu.field "cwd" (`String "/w") ])
+      ()
+  in
+  check (option int) "request carries the id" (Some 7) (Jsonu.get_int "id" request);
+  check (option string) "request carries the method" (Some "resolve")
+    (Jsonu.get_string "method" request);
+  check (option string) "request carries the params" (Some "/w")
+    (Option.bind (Jsonu.get_obj "params" request) (fun p -> Jsonu.get_string "cwd" p));
+  let cancel = Protocol.request ~method_name:"cancel" ~params:(Jsonu.obj []) () in
+  check (option int) "an id-less request has no id field" None (Jsonu.get_int "id" cancel);
+  let result = Protocol.result ~id:(Some 7) [ Jsonu.field "model" (`String "m") ] in
+  check (option int) "result echoes the id" (Some 7) (Jsonu.get_int "id" result);
+  check (option bool) "result is ok" (Some true) (Jsonu.get_bool "ok" result);
+  check (option string) "result carries fields" (Some "m")
+    (Option.bind (Jsonu.get_obj "result" result) (fun r -> Jsonu.get_string "model" r));
+  check bool "result has no error field" true (Jsonu.member "error" result = None);
+  let error = Protocol.error ~id:(Some 7) "boom" in
+  check (option bool) "error is not ok" (Some false) (Jsonu.get_bool "ok" error);
+  check (option string) "error carries the message" (Some "boom")
+    (Jsonu.get_string "error" error);
+  check bool "error has no result field" true (Jsonu.member "result" error = None);
+  let event = Protocol.event ~id:(Some 3) [ Jsonu.field "kind" (`String "started") ] in
+  check (option int) "event echoes the id" (Some 3) (Jsonu.get_int "id" event);
+  check (option string) "event carries its fields" (Some "started")
+    (Option.bind (Jsonu.get_obj "event" event) (fun e -> Jsonu.get_string "kind" e));
+  check bool "protocol generation is a positive number" true (Protocol.version >= 1)
+
+let test_selection () =
+  with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
+      write_file (Filename.concat config "agentd/config.json")
+        {|{"provider":"cfgprov","model":"cfgmodel","effort":"low","preset":"fast",
+           "presets":{"fast":{"provider":"presetprov","model":"presetmodel","effort":"high"}},
+           "providers":{"cfgprov":{"base_url":"http://127.0.0.1:1/v1","default_model":"cfgdefault"}}}|};
+      let cfg = Config.load () in
+      let sel provider model effort preset =
+        Selection.normalize { Selection.provider; model; effort; preset }
+      in
+      check (option string) "normalize drops empty strings" None
+        (sel (Some "") None (Some "") None).Selection.provider;
+      check (option string) "normalize turns empty effort into none" None
+        (sel None None (Some "") None).Selection.effort;
+      check (option string) "of_config reads the config selection" (Some "cfgprov")
+        (Selection.of_config cfg).Selection.provider;
+      check (option string) "of_config records the preset" (Some "fast")
+        (Selection.of_config cfg).Selection.preset;
+      (* Config settings win over the config preset it names. *)
+      let from_config = Selection.resolve ~cfg ~session:Selection.empty ~requested:Selection.empty in
+      check (option string) "config provider" (Some "cfgprov") from_config.Selection.provider;
+      check (option string) "config model" (Some "cfgmodel") from_config.Selection.model;
+      check (option string) "config effort" (Some "low") from_config.Selection.effort;
+      (* A requested preset fills whatever the request leaves open. *)
+      let fast =
+        Selection.resolve ~cfg ~session:Selection.empty ~requested:(sel None None None (Some "fast"))
+      in
+      check (option string) "request preset provider" (Some "presetprov") fast.Selection.provider;
+      check (option string) "request preset model" (Some "presetmodel") fast.Selection.model;
+      check (option string) "request preset effort" (Some "high") fast.Selection.effort;
+      (* An explicit field beats the preset it is requested with. *)
+      let mixed =
+        Selection.resolve ~cfg ~session:Selection.empty
+          ~requested:(sel (Some "other") None (Some "max") (Some "fast"))
+      in
+      check (option string) "request provider beats preset" (Some "other") mixed.Selection.provider;
+      check (option string) "request effort beats preset" (Some "max") mixed.Selection.effort;
+      check (option string) "preset still fills the model" (Some "presetmodel")
+        mixed.Selection.model;
+      (* The resumed session beats config settings but not the request. *)
+      let session = sel (Some "sessprov") (Some "sessmodel") None None in
+      let resumed = Selection.resolve ~cfg ~session ~requested:Selection.empty in
+      check (option string) "session provider" (Some "sessprov") resumed.Selection.provider;
+      check (option string) "session model" (Some "sessmodel") resumed.Selection.model;
+      check (option string) "config fills the missing effort" (Some "low") resumed.Selection.effort;
+      let overridden =
+        Selection.resolve ~cfg ~session ~requested:(sel None (Some "asked") None None)
+      in
+      check (option string) "request model beats session" (Some "asked")
+        overridden.Selection.model;
+      check (option string) "session provider survives" (Some "sessprov")
+        overridden.Selection.provider;
+      (* Layering and presets on their own. *)
+      let base = sel (Some "p") (Some "m") None None in
+      let top = sel None (Some "M") (Some "e") None in
+      let layered = Selection.over top base in
+      check (option string) "over keeps the base provider" (Some "p") layered.Selection.provider;
+      check (option string) "over takes the top model" (Some "M") layered.Selection.model;
+      check (option string) "over takes the top effort" (Some "e") layered.Selection.effort;
+      check (option string) "apply_preset leaves unknown presets alone" (Some "p")
+        (Selection.apply_preset cfg (sel (Some "p") None None (Some "nope"))).Selection.provider;
+      let roundtrip = Selection.of_json (Selection.to_json fast) in
+      check (option string) "json roundtrip provider" fast.Selection.provider
+        roundtrip.Selection.provider;
+      check (option string) "json roundtrip model" fast.Selection.model roundtrip.Selection.model;
+      check (option string) "json roundtrip preset" fast.Selection.preset roundtrip.Selection.preset;
+      (* Provider resolution: explicit id, default model, unknown id, missing credential. *)
+      (match Selection.resolve_provider ~cfg (sel (Some "cfgprov") None None None) with
+      | Error e -> fail ("expected the custom provider to resolve: " ^ e)
+      | Ok resolved ->
+          check (option string) "provider default model" (Some "cfgdefault") resolved.Selection.model);
+      (match Selection.resolve_provider ~cfg (sel (Some "nope") None None None) with
+      | Ok _ -> fail "an unknown provider must not resolve"
+      | Error message -> check string "unknown provider error" "unknown provider nope" message);
+      with_env_var "OPENAI_API_KEY" "" (fun () ->
+          match Selection.resolve_provider ~cfg (sel (Some "openai") None None None) with
+          | Ok _ -> fail "openai without a key must not resolve"
+          | Error message ->
+              check string "unavailable provider reason"
+                "provider openai unavailable: OPENAI_API_KEY is not set" message))
+
+let test_registry () =
+  with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
+      let root_a = Filename.concat dir "proj" in
+      let root_b = Filename.concat root_a "sub" in
+      let dead_pid =
+        let pid = Unix.fork () in
+        if pid = 0 then Unix._exit 0
+        else begin
+          ignore (Unix.waitpid [] pid);
+          pid
+        end
+      in
+      let mk id root pid =
+        let socket = Registry.socket_for_root root in
+        write_file socket "";
+        { Registry.id; root; socket; pid; started = 0. }
+      in
+      let daemon_a = mk "a" root_a (Unix.getpid ()) in
+      let daemon_b = mk "b" root_b (Unix.getpid ()) in
+      (match Registry.register daemon_a with
+      | Ok () -> ()
+      | Error message -> fail ("registering a fresh root failed: " ^ message));
+      (match Registry.register daemon_a with
+      | Ok () -> fail "a duplicate root must be refused"
+      | Error message ->
+          check bool "duplicate refusal names the root" true
+            (contains_substring ~sub:"already owns" message
+            && contains_substring ~sub:root_a message));
+      ignore (Registry.register daemon_b);
+      check bool "the longest root wins" true
+        (match Registry.owner_of (Filename.concat root_b "deep") with
+        | Some d -> d.Registry.id = "b"
+        | None -> false);
+      check bool "the parent root owns its other files" true
+        (match Registry.owner_of (Filename.concat root_a "other") with
+        | Some d -> d.Registry.id = "a"
+        | None -> false);
+      check bool "an unrelated directory is unowned" true
+        (Registry.owner_of (Filename.concat dir "elsewhere") = None);
+      check bool "parent_of a nested root" true
+        (match Registry.parent_of root_b with Some d -> d.Registry.id = "a" | None -> false);
+      check bool "the top root has no parent" true (Registry.parent_of root_a = None);
+      check int "children_of the top root" 1 (List.length (Registry.children_of root_a));
+      check bool "find_by_root" true
+        (match Registry.find_by_root root_b with Some d -> d.Registry.id = "b" | None -> false);
+      check bool "find_by_id" true
+        (match Registry.find_by_id "a" with
+        | Some d -> d.Registry.root = root_a
+        | None -> false);
+      check bool "json roundtrip" true
+        (match Registry.of_json (Registry.to_json daemon_a) with
+        | Some d -> d.Registry.id = "a" && d.Registry.pid = daemon_a.Registry.pid
+        | None -> false);
+      check bool "a malformed entry does not parse" true
+        (Registry.of_json (`Assoc [ ("id", `String "x") ]) = None);
+      (* A daemon whose process is gone is cleaned up by the next registry read. *)
+      let stale = mk "stale" (Filename.concat dir "gone") dead_pid in
+      ignore (Registry.register stale);
+      check bool "a dead daemon is dropped" true (Registry.find_by_id "stale" = None);
+      check bool "its socket is removed" false (Sys.file_exists stale.Registry.socket);
+      check int "live daemons survive the cleanup" 2 (List.length (Registry.list ()));
+      Registry.unregister daemon_b;
+      check bool "unregister removes the entry and the socket" true
+        (Registry.find_by_id "b" = None && not (Sys.file_exists daemon_b.Registry.socket));
+      Registry.unregister daemon_a;
+      check int "all daemons unregistered" 0 (List.length (Registry.list ())))
+
 let test_hooks_discovery () =
   with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
       let cwd = temp_dir "agentd-hooks-proj" in
@@ -317,7 +552,22 @@ let test_config () =
           check (option string) "preset fills model" (Some "gpt") selection.Selection.model;
           check (option string) "request effort wins" (Some "high") selection.Selection.effort;
           check string "config load persists" "custom"
-            (Config.string (Config.load ()) "provider")))
+            (Config.string (Config.load ()) "provider"));
+      (* Environment overrides the config file, and flat dotted keys work like nested ones. *)
+      with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
+          write_file (Filename.concat config "agentd/config.json")
+            {|{"compact.threshold":65,"bash.timeout":"90s","session_retention_days":7}|};
+          let cfg = Config.load () in
+          check int "flat dotted key" 65 (Config.int cfg "compact.threshold");
+          check int "duration in a setting" 90000 (Config.duration_ms cfg "bash.timeout");
+          check int "integer setting" 7 (Config.int cfg "session_retention_days");
+          with_env_var "AGENTD_COMPACT_THRESHOLD" "90" (fun () ->
+              check int "env beats config.json" 90 (Config.int (Config.load ()) "compact.threshold"));
+          with_env_var "AGENTD_NO_SESSION" "yes" (fun () ->
+              check bool "boolean env override" true (Config.bool (Config.load ()) "no_session"));
+          check bool "default applies when unset" false (Config.bool cfg "no_session");
+          check (option string) "unknown setting has no value" None
+            (Config.string_opt cfg "no.such.setting")))
 
 let test_sandbox () =
   with_isolated_xdg (fun ~dir:_ ~config:_ ~state:_ ->
@@ -485,11 +735,82 @@ let test_turn () =
   Turn.consume turn (Llm.Text_delta "partial");
   Turn.interrupt turn;
   let interrupted = Turn.take_items turn in
-  match interrupted with
+  (match interrupted with
   | [ Types.Assistant { text; origin = Some Types.Interrupted } ] ->
       check bool "interrupt marker" true
         (List.exists (fun line -> line = "[interrupted]") (String.split_on_char '\n' text))
-  | _ -> fail "expected interrupted assistant item"
+  | _ -> fail "expected interrupted assistant item");
+  (* Several tool calls in one turn keep their order and stream arguments independently. *)
+  let turn = Turn.init () in
+  Turn.consume turn (Llm.Tool_call_start { id = "a"; name = "read" });
+  Turn.consume turn (Llm.Tool_call_start { id = "b"; name = "bash" });
+  Turn.consume turn (Llm.Tool_call_delta { id = "a"; args_delta = "{\"path\":\"x\"}" });
+  Turn.consume turn (Llm.Tool_call_delta { id = "b"; args_delta = "{\"command\":\"ls\"}" });
+  Turn.consume turn (Llm.Tool_call_delta { id = "missing"; args_delta = "{}" });
+  Turn.consume turn
+    (Llm.Done
+       {
+         stop_reason = Some "tool_calls";
+         usage = Types.empty_usage;
+         response_id = None;
+         served_model = None;
+         route = None;
+       });
+  (match Turn.take_items turn with
+  | [
+   Types.Tool_call { call_id = "a"; tool_name = "read"; arguments = "{\"path\":\"x\"}" };
+   Types.Tool_call { call_id = "b"; tool_name = "bash"; arguments = "{\"command\":\"ls\"}" };
+  ] -> ()
+  | _ -> fail "expected two tool calls in stream order");
+  (* Text before and after a tool call becomes a separate assistant item on each side. *)
+  let turn = Turn.init () in
+  Turn.consume turn (Llm.Text_delta "thinking");
+  Turn.consume turn (Llm.Tool_call_start { id = "c"; name = "write" });
+  Turn.consume turn (Llm.Tool_call_delta { id = "c"; args_delta = "{}" });
+  Turn.consume turn (Llm.Tool_call_end { id = "c" });
+  Turn.consume turn (Llm.Text_delta " after");
+  Turn.consume turn
+    (Llm.Done
+       {
+         stop_reason = Some "stop";
+         usage = Types.empty_usage;
+         response_id = None;
+         served_model = None;
+         route = None;
+       });
+  Turn.consume turn (Llm.Text_delta "ignored after done");
+  (match Turn.take_items turn with
+  | [
+   Types.Assistant { text = "thinking"; origin = None };
+   Types.Tool_call { call_id = "c"; tool_name = "write"; arguments = "{}" };
+   Types.Assistant { text = " after"; origin = None };
+  ] -> ()
+  | _ -> fail "expected assistant, tool call, and trailing assistant");
+  (* An error stops the turn without inventing content. *)
+  let turn = Turn.init () in
+  Turn.consume turn (Llm.Error { message = "boom"; http_status = Some 500; usage = None });
+  Turn.consume turn (Llm.Text_delta "never");
+  check int "an error yields no items" 0 (List.length (Turn.take_items turn));
+  check bool "an errored turn has no content" false (Turn.has_content turn);
+  check bool "a fresh turn has no content" false (Turn.has_content (Turn.init ()));
+  (* Reasoning flushes preceding text and is dropped when the turn is interrupted. *)
+  let turn = Turn.init () in
+  Turn.consume turn (Llm.Text_delta "before");
+  Turn.consume turn (Llm.Reasoning_item {|{"summary":"step"}|});
+  Turn.consume turn (Llm.Reasoning_delta (Some "partial"));
+  Turn.consume turn (Llm.Text_delta "answer");
+  Turn.interrupt turn;
+  (match Turn.take_items turn with
+  | [ Types.Assistant { text = "before"; origin = None };
+      Types.Assistant { text = "answer\n[interrupted]"; origin = Some Types.Interrupted } ] -> ()
+  | _ -> fail "expected interrupted text without the stored reasoning");
+  (* Interrupting before any output still records an interrupted assistant item. *)
+  let turn = Turn.init () in
+  Turn.interrupt turn;
+  check bool "unstarted turn interrupts with a marker" true
+    (match Turn.take_items turn with
+    | [ Types.Assistant { text = "[interrupted]"; origin = Some Types.Interrupted } ] -> true
+    | _ -> false)
 
 let test_style () =
   let env pairs name = List.assoc_opt name pairs in
@@ -880,8 +1201,8 @@ let env_of t extra =
   integration_env ~home:t.home ~config:t.config ~state:t.state ~runtime:t.runtime
     (("AGENTD_MOCK_SCRIPT", t.script) :: extra)
 
-let agentctl t args extra =
-  run_proc ~prog:t.agentctl ~args ~env:(env_of t extra) ~cwd:t.proj ()
+let agentctl ?stdin_path t args extra =
+  run_proc ?stdin_path ~prog:t.agentctl ~args ~env:(env_of t extra) ~cwd:t.proj ()
 
 let stop_daemons t =
   ignore (agentctl t [ "daemon"; "stop"; t.proj ] []);
@@ -1196,6 +1517,10 @@ let test_e2e_resume () =
         (Jsonu.get_string "text" second_result);
       check (option string) "same session" (Some sid)
         (Jsonu.get_string "session_id" second_result);
+      (* --resume without an id lists this directory's sessions. *)
+      let listed = agentctl t [ "--resume" ] [] in
+      check int "resume listing exit 0" 0 (exit_code listed);
+      check bool "listing shows the session" true (contains_substring ~sub:sid listed.stdout);
       (* Session file holds both prompts and both answers. *)
       with_env_var "XDG_STATE_HOME" t.state (fun () ->
           let loaded = Option.get (Session.find ~cwd:t.proj sid) in
@@ -1588,6 +1913,121 @@ let test_e2e_newer_daemon () =
                    true
                  with Unix.Unix_error _ -> false))))
 
+(* A piped prompt becomes the prompt, and --no-session keeps a run out of the session files.
+   The mock provider keys its script cursor by session id, so the unrecorded run sees the first
+   turn again. *)
+let test_e2e_stdin_and_no_session () =
+  with_integration ~script_text:"text stdin answer\nend-turn\n" "stdin" (fun t ->
+      let prompt_file = Filename.concat t.root "prompt.txt" in
+      write_file prompt_file "explain this\n";
+      let piped = agentctl ~stdin_path:prompt_file t [ "do"; "--provider"; "mock"; "--json" ] [] in
+      check int "stdin run exit 0" 0 (exit_code piped);
+      let records = json_lines piped.stdout in
+      let user_record =
+        List.find_opt (fun j -> Jsonu.get_string "kind" j = Some "user") records
+      in
+      check (option string) "stdin became the prompt" (Some "explain this")
+        (Option.bind user_record (fun j -> Jsonu.get_string "text" j));
+      let result_record =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "result") records
+      in
+      check (option string) "stdin run answers" (Some "stdin answer")
+        (Jsonu.get_string "text" result_record);
+      check bool "stdin run records a session" true
+        (Jsonu.get_string "session_id" result_record <> None);
+      let quiet =
+        agentctl t [ "do"; "--provider"; "mock"; "--json"; "--no-session"; "no record" ] []
+      in
+      check int "no-session exit 0" 0 (exit_code quiet);
+      let quiet_records = json_lines quiet.stdout in
+      let session_record =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "session") quiet_records
+      in
+      check (option string) "no session id in the session record" None
+        (Jsonu.get_string "id" session_record);
+      let quiet_result =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "result") quiet_records
+      in
+      check (option string) "no session id in the result" None
+        (Jsonu.get_string "session_id" quiet_result);
+      check (option string) "no-session still answers" (Some "stdin answer")
+        (Jsonu.get_string "text" quiet_result);
+      with_env_var "XDG_STATE_HOME" t.state (fun () ->
+          check int "only the recorded run has a session file" 1
+            (List.length (Session.list ~cwd:t.proj))))
+
+(* A provider error ends the run with outcome=error and a nonzero exit status. *)
+let test_e2e_error_outcome () =
+  with_integration ~script_text:"error upstream is down\nend-turn\n" "error-outcome" (fun t ->
+      let result = agentctl t [ "do"; "--provider"; "mock"; "--json"; "hi" ] [] in
+      check int "a provider error exits 1" 1 (exit_code result);
+      let records = json_lines result.stdout in
+      let result_record =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "result") records
+      in
+      check (option string) "outcome is error" (Some "error")
+        (Jsonu.get_string "outcome" result_record);
+      check (option string) "the error message is reported" (Some "upstream is down")
+        (Jsonu.get_string "error" result_record);
+      (* Without --json the failure is reported on stderr. *)
+      let plain = agentctl t [ "do"; "--provider"; "mock"; "hi" ] [] in
+      check int "a plain error run exits 1" 1 (exit_code plain);
+      check string "a failed plain run prints nothing on stdout" "" plain.stdout;
+      check bool "stderr names the error" true
+        (contains_substring ~sub:"agentctl: upstream is down" plain.stderr))
+
+(* max_turns stops an unattended run: the outcome is max_turns and the exit status is 1. *)
+let test_e2e_max_turns () =
+  with_integration
+    ~script_text:"tool bash {\"command\": \"echo hi\"}\nend-turn\ntext never\nend-turn\n"
+    "max-turns" (fun t ->
+      write_file (Filename.concat t.config "agentd/config.json") {|{"max_turns": 1}|};
+      let result = agentctl t [ "do"; "--provider"; "mock"; "--json"; "loop" ] [] in
+      check int "max_turns exits 1" 1 (exit_code result);
+      let records = json_lines result.stdout in
+      let result_record =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "result") records
+      in
+      check (option string) "outcome is max_turns" (Some "max_turns")
+        (Jsonu.get_string "outcome" result_record);
+      check (option int) "stopped after one turn" (Some 1) (Jsonu.get_int "turns" result_record);
+      check bool "the tool call ran before the stop" true
+        (List.exists (fun j -> Jsonu.get_string "kind" j = Some "tool_result") records))
+
+(* A first positional argument naming a preset selects it, and -c resumes the same session
+   with the selection it recorded. *)
+let test_e2e_preset_continue () =
+  with_integration
+    ~script_text:"text preset answer\nend-turn\ntext continued answer\nend-turn\n" "preset" (fun t ->
+      write_file (Filename.concat t.config "agentd/config.json")
+        {|{"presets":{"fast":{"provider":"mock","model":"fast-model","effort":"low"}}}|};
+      let first = agentctl t [ "do"; "fast"; "--json"; "hi" ] [] in
+      check int "preset run exit 0" 0 (exit_code first);
+      let first_session =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "session") (json_lines first.stdout)
+      in
+      check (option string) "preset provider" (Some "mock")
+        (Jsonu.get_string "provider" first_session);
+      check (option string) "preset model" (Some "fast-model")
+        (Jsonu.get_string "model" first_session);
+      check (option string) "preset effort" (Some "low") (Jsonu.get_string "effort" first_session);
+      check (option string) "preset recorded" (Some "fast") (Jsonu.get_string "preset" first_session);
+      let session_id = Option.get (Jsonu.get_string "id" first_session) in
+      let second = agentctl t [ "-c"; "--json"; "again" ] [] in
+      check int "continue exit 0" 0 (exit_code second);
+      let second_session =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "session") (json_lines second.stdout)
+      in
+      check (option string) "-c continues the same session" (Some session_id)
+        (Jsonu.get_string "id" second_session);
+      check (option string) "the resumed selection is kept" (Some "fast-model")
+        (Jsonu.get_string "model" second_session);
+      let second_result =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "result") (json_lines second.stdout)
+      in
+      check (option string) "the follow-up answered" (Some "continued answer")
+        (Jsonu.get_string "text" second_result))
+
 (* The daemon commands report the protocol generation, list the owner, and clean up on stop. *)
 let test_e2e_daemon_lifecycle () =
   with_integration ~script_text:"text hi\nend-turn\n" "daemon-lifecycle" (fun t ->
@@ -1623,8 +2063,13 @@ let () =
         [
           test_case "jsonu sanitizes invalid utf8" `Quick test_jsonu;
           test_case "types json roundtrip and context" `Quick test_types_roundtrip;
+          test_case "paths" `Quick test_paths;
+          test_case "text helpers" `Quick test_text;
+          test_case "protocol messages" `Quick test_protocol;
           test_case "diff" `Quick test_diff;
           test_case "config and selection" `Quick test_config;
+          test_case "selection resolution" `Quick test_selection;
+          test_case "daemon registry" `Quick test_registry;
           test_case "sandbox" `Quick test_sandbox;
           test_case "session persistence" `Quick test_session;
           test_case "turn state machine" `Quick test_turn;
@@ -1646,6 +2091,10 @@ let () =
           test_case "queued requests" `Quick test_e2e_queue;
           test_case "sandbox" `Quick test_e2e_sandbox;
           test_case "resume" `Quick test_e2e_resume;
+          test_case "stdin prompt and no-session" `Quick test_e2e_stdin_and_no_session;
+          test_case "error outcome" `Quick test_e2e_error_outcome;
+          test_case "max_turns" `Quick test_e2e_max_turns;
+          test_case "preset and continue" `Quick test_e2e_preset_continue;
           test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
           test_case "cross daemon" `Quick test_e2e_cross_daemon;
           test_case "stale daemon" `Quick test_e2e_stale_daemon;
