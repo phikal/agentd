@@ -1,0 +1,54 @@
+# Changelog
+
+## [Unreleased]
+
+- The interactive REPL highlights output and notifies on completion when attached to a terminal:
+  assistant text is bold cyan, tool calls and results are dimmed, task updates and warnings are
+  yellow, errors are red, and a terminal bell rings when a prompt finishes (not when cancelled).
+  One-shot, `--json`, and piped output remain free of escape sequences. Control it with
+  `ui.color` (`AGENTD_UI_COLOR`: `auto` default, `always`, or `never`; `NO_COLOR` and
+  `TERM=dumb` disable color) and `ui.bell` (`AGENTD_UI_BELL`).
+- Ctrl-C now interrupts the current run without discarding its progress: daemons spawned by
+  `agentctl` start in their own session, so the terminal's SIGINT cancels the run instead of
+  stopping the daemon and breaking the session. Interrupted turns always record an interrupted
+  assistant item, even when the provider stream was cancelled before any output arrived, keeping
+  the session resumable.
+- One-shot runs are now invoked as `agentctl do ...` instead of with the `-p`/`--print` flag.
+  Options may appear before or after `do`, and prompt text can be given as arguments or on
+  standard input. Positional prompt arguments and `--json` still imply one-shot mode.
+- `make install` falls back to `~/.local` when `/usr/local` is not writable and `~/.local/bin`
+  exists; `PREFIX=...` still overrides it.
+- `make` now installs the project's opam dependencies automatically before building (creating a
+  local `./_opam` switch when none exists), so `make switch` is no longer a required first step;
+  it remains for forcing a fresh local switch.
+- The `docs/usage.md`, `docs/configuration.md`, `docs/providers.md`, `docs/sessions.md`,
+  `docs/protocol.md`, and `docs/debugging.md` files are gone: user-facing reference now lives in
+  the `agentctl(1)` and `agentd(1)` manual pages (configuration settings, providers, presets,
+  sandbox, sessions, hooks, tools, project context, `--json` records), and format and protocol
+  details are documented in the source files that own them (`lib/session.ml`, `lib/types.ml`,
+  `lib/protocol.ml`, `lib/providers/provider_mock.ml`, `lib/config.ml`, `lib/hooks.ml`).
+- Prompt runs are owned by the daemon and journaled with sequence-numbered events, so runs
+  survive client disconnects. `agentctl --attach[=ID]` follows an active run and `--review`
+  replays its buffered output; the daemon serves structured events only and `agentctl` renders
+  every byte. Prompts for the same directory are queued and execute one at a time in submission
+  order: waiting runs report their position on stderr, appear in the `runs` protocol method
+  (`state`, `queue_position`), and can be cancelled before they start.
+- Manual pages in mdoc syntax are installed with the binaries: `agentctl(1)` and `agentd(1)`
+  (`docs/man/agentctl.1`, `docs/man/agentd.1`).
+- An `etc/mail/` example connects an agent to an email account: `agentd-mail` polls an IMAP
+  mailbox, answers each message through `agentctl do --json`, and replies over SMTP with
+  `In-Reply-To` and `References` headers so mail clients thread the exchange. Each mail thread
+  maps to one agentd session, resumed on follow-ups; an allowlist, self-sent and auto-reply
+  filtering, retry limits, `--dry-run`, and `--once` are included, with a fake-server end-to-end
+  test (`etc/mail/test_mail.py`).
+- Tool writes are confined to the session working directory when `bwrap` is available: `bash`
+  commands and background tasks run under a bubblewrap sandbox with the rest of the filesystem
+  read-only, and the native `write`/`edit` tools refuse paths outside that directory. Control it
+  with `sandbox` (`AGENTD_SANDBOX`: `auto` (default; on when `bwrap` exists), `on`, or `off`) and
+  `sandbox.bwrap` (`AGENTD_SANDBOX_BWRAP`) to choose the binary. The daemon, its provider
+  connections, hooks, and client/daemon sockets are not sandboxed, so communication keeps working.
+- Tool results in the REPL are prefixed with a tab instead of the `  | ` gutter.
+- Git commits created through the bash tool are authored by the agent
+  (`agentd <agentd@localhost>` by default), while the repository's configured Git user remains
+  the committer. Override the author with `git.author_name` / `git.author_email` or their
+  `AGENTD_GIT_AUTHOR_NAME` / `AGENTD_GIT_AUTHOR_EMAIL` environment variables.

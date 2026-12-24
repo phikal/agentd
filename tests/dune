@@ -1,0 +1,4 @@
+(test
+ (name test_agentd)
+ (libraries agentd_lib alcotest eio eio.unix eio_main unix)
+ (deps ../bin/agentctl.exe ../bin/agentd.exe))

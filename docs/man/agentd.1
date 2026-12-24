@@ -1,0 +1,467 @@
+.Dd December 24, 2026
+.Dt AGENTD 1
+.Os
+.Sh NAME
+.Nm agentd
+.Nd per-directory daemon for the agentd coding assistant
+.Sh SYNOPSIS
+.Nm
+.Op Fl -root Ar directory
+.Sh DESCRIPTION
+.Nm
+is the server behind
+.Xr agentctl 1 .
+It owns one directory tree and keeps that tree's sessions, provider streams,
+tool executions, background tasks, and queued prompt runs alive across client
+invocations and connections.
+Clients talk to the closest daemon over a Unix domain socket using
+newline-delimited JSON.
+.Pp
+A daemon normally starts automatically when
+.Xr agentctl 1
+runs in a directory no daemon owns.
+Directories that contain another daemon's root belong to that nested daemon; a
+daemon forwards requests and file-tool calls for a directory owned by a peer.
+Duplicate live owners of the same root are refused, and stale registry entries
+are cleaned on startup.
+.Pp
+Prompt runs execute one at a time per working directory in submission order.
+A run that arrives while another run is active for the same directory waits in a
+queue, reports its position, and can be cancelled before it starts.
+Run output stays in a daemon-side journal so clients render all output
+themselves and can attach, detach, and re-attach to a run without losing
+events.
+.Pp
+The daemon does not write user-facing rendered output; it serves structured
+events, session records, and results.
+It exits cleanly on
+.Dv SIGINT
+or
+.Dv SIGTERM
+after removing its registry entry.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl -root Ar directory
+Directory tree this daemon owns, including subdirectories without their own
+daemon.
+Defaults to the current working directory.
+.El
+.Sh CONFIGURATION
+Configuration is optional.
+Settings live in
+.Pa ~/.config/agentd/config.json
+(or
+.Pa $XDG_CONFIG_HOME Ns /agentd/config.json )
+and are overridden by
+.Ev AGENTD_ Ns Ar SETTING
+environment variables and by CLI or REPL selection flags.
+For ordinary settings, environment variables override
+.Pa config.json ,
+which overrides the compiled-in default.
+.Pp
+Provider, model, and effort selection resolves field by field from, highest
+first: the explicit request
+.Pq Fl -provider , Fl -model , Fl -effort ,
+the requested preset, the resumed session's recorded selection, environment
+and config settings, then the config preset.
+.Pp
+Dotted keys may be nested objects
+.Pq Ql {"compact":{"threshold":80}}
+or flat keys
+.Pq Ql {"compact.threshold":80} .
+Durations accept the
+.Cm ms , s , m ,
+and
+.Cm h
+suffixes; byte sizes accept
+.Cm k
+and
+.Cm m
+(1024-based); booleans accept
+.Cm 1/0 , true/false , yes/no ,
+and
+.Cm on/off .
+.Pp
+.Cm /config
+in the REPL shows resolved settings;
+.Cm /config Ar key
+shows one.
+.Ss Settings
+.Bl -tag -width session_retention_days
+.It Cm provider Pq Ev AGENTD_PROVIDER
+Selected provider id; a provider is auto-selected when unset.
+.It Cm model Pq Ev AGENTD_MODEL
+Model id; an unset value or
+.Cm auto
+infers one from the provider's
+.Pa /models
+listing.
+.It Cm effort Pq Ev AGENTD_EFFORT
+Reasoning effort sent to the provider.
+.It Cm preset Pq Ev AGENTD_PRESET
+Preset applied as a selection layer.
+.It Cm system_prompt Pq Ev AGENTD_SYSTEM_PROMPT
+Base system prompt; built in by default.
+.Ql @path
+reads a file and
+.Ql (none)
+omits the prompt.
+.It Cm system_prompt_append Pq Ev AGENTD_SYSTEM_PROMPT_APPEND
+Text or
+.Ql @path
+appended to the system prompt.
+.It Cm max_turns Pq Ev AGENTD_MAX_TURNS
+Abort after this many provider round-trips; default
+.Cm 0
+is unlimited.
+.It Cm compact.auto Pq Ev AGENTD_COMPACT_AUTO
+Compact automatically near the context limit; default
+.Cm 1 .
+.It Cm compact.threshold Pq Ev AGENTD_COMPACT_THRESHOLD
+Context usage percent that triggers auto compaction; default
+.Cm 85 .
+.It Cm context_limit Pq Ev AGENTD_CONTEXT_LIMIT
+Context window in tokens used for compaction decisions; default
+.Cm 128000 .
+.It Cm no_session Pq Ev AGENTD_NO_SESSION
+Do not record conversations; default
+.Cm 0 .
+.It Cm session_retention_days Pq Ev AGENTD_SESSION_RETENTION_DAYS
+Delete sessions idle for this many days; default
+.Cm 30 .
+.It Cm no_agents_md Pq Ev AGENTD_NO_AGENTS_MD
+Skip
+.Pa AGENTS.md
+discovery; default
+.Cm 0 .
+.It Cm no_env Pq Ev AGENTD_NO_ENV
+Skip the Environment prompt section; default
+.Cm 0 .
+.It Cm no_skills Pq Ev AGENTD_NO_SKILLS
+Skip skill discovery; default
+.Cm 0 .
+.It Cm no_tasks Pq Ev AGENTD_NO_TASKS
+Disable background tasks and
+.Cm task_wait ;
+default
+.Cm 0 .
+.It Cm no_hooks Pq Ev AGENTD_NO_HOOKS
+Do not run executable hooks; default
+.Cm 0 .
+.It Cm hooks.timeout Pq Ev AGENTD_HOOKS_TIMEOUT
+Timeout for each executable hook; default
+.Cm 30s .
+.It Cm tool_output_cap Pq Ev AGENTD_TOOL_OUTPUT_CAP
+Maximum tool output bytes returned to the model; default
+.Cm 50k .
+.It Cm bash.timeout Pq Ev AGENTD_BASH_TIMEOUT
+Default bash timeout before the command detaches as a background task;
+default
+.Cm 2m .
+.It Cm bash.timeout_max Pq Ev AGENTD_BASH_TIMEOUT_MAX
+Upper bound for a requested bash timeout; default
+.Cm 30m .
+.It Cm bash.shell Pq Ev AGENTD_BASH_SHELL
+Shell used by the bash tool; default
+.Cm bash ,
+else
+.Cm sh .
+.It Cm sandbox Pq Ev AGENTD_SANDBOX
+Confine tool writes to the session directory with
+.Xr bwrap 1 ;
+default
+.Cm auto .
+See
+.Sx Sandbox .
+.It Cm sandbox.bwrap Pq Ev AGENTD_SANDBOX_BWRAP
+Explicit path to the bubblewrap binary; default
+.Cm bwrap
+on
+.Ev PATH .
+.It Cm git.author_name Pq Ev AGENTD_GIT_AUTHOR_NAME
+Author name for Git commits created by tools; default
+.Cm agentd .
+.It Cm git.author_email Pq Ev AGENTD_GIT_AUTHOR_EMAIL
+Author email for Git commits created by tools; default
+.Cm agentd@localhost .
+.It Cm task.wait_timeout Pq Ev AGENTD_TASK_WAIT_TIMEOUT
+Default
+.Cm task_wait
+timeout; default
+.Cm 10m .
+.It Cm task.max_running Pq Ev AGENTD_TASK_MAX_RUNNING
+Maximum running background tasks; default
+.Cm 32 .
+.It Cm http.max_retries Pq Ev AGENTD_HTTP_MAX_RETRIES
+Retries for transient HTTP failures; default
+.Cm 4 .
+.It Cm http.retry_base Pq Ev AGENTD_HTTP_RETRY_BASE
+Base delay for exponential backoff; default
+.Cm 1s .
+.It Cm http.timeout Pq Ev AGENTD_HTTP_TIMEOUT
+HTTP request and read timeout; default
+.Cm 10m .
+.It Cm transcript Pq Ev AGENTD_TRANSCRIPT
+Append the model-facing transcript to this file; unset by default.
+.It Cm trace Pq Ev AGENTD_TRACE
+Append each provider request body and every SSE line received to this file;
+unset by default, and request headers including credentials are never logged.
+.It Cm ui.color Pq Ev AGENTD_UI_COLOR
+Color interactive REPL output:
+.Cm auto
+(default; only when standard output is a terminal with a capable
+.Ev TERM
+and
+.Ev NO_COLOR
+is unset),
+.Cm always ,
+or
+.Cm never .
+.It Cm ui.bell Pq Ev AGENTD_UI_BELL
+Ring the terminal bell when an interactive prompt finishes; default
+.Cm 1 .
+.El
+.Ss Providers
+A
+.Ql providers.<id>
+block overlays a built-in provider or defines a custom one:
+.Bd -literal -offset indent
+{
+  "provider": "vllm",
+  "model": "Qwen3-30B",
+  "providers": {
+    "vllm": {
+      "type": "openai",
+      "base_url": "http://127.0.0.1:8000/v1",
+      "api_key_env": "",
+      "context_limit": 65536
+    }
+  }
+}
+.Ed
+.Pp
+Fields are
+.Cm type
+.Pq Cm openai No or Cm anthropic ,
+.Cm base_url , display_name , api_key_env , default_model , headers
+(sent with every request, with
+.Ql {session_id}
+replaced by the session id),
+.Cm extra_body
+(merged into the request body),
+.Cm context_limit , max_tokens ,
+and
+.Cm port
+for
+.Cm llamacpp
+and
+.Cm ollama .
+.Pp
+Built-in providers:
+.Bl -tag -width Ds
+.It Cm openai
+OpenAI Chat Completions at
+.Sy https://api.openai.com/v1 ,
+credential
+.Ev OPENAI_API_KEY .
+.It Cm anthropic
+Anthropic Messages at
+.Sy https://api.anthropic.com/v1 ,
+credential
+.Ev ANTHROPIC_API_KEY .
+.It Cm openrouter
+OpenAI Chat Completions at
+.Sy https://openrouter.ai/api/v1 ,
+credential
+.Ev OPENROUTER_API_KEY .
+.It Cm opencode-zen , opencode-go
+OpenAI Chat Completions at
+.Sy https://opencode.ai/zen/v1
+and
+.Sy https://opencode.ai/zen/go/v1 ,
+credential
+.Ev OPENCODE_API_KEY .
+.It Cm deepseek
+OpenAI Chat Completions at
+.Sy https://api.deepseek.com/v1 ,
+credential
+.Ev DEEPSEEK_API_KEY .
+.It Cm llamacpp , ollama
+Local OpenAI Chat Completions servers at
+.Sy http://127.0.0.1:9931/v1
+and
+.Sy http://127.0.0.1:11434/v1 ,
+no credential; ports are set with
+.Cm providers.llamacpp.port
+and
+.Cm providers.ollama.port
+.Pq Ev AGENTD_LLAMACPP_PORT , AGENTD_OLLAMA_PORT .
+.It Cm openai-compatible , anthropic-compatible
+Custom endpoints that require
+.Cm base_url
+and name their credential variable with
+.Cm api_key_env ;
+they also read
+.Ev AGENTD_OPENAI_BASE_URL
+and
+.Ev AGENTD_ANTHROPIC_BASE_URL
+when no
+.Cm base_url
+field is set.
+.It Cm mock
+The internal scripted provider for tests and offline demos, selected with
+.Fl -provider Cm mock
+and driven by
+.Ev AGENTD_MOCK_SCRIPT .
+.El
+.Pp
+When no provider is selected,
+.Nm
+picks the first available public hosted provider in that order; local providers
+are used only when selected explicitly, and an explicitly selected provider
+that cannot start is an error.
+.Pp
+When no model is selected (no flag, preset, resumed session, config, or
+.Cm default_model ) ,
+.Nm
+asks the provider's
+.Pa /models
+endpoint and picks from the returned catalog, ranking chat models over
+non-chat ones, stable releases over previews, newer versions, the provider's
+preferred family, and full-sized over mini or nano tiers.
+.Fl -model Cm auto
+forces that inference; if discovery fails the run reports the error and asks
+for
+.Fl -model .
+.Cm effort
+is sent as
+.Ql reasoning_effort
+for OpenAI-shaped requests; Anthropic requests do not enable extended thinking.
+.Ss Presets
+A preset names a favorite provider, model, and effort selection:
+.Bd -literal -offset indent
+{
+  "presets": {
+    "fast": {
+      "provider": "openrouter",
+      "model": "anthropic/claude-haiku-5",
+      "effort": "low",
+      "description": "quick everyday model"
+    }
+  }
+}
+.Ed
+.Pp
+Presets also accept
+.Cm system_prompt
+and
+.Cm system_prompt_append ,
+which override the matching settings while the preset is applied.
+.Sh SANDBOX
+When
+.Xr bwrap 1
+is available, tool writes are confined to the session working directory:
+.Cm bash
+commands and background tasks run under
+.Cm bwrap
+with
+.Pa /
+remounted read-only,
+.Pa /dev
+and
+.Pa /proc
+provided, and only the session directory bound writable, while the native
+write and edit tools refuse paths outside that directory, including symlinked
+parents.
+Reads remain unrestricted.
+.Pp
+The daemon, provider HTTP connections, executable hooks, and client and
+daemon-to-daemon Unix sockets stay outside the sandbox, and commands inside
+.Cm bash
+can still read the filesystem and connect to the daemon socket.
+.Pp
+.Cm sandbox
+.Pq Ev AGENTD_SANDBOX
+controls it:
+.Cm auto
+(default) enables the sandbox when
+.Cm bwrap
+is found,
+.Cm on
+requires it, and
+.Cm off
+disables it.
+.Cm sandbox.bwrap
+.Pq Ev AGENTD_SANDBOX_BWRAP
+selects a specific binary.
+The daemon resolves the setting, so restart a daemon for environment-variable
+changes to take effect, while a
+.Pa config.json
+change applies to the next run.
+.Sh SESSIONS
+Conversations are recorded as append-only JSONL files under
+.Pa ~/.local/state/agentd/sessions/<encoded-cwd>/ ,
+flushed at each line.
+.Cm /compact
+summarizes older context into a compaction seed; automatic compaction runs
+before a model request when estimated context usage crosses
+.Cm compact.threshold
+percent of
+.Cm context_limit .
+The same records appear in the
+.Xr agentctl 1
+.Fl -json
+stream.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev XDG_RUNTIME_DIR
+Holds the daemon registry and Unix sockets under
+.Pa agentd/ ;
+falls back to
+.Pa ~/.local/state/agentd/run/ .
+.It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME
+Locate configuration and sessions.
+.It Ev AGENTD_ Ns Ar SETTING
+Configuration overrides such as
+.Ev AGENTD_PROVIDER ,
+.Ev AGENTD_MODEL ,
+.Ev AGENTD_SANDBOX ,
+.Ev AGENTD_MOCK_SCRIPT ,
+.Ev AGENTD_TRANSCRIPT ,
+and
+.Ev AGENTD_TRACE ;
+environment variables override
+.Pa config.json .
+Point the XDG variables at scratch directories to keep test sessions and
+daemons out of your own state.
+.It Ev OPENAI_API_KEY , Ev ANTHROPIC_API_KEY , ...
+Provider credentials.
+The daemon inherits its environment when started, so export credentials before
+the daemon for a directory is first started or start it explicitly with
+.Cm agentctl daemon start .
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.config/agentd/config.json
+Settings, provider blocks, and presets.
+.It Pa ~/.config/agentd/AGENTS.md
+Global instructions included in the system prompt.
+.It Pa ~/.config/agentd/hooks/
+Global executable lifecycle hooks.
+.It Pa .agentd/hooks/
+Project executable lifecycle hooks.
+.It Pa ~/.local/state/agentd/sessions/
+Append-only JSONL session files under encoded working directories.
+.It Pa $XDG_RUNTIME_DIR/agentd/
+Registry entries and Unix sockets for running daemons.
+.El
+.Sh DIAGNOSTICS
+Startup failures, such as a missing root directory or a duplicate owner for the
+same root, are written to standard error and exit 1.
+Daemon ownership and sockets can be inspected with
+.Cm agentctl daemon list
+and
+.Cm agentctl daemon status .
+.Sh SEE ALSO
+.Xr agentctl 1 ,
+.Xr bwrap 1

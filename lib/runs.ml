@@ -1,0 +1,256 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+
+(* Daemon-side run journals and per-directory queues. A prompt run outlives the connection that
+   started it: its events are appended with monotonically increasing sequence numbers and its
+   final result is kept until the run is pruned, so a client can attach, detach, and re-attach
+   without losing output. Runs for the same directory execute one at a time, in submission order,
+   so overlapping prompts queue instead of interleaving in the working tree. The daemon stores
+   and serves structured events only; every rendered byte is produced by the client. *)
+
+type event = (string * Jsonu.t) list list
+type result = (string * Jsonu.t) list list
+
+type status = Queued | Running | Finished
+
+let status_text = function Queued -> "queued" | Running -> "running" | Finished -> "finished"
+
+type run = {
+  id : string;
+  cwd : string;
+  started : float;
+  cancel : Cancel.t;
+  mutex : Eio.Mutex.t;
+  cond : Eio.Condition.t;
+  mutable events_rev : (int * event) list;
+  mutable next_seq : int;
+  mutable session_id : string option;
+  mutable provider : string option;
+  mutable model : string option;
+  mutable status : status;
+  mutable result : result option;
+}
+
+type summary = {
+  id : string;
+  cwd : string;
+  started : float;
+  session_id : string option;
+  provider : string option;
+  model : string option;
+  last_seq : int;
+  status : status;
+  queue_position : int option;
+  finished : bool;
+}
+
+type registry = {
+  keep : int;
+  mutex : Eio.Mutex.t;
+  runs : (string, run) Hashtbl.t;
+  mutable order : string list;
+  queues : (string, string list) Hashtbl.t;
+  active : (string, string) Hashtbl.t;
+  workers : (string, bool) Hashtbl.t;
+}
+
+let create_registry ~keep =
+  {
+    keep = max 1 keep;
+    mutex = Eio.Mutex.create ();
+    runs = Hashtbl.create 8;
+    order = [];
+    queues = Hashtbl.create 8;
+    active = Hashtbl.create 8;
+    workers = Hashtbl.create 8;
+  }
+
+let find registry id =
+  Eio.Mutex.use_ro registry.mutex (fun () -> Hashtbl.find_opt registry.runs id)
+
+(* Drop the oldest finished runs once more than [keep] finished runs exist. Live runs are never
+   pruned, so a client can always re-attach to work still in progress. *)
+let prune_locked registry =
+  let finished = ref 0 in
+  let dropped = ref [] in
+  List.iter
+    (fun id ->
+      match Hashtbl.find_opt registry.runs id with
+      | Some run when run.result <> None ->
+          incr finished;
+          if !finished > registry.keep then dropped := id :: !dropped
+      | _ -> ())
+    registry.order;
+  if !dropped <> [] then begin
+    List.iter (fun id -> Hashtbl.remove registry.runs id) !dropped;
+    registry.order <- List.filter (fun id -> not (List.mem id !dropped)) registry.order
+  end
+
+let create registry ~id ~cwd =
+  Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
+      prune_locked registry;
+      let run =
+        {
+          id;
+          cwd;
+          started = Unix.gettimeofday ();
+          cancel = Cancel.create ();
+          mutex = Eio.Mutex.create ();
+          cond = Eio.Condition.create ();
+          events_rev = [];
+          next_seq = 1;
+          session_id = None;
+          provider = None;
+          model = None;
+          status = Running;
+          result = None;
+        }
+      in
+      Hashtbl.replace registry.runs id run;
+      registry.order <- id :: List.filter (fun existing -> existing <> id) registry.order;
+      run)
+
+(* Place [run] at the end of the queue for its directory. Returns the number of runs already
+   ahead of it and whether the caller must start a worker fiber for that directory. *)
+let enqueue registry (run : run) =
+  Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
+      let waiting = Option.value (Hashtbl.find_opt registry.queues run.cwd) ~default:[] in
+      let ahead = List.length waiting + (if Hashtbl.mem registry.active run.cwd then 1 else 0) in
+      Hashtbl.replace registry.queues run.cwd (waiting @ [ run.id ]);
+      Eio.Mutex.use_rw ~protect:false run.mutex (fun () -> run.status <- Queued);
+      let spawn = not (Hashtbl.mem registry.workers run.cwd) in
+      if spawn then Hashtbl.replace registry.workers run.cwd true;
+      (ahead, spawn))
+
+(* Claim the next queued run for [cwd], or release the worker slot when the queue is empty.
+   Claiming and releasing happen under the registry mutex so a run enqueued while the worker
+   finishes cannot be stranded without a worker. *)
+let next registry ~cwd : [ `Run of run | `Idle ] =
+  Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
+      Hashtbl.remove registry.active cwd;
+      let rec pop () =
+        match Hashtbl.find_opt registry.queues cwd with
+        | Some (id :: rest) ->
+            if rest = [] then Hashtbl.remove registry.queues cwd
+            else Hashtbl.replace registry.queues cwd rest;
+            (match Hashtbl.find_opt registry.runs id with
+            | Some run ->
+                Eio.Mutex.use_rw ~protect:false run.mutex (fun () -> run.status <- Running);
+                Hashtbl.replace registry.active cwd id;
+                `Run run
+            | None -> pop ())
+        | _ ->
+            Hashtbl.remove registry.queues cwd;
+            Hashtbl.remove registry.workers cwd;
+            `Idle
+      in
+      pop ())
+
+(* Remove a still-waiting run from its queue. Returns [Some run] when it was queued and is now
+   free to be finished as cancelled; [None] means it is already running or finished. *)
+let take_queued registry ~id =
+  Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
+      let queues =
+        Hashtbl.fold
+          (fun cwd ids acc -> if List.mem id ids then (cwd, ids) :: acc else acc)
+          registry.queues []
+      in
+      match queues with
+      | [] -> None
+      | (cwd, ids) :: _ ->
+          let remaining = List.filter (fun existing -> existing <> id) ids in
+          if remaining = [] then Hashtbl.remove registry.queues cwd
+          else Hashtbl.replace registry.queues cwd remaining;
+          Hashtbl.find_opt registry.runs id)
+
+let append (run : run) event =
+  let seq =
+    Eio.Mutex.use_rw ~protect:false run.mutex (fun () ->
+        let seq = run.next_seq in
+        run.next_seq <- seq + 1;
+        run.events_rev <- (seq, event) :: run.events_rev;
+        seq)
+  in
+  Eio.Condition.broadcast run.cond;
+  seq
+
+let set_started (run : run) ~session_id ~provider ~model =
+  Eio.Mutex.use_rw ~protect:false run.mutex (fun () ->
+      run.session_id <- session_id;
+      run.provider <- Some provider;
+      run.model <- Some model)
+
+(* Mark the run finished. The first result wins, so a cancelled or failed teardown cannot
+   overwrite a result that was already delivered. *)
+let finish (run : run) result =
+  Eio.Mutex.use_rw ~protect:false run.mutex (fun () ->
+      match run.result with
+      | Some _ -> ()
+      | None ->
+          run.result <- Some result;
+          run.status <- Finished);
+  Eio.Condition.broadcast run.cond
+
+let events_after (run : run) after =
+  Eio.Mutex.use_ro run.mutex (fun () ->
+      List.rev run.events_rev |> List.filter (fun (seq, _) -> seq > after))
+
+let result_of (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.result)
+
+let last_seq (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.next_seq - 1)
+
+let queue_position_locked registry id =
+  Hashtbl.fold
+    (fun _ ids acc ->
+      match acc with
+      | Some _ -> acc
+      | None ->
+          let rec index i = function
+            | [] -> None
+            | existing :: rest -> if existing = id then Some i else index (i + 1) rest
+          in
+          index 1 ids)
+    registry.queues None
+
+let summary_locked registry (run : run) =
+  Eio.Mutex.use_ro run.mutex (fun () ->
+      let position =
+        match run.status with
+        | Queued -> queue_position_locked registry run.id
+        | Running | Finished -> None
+      in
+      {
+        id = run.id;
+        cwd = run.cwd;
+        started = run.started;
+        session_id = run.session_id;
+        provider = run.provider;
+        model = run.model;
+        last_seq = run.next_seq - 1;
+        status = run.status;
+        queue_position = position;
+        finished = run.result <> None;
+      })
+
+let summary registry (run : run) =
+  Eio.Mutex.use_ro registry.mutex (fun () -> summary_locked registry run)
+
+(* Block until there are events after [after] or the run has finished. *)
+let await_progress (run : run) ~after =
+  Eio.Mutex.use_ro run.mutex (fun () ->
+      let has_events_after () =
+        match run.events_rev with (seq, _) :: _ -> seq > after | [] -> false
+      in
+      while (not (has_events_after ())) && run.result = None do
+        Eio.Condition.await run.cond run.mutex
+      done)
+
+let list registry ?cwd () =
+  Eio.Mutex.use_ro registry.mutex (fun () ->
+      registry.order
+      |> List.filter_map (fun id ->
+             match Hashtbl.find_opt registry.runs id with
+             | Some run when (match cwd with Some cwd -> run.cwd = cwd | None -> true) ->
+                 Some (summary_locked registry run)
+             | _ -> None))
+
+let cancel (run : run) = Cancel.cancel run.cancel

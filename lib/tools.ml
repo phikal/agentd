@@ -1,0 +1,754 @@
+(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+
+(* Tool definitions and local execution: read, write, edit, bash, and task_wait.
+
+   File tools resolve relative paths against the session directory; when another daemon owns the
+   target path, the serving daemon forwards the call to that daemon instead of touching the file
+   itself. [bash] runs commands in the session directory with combined stdout and stderr. A
+   command that outlives its timeout detaches into a background task rather than being killed;
+   [task_wait] collects its output or kills it, /tasks lists or stops tasks, and background
+   tasks are bound to the session that started them. [no_tasks] disables background tasks and
+   task_wait. *)
+
+type param_kind = String | Integer | Boolean | Array of param list
+
+and param = {
+  name : string;
+  kind : param_kind;
+  required : bool;
+  description : string;
+  minimum : int option;
+}
+
+type t = {
+  name : string;
+  description : string;
+  params : param list;
+  run : ctx -> string -> string;
+}
+
+and ctx = {
+  env : Eio_unix.Stdenv.base;
+  sw : Eio.Switch.t;
+  cwd : string;
+  session_id : string;
+  tasks : Task.registry;
+  cfg : Config.t;
+  cancel : Cancel.t;
+  remote : path:string -> tool:string -> args:string -> string option;
+}
+
+let param ?minimum ?(required = false) name kind description =
+  { name; kind; required; description; minimum }
+
+let rec param_schema param : Jsonu.t =
+  let type_field =
+    match param.kind with
+    | String -> "string"
+    | Integer -> "integer"
+    | Boolean -> "boolean"
+    | Array _ -> "array"
+  in
+  let items_field =
+    match param.kind with
+    | Array items ->
+        let required =
+          if List.exists (fun p -> p.required) items then
+            Jsonu.field "required"
+              (`List
+                 (List.filter_map
+                    (fun p -> if p.required then Some (`String p.name) else None)
+                    items))
+          else []
+        in
+        [
+          Jsonu.field "items"
+            (Jsonu.obj
+               ([
+                  Jsonu.field "type" (`String "object");
+                  Jsonu.field "properties" (properties_of_params items);
+                ]
+               @ [ required ]));
+        ]
+    | _ -> []
+  in
+  Jsonu.obj
+    ([ Jsonu.field "type" (`String type_field) ]
+    @ items_field
+    @ [ Jsonu.field "description" (`String param.description) ]
+    @ match param.minimum with Some m -> [ Jsonu.field "minimum" (`Int m) ] | None -> [])
+
+and properties_of_params (params : param list) : Jsonu.t =
+  Jsonu.obj (List.map (fun (p : param) -> Jsonu.field p.name (param_schema p)) params)
+
+let schema_of_tool (tool : t) : Jsonu.t =
+  let required =
+    if List.exists (fun p -> p.required) tool.params then
+      Jsonu.field "required"
+        (`List
+           (List.filter_map (fun (p : param) -> if p.required then Some (`String p.name) else None) tool.params))
+    else []
+  in
+  Jsonu.obj
+    ([
+       Jsonu.field "type" (`String "object");
+       Jsonu.field "properties" (properties_of_params tool.params);
+     ]
+    @ [ required ])
+
+(* ---- Argument helpers ---- *)
+
+let parse_args args =
+  match Jsonu.parse_opt args with
+  | Some (`Assoc _ as json) -> Ok json
+  | Some _ -> Error "arguments must be a JSON object"
+  | None -> if String.trim args = "" then Ok (`Assoc []) else Error "invalid JSON arguments"
+
+let get_string_arg name json =
+  match Jsonu.get_string name json with
+  | Some s -> Ok s
+  | None -> Error (Printf.sprintf "missing '%s' argument" name)
+
+let get_optional_int name json =
+  match Jsonu.member name json with
+  | None -> Ok None
+  | Some value -> (
+      match Jsonu.int value with
+      | Some i -> Ok (Some i)
+      | None -> Error (Printf.sprintf "'%s' must be an integer" name))
+
+let get_optional_bool name json =
+  match Jsonu.member name json with
+  | None -> Ok None
+  | Some value -> (
+      match Jsonu.bool value with
+      | Some b -> Ok (Some b)
+      | None -> Error (Printf.sprintf "'%s' must be a boolean" name))
+
+let get_optional_string name json =
+  match Jsonu.member name json with
+  | None | Some `Null -> Ok None
+  | Some value -> (
+      match Jsonu.string value with
+      | Some s -> Ok (Some s)
+      | None -> Error (Printf.sprintf "'%s' must be a string" name))
+
+let display_tool_path ctx path =
+  if Paths.is_subpath ~root:ctx.cwd path then
+    let rel =
+      let root =
+        if String.length ctx.cwd > 1 && ctx.cwd.[String.length ctx.cwd - 1] = '/' then
+          String.sub ctx.cwd 0 (String.length ctx.cwd - 1)
+        else ctx.cwd
+      in
+      String.sub path (String.length root) (String.length path - String.length root)
+    in
+    if rel = "" then "." else if rel.[0] = '/' then String.sub rel 1 (String.length rel - 1) else rel
+  else Paths.display_path path
+
+let text_stats content =
+  let len = String.length content in
+  let lines =
+    if len = 0 then 0
+    else
+      let count = ref 1 in
+      String.iter (fun c -> if c = '\n' then incr count) content;
+      if content.[len - 1] = '\n' then !count - 1 else !count
+  in
+  (lines, len)
+
+(* ---- read ---- *)
+
+let is_binary content =
+  let limit = min (String.length content) 8000 in
+  let found = ref false in
+  let i = ref 0 in
+  while !i < limit && not !found do
+    if content.[!i] = '\000' then found := true;
+    incr i
+  done;
+  !found
+
+let read_tool ctx args =
+  match parse_args args with
+  | Error e -> e
+  | Ok json -> (
+      match (get_string_arg "path" json, get_optional_int "offset" json, get_optional_int "limit" json) with
+      | Error e, _, _ | _, Error e, _ | _, _, Error e -> e
+      | Ok raw_path, Ok offset, Ok limit -> (
+          match ctx.remote ~path:(Paths.resolve ~cwd:ctx.cwd raw_path) ~tool:"read" ~args with
+          | Some output -> output
+          | None -> (
+              let path = Paths.resolve ~cwd:ctx.cwd raw_path in
+              match Paths.read_file_opt path with
+              | None -> Printf.sprintf "read: %s: cannot read file" (display_tool_path ctx path)
+              | Some content ->
+                  if is_binary content then
+                    Printf.sprintf "read: %s: binary file (not shown)" (display_tool_path ctx path)
+                  else if Sys.is_directory path then
+                    Printf.sprintf "read: %s: is a directory" (display_tool_path ctx path)
+                  else
+                    let lines = String.split_on_char '\n' content in
+                    let lines =
+                      if content <> "" && content.[String.length content - 1] = '\n' then
+                        List.rev (List.tl (List.rev lines))
+                      else lines
+                    in
+                    let total = List.length lines in
+                    let start = match offset with Some o when o >= 1 -> o - 1 | Some _ -> 
+                        max_int (* invalid handled below *) | None -> 0 in
+                    if (match offset with Some o when o < 1 -> true | _ -> false) then
+                      "'offset' must be >= 1"
+                    else if (match limit with Some l when l < 1 -> true | _ -> false) then
+                      "'limit' must be >= 1"
+                    else if start >= total && total > 0 then
+                      Printf.sprintf "%s has %d lines; offset %d is past the end"
+                        (display_tool_path ctx path) total (start + 1)
+                    else
+                      let selected =
+                        match limit with
+                        | Some l -> List.filteri (fun i _ -> i >= start && i < start + l) lines
+                        | None -> List.filteri (fun i _ -> i >= start) lines
+                      in
+                      let buf = Buffer.create 4096 in
+                      List.iteri
+                        (fun i line ->
+                          Buffer.add_string buf
+                            (Printf.sprintf "%6d->%s\n" (start + i + 1) line))
+                        selected;
+                      if Buffer.length buf = 0 && total = 0 then ""
+                      else Buffer.contents buf)))
+
+let read_description =
+  "Read a file from disk and return its contents in `cat -n` style: each line is prefixed with \
+   its 1-indexed line number, a -> arrow, then the line's content. The prefix is presentation \
+   only - it is NOT part of the file on disk; do not include it in `edit` tool \
+   `old_string`/`new_string` arguments. Optional 1-indexed line `offset` and `limit` slice a \
+   range; without them, the whole file is returned."
+
+let read_params =
+  [
+    param ~required:true "path" String "Path to the file.";
+    param ~minimum:1 "offset" Integer "1-indexed first line to return. Default 1.";
+    param ~minimum:1 "limit" Integer "Maximum number of lines to return. Default: to EOF.";
+  ]
+
+(* ---- write ---- *)
+
+let sandbox_write_denied ctx action path =
+  if Sandbox.write_allowed ctx.cfg ~cwd:ctx.cwd path then None
+  else
+    Some
+      (Printf.sprintf "%s: %s: write denied: sandbox confines writes to %s" action
+         (display_tool_path ctx path)
+         (display_tool_path ctx (Paths.canonical ctx.cwd)))
+
+let write_tool ctx args =
+  match parse_args args with
+  | Error e -> e
+  | Ok json -> (
+      match (get_string_arg "path" json, get_string_arg "content" json) with
+      | Error e, _ | _, Error e -> e
+      | Ok raw_path, Ok content -> (
+          let path = Paths.resolve ~cwd:ctx.cwd raw_path in
+          match ctx.remote ~path ~tool:"write" ~args with
+          | Some output -> output
+          | None -> (
+              match sandbox_write_denied ctx "write" path with
+              | Some denied -> denied
+              | None -> (
+              let existed = Sys.file_exists path in
+              let old = if existed then Option.value (Paths.read_file_opt path) ~default:"" else "" in
+              let failure =
+                try
+                  Paths.mkdir_p (Filename.dirname path);
+                  Paths.write_file_atomic path content;
+                  None
+                with Sys_error _ | Unix.Unix_error _ ->
+                  Some (Printf.sprintf "write: %s: cannot write file" (display_tool_path ctx path))
+              in
+              match failure with
+              | Some e -> e
+              | None ->
+                  let lines, bytes = text_stats content in
+                  let shown = display_tool_path ctx path in
+                  if not existed then
+                    Printf.sprintf "created %s (%d line%s, %d byte%s)" shown lines
+                      (if lines = 1 then "" else "s") bytes
+                      (if bytes = 1 then "" else "s")
+                  else
+                    let diff =
+                      Diff.unified ~old_path:shown ~new_path:shown ~old_text:old ~new_text:content
+                    in
+                    if diff = "" then Printf.sprintf "wrote %s (unchanged)" shown
+                    else
+                      Printf.sprintf "wrote %s (%d line%s, %d byte%s)\n%s" shown lines
+                        (if lines = 1 then "" else "s") bytes (if bytes = 1 then "" else "s") diff))))
+
+let write_description =
+  "Write a file, replacing it entirely (creating it if needed). Parent directories are created \
+   automatically."
+
+let write_params =
+  [
+    param ~required:true "path" String "Path to the file.";
+    param ~required:true "content" String "Full new contents of the file.";
+  ]
+
+(* ---- edit ---- *)
+
+let count_occurrences content search =
+  let n = String.length content and m = String.length search in
+  if m = 0 || m > n then 0
+  else
+    let count = ref 0 in
+    let offset = ref 0 in
+    while !offset + m <= n do
+      if String.sub content !offset m = search then begin
+        incr count;
+        offset := !offset + m
+      end
+      else incr offset
+    done;
+    !count
+
+let replace_occurrences content search replacement =
+  let n = String.length content and m = String.length search in
+  let buf = Buffer.create n in
+  let offset = ref 0 in
+  while !offset + m <= n do
+    if String.sub content !offset m = search then begin
+      Buffer.add_string buf replacement;
+      offset := !offset + m
+    end
+    else begin
+      Buffer.add_char buf content.[!offset];
+      incr offset
+    end
+  done;
+  if !offset < n then Buffer.add_substring buf content !offset (n - !offset);
+  Buffer.contents buf
+
+let apply_single_edit content ~old_string ~new_string ~replace_all =
+  if old_string = "" then Error "old_string must not be empty"
+  else
+    let count = count_occurrences content old_string in
+    if count = 0 then Error "old_string was not found in the file"
+    else if count > 1 && not replace_all then
+      Error
+        (Printf.sprintf
+           "old_string matched %d times; make it unique or set replace_all to true" count)
+    else if replace_all then Ok (replace_occurrences content old_string new_string)
+    else
+      let replacement =
+        let buf = Buffer.create (String.length content) in
+        let n = String.length content and m = String.length old_string in
+        let offset = ref 0 in
+        let done_ = ref false in
+        while !offset + m <= n do
+          if (not !done_) && String.sub content !offset m = old_string then begin
+            Buffer.add_string buf new_string;
+            offset := !offset + m;
+            done_ := true
+          end
+          else begin
+            Buffer.add_char buf content.[!offset];
+            incr offset
+          end
+        done;
+        if !offset < n then Buffer.add_substring buf content !offset (n - !offset);
+        Buffer.contents buf
+      in
+      Ok replacement
+
+let edit_items json =
+  match Jsonu.get_list "edits" json with
+  | Some items ->
+      let parsed =
+        List.map
+          (fun item ->
+            match
+              ( Jsonu.get_string "old_string" item,
+                Jsonu.get_string "new_string" item,
+                Jsonu.get_bool "replace_all" item )
+            with
+            | Some old_string, Some new_string, replace_all ->
+                Ok (old_string, new_string, Option.value replace_all ~default:false)
+            | _ -> Error "each edit must have old_string and new_string strings")
+          items
+      in
+      (match List.find_opt (function Error _ -> true | Ok _ -> false) parsed with
+       | Some (Error e) -> Error e
+       | _ -> Ok (List.filter_map (function Ok x -> Some x | Error _ -> None) parsed))
+  | None -> (
+      match (Jsonu.get_string "old_string" json, Jsonu.get_string "new_string" json) with
+      | Some old_string, Some new_string ->
+          Ok [ (old_string, new_string, Option.value (Jsonu.get_bool "replace_all" json) ~default:false) ]
+      | _ -> Error "provide old_string and new_string, or an edits array")
+
+let edit_tool ctx args =
+  match parse_args args with
+  | Error e -> e
+  | Ok json -> (
+      match (get_string_arg "path" json, edit_items json) with
+      | Error e, _ | _, Error e -> e
+      | Ok raw_path, Ok edits -> (
+          let path = Paths.resolve ~cwd:ctx.cwd raw_path in
+          match ctx.remote ~path ~tool:"edit" ~args with
+          | Some output -> output
+          | None -> (
+              match sandbox_write_denied ctx "edit" path with
+              | Some denied -> denied
+              | None -> (
+              match Paths.read_file_opt path with
+              | None -> Printf.sprintf "edit: %s: cannot read file" (display_tool_path ctx path)
+              | Some old ->
+                  if String.length old > 4 * 1024 * 1024 then
+                    Printf.sprintf "edit: %s: file is too large to edit" (display_tool_path ctx path)
+                  else
+                    let rec apply content = function
+                      | [] -> Ok content
+                      | (old_string, new_string, replace_all) :: rest -> (
+                          match apply_single_edit content ~old_string ~new_string ~replace_all with
+                          | Error e -> Error e
+                          | Ok next -> apply next rest)
+                    in
+                    match apply old edits with
+                    | Error e -> Printf.sprintf "edit failed (file unchanged): %s" e
+                    | Ok updated -> (
+                        let failure =
+                          try
+                            Paths.write_file_atomic path updated;
+                            None
+                          with Sys_error _ | Unix.Unix_error _ ->
+                            Some
+                              (Printf.sprintf "edit: %s: cannot write file"
+                                 (display_tool_path ctx path))
+                        in
+                        match failure with
+                        | Some e -> e
+                        | None ->
+                            let shown = display_tool_path ctx path in
+                            let diff =
+                              Diff.unified ~old_path:shown ~new_path:shown ~old_text:old
+                                ~new_text:updated
+                            in
+                            if diff = "" then Printf.sprintf "edited %s (no change)" shown
+                            else Printf.sprintf "edited %s\n%s" shown diff)))))
+
+let edit_description =
+  "Replace exact strings in a file: one with `old_string` and `new_string`, or several with \
+   `edits`, which apply in order, each to the result of the ones before it, and together: if any \
+   fails, the file is left unchanged. Make every change to one file in one call. Each \
+   `old_string` must match a byte sequence in the file exactly once unless its `replace_all` is \
+   true; keep it short but unique, and merge changes to nearby lines into one edit. The `read` \
+   tool prefixes each line with a line number and a -> arrow for display; that prefix is NOT \
+   part of the file on disk, so do not include it in `old_string` or `new_string`. Returns a \
+   unified diff of the change."
+
+let edit_item_params =
+  [
+    param ~required:true "old_string" String "Exact text to find. Must be unique unless replace_all is set.";
+    param ~required:true "new_string" String "Replacement text.";
+    param "replace_all" Boolean "Replace every occurrence instead of requiring uniqueness.";
+  ]
+
+let edit_params =
+  [
+    param ~required:true "path" String "Path to the file.";
+    param "old_string" String "Exact text to find, for a single edit. Must be unique unless replace_all is set.";
+    param "new_string" String "Replacement text, for a single edit.";
+    param "replace_all" Boolean "Replace every occurrence instead of requiring uniqueness.";
+    param "edits" (Array edit_item_params)
+      "Several replacements to make in order, instead of old_string and new_string.";
+  ]
+
+(* ---- bash ---- *)
+
+let format_bash_result task =
+  let output = Task.take_output task in
+  let status = Eio.Mutex.use_ro task.mutex (fun () -> task.status) in
+  match status with
+  | Task.Running -> if output = "" then "" else output
+  | Task.Exited 0 -> if output = "" then "(no output)" else output
+  | Task.Exited n ->
+      let prefix = if output = "" then "" else output ^ "\n" in
+      Printf.sprintf "%s[exit %d]" prefix n
+  | Task.Signaled s ->
+      let prefix = if output = "" then "" else output ^ "\n" in
+      Printf.sprintf "%s[killed by signal %d]" prefix s
+
+let wait_with_cancel ~ctx ~deadline task =
+  try
+    Task.wait_until ~clock:(Eio.Stdenv.clock ctx.env) ~cancel:ctx.cancel ~deadline task
+  with Cancel.Cancelled ->
+    Task.signal_group task Sys.sigkill;
+    raise Cancel.Cancelled
+
+(* Commits made through the bash tool are authored by the agent; the committer stays the
+   repository's configured Git user because only GIT_AUTHOR_* is overridden. *)
+let git_author_env cfg =
+  let name = String.trim (Config.string cfg "git.author_name") in
+  let email = String.trim (Config.string cfg "git.author_email") in
+  if name = "" || email = "" then []
+  else [ ("GIT_AUTHOR_NAME", name); ("GIT_AUTHOR_EMAIL", email) ]
+
+let bash_tool ctx args =
+  match parse_args args with
+  | Error e -> e
+  | Ok json -> (
+      match
+        ( get_string_arg "command" json,
+          get_optional_int "timeout_seconds" json,
+          get_optional_bool "background" json,
+          get_optional_string "name" json )
+      with
+      | Error e, _, _, _ | _, Error e, _, _ | _, _, Error e, _ | _, _, _, Error e -> e
+      | Ok command, Ok timeout_seconds, Ok background, Ok name ->
+          if String.trim command = "" then "missing 'command' argument"
+          else
+            let no_tasks = Config.bool ctx.cfg "no_tasks" in
+            let background = Option.value background ~default:false in
+            let name = match name with Some "" -> None | other -> other in
+            let name =
+              if no_tasks then None
+              else name
+            in
+            let error =
+              if no_tasks && background then Some "background tasks are disabled; run the command synchronously"
+              else if background && Task.running_count ctx.tasks >= ctx.tasks.max_running then
+                Some (Printf.sprintf "too many running tasks (max %d): wait on or kill one first" ctx.tasks.max_running)
+              else
+                match (match name with Some n -> (match Task.validate_name ctx.tasks n with Error e -> Some e | Ok () -> None) | None -> None) with
+                | Some e -> Some e
+                | None -> (
+                    match timeout_seconds with
+                    | Some s when s < 1 -> Some "'timeout_seconds' must be >= 1"
+                    | Some s -> (
+                        let requested = s * 1000 in
+                        let max_ms = Config.duration_ms ctx.cfg "bash.timeout_max" in
+                        if max_ms > 0 && requested > max_ms then None else None)
+                    | None -> None)
+            in
+            match error with
+            | Some e -> e
+            | None ->
+                let timeout_ms =
+                  match timeout_seconds with
+                  | Some s ->
+                      let requested = s * 1000 in
+                      let max_ms = Config.duration_ms ctx.cfg "bash.timeout_max" in
+                      if max_ms > 0 && requested > max_ms then max_ms else requested
+                  | None -> Config.duration_ms ctx.cfg "bash.timeout"
+                in
+                (match Task.prepare_command ~cfg:ctx.cfg ~cwd:ctx.cwd ~command with
+                | Error message -> message
+                | Ok (executable, argv) ->
+                let task = Task.create_task ~registry:ctx.tasks ~session_id:ctx.session_id ?name ~command () in
+                Task.launch ~executable ~argv ~env_overrides:(git_author_env ctx.cfg) ~env:ctx.env ~daemon_sw:ctx.sw ~cwd:ctx.cwd ~task;
+                let registered = ref false in
+                let register () =
+                  if not !registered then begin
+                    Task.register ctx.tasks task;
+                    registered := true
+                  end
+                in
+                let clock = Eio.Stdenv.clock ctx.env in
+                if background then begin
+                  register ();
+                  let deadline = Eio.Time.now clock +. 0.3 in
+                  wait_with_cancel ~ctx ~deadline task;
+                  if Task.is_running task then
+                    let label =
+                      match task.name with
+                      | Some n -> Printf.sprintf "%s (%s)" n task.id
+                      | None -> task.id
+                    in
+                    Printf.sprintf "started background task %s; use task_wait to collect output" label
+                  else begin
+                    let result = format_bash_result task in
+                    Task.unregister ctx.tasks task;
+                    registered := false;
+                    result
+                  end
+                end
+                else begin
+                  let deadline = Eio.Time.now clock +. (float_of_int timeout_ms /. 1000.) in
+                  (try wait_with_cancel ~ctx ~deadline task with Cancel.Cancelled ->
+                     Task.unregister ctx.tasks task;
+                     raise Cancel.Cancelled);
+                  if Task.is_running task then begin
+                    register ();
+                    let seconds = Printf.sprintf "%.0fs" (float_of_int timeout_ms /. 1000.) in
+                    Printf.sprintf
+                      "command still running after %s; started background task %s (use task_wait to collect output)"
+                      seconds task.id
+                  end
+                  else format_bash_result task
+                end))
+
+let bash_description ?(sandbox = false) ~tasks () =
+  let common =
+    "Run a shell command via bash -c (POSIX sh -c where bash is unavailable). Returns combined \
+     stdout+stderr plus exit code. Prefer the native read/edit/write tools for ordinary file \
+     reads and edits.\n\nRules:\n- Each call starts in the working directory listed under `# \
+     Environment`; `cd` does not persist across calls.\n"
+  in
+  let body =
+    if tasks then
+      common
+      ^ "- Usually omit `timeout_seconds`: a command that outlives the default timeout is not \
+         killed - it detaches into a background task and you will be notified when it finishes.\n\
+         - Prefer synchronous calls when you need the result before doing anything else, including \
+         builds and tests. Use `background` for work you can overlap with other work or persistent \
+         processes such as servers and watchers: the call returns after a brief initial-output \
+         window and the command continues as a task. If you would immediately wait for it, \
+         leaving `background` unset is simpler. No trailing `&`: the task tracks the shell, and \
+         processes orphaned by an exited shell are killed."
+    else
+      common
+      ^ "- Default timeout is 120s; pass `timeout_seconds` for slow commands (test suites, \
+         builds). The harness enforces a hard ceiling."
+  in
+  if sandbox then
+    body
+    ^ "\n- The filesystem sandbox confines writes to the session working directory; the rest \
+       of the filesystem is read-only, so commands that write elsewhere fail."
+  else body
+
+let bash_params ~tasks =
+  [
+    param ~required:true "command" String "Shell command to run.";
+    param ~minimum:1 "timeout_seconds" Integer
+      ("Optional override of the default timeout; on expiry the command detaches into a \
+        background task instead of dying. The harness clamps to a configured maximum.");
+  ]
+  @ (if tasks then
+       [
+         param "background" Boolean
+           "Run as a background task; usually leave unset if you would wait immediately. Returns \
+            after a brief initial-output window while the command keeps running; \
+            `timeout_seconds` is ignored. A command that finishes within the window returns \
+            synchronously and creates no task.";
+         param "name" String
+           "Optional short task name used instead of the automatic id if the command detaches \
+            (letters/digits/-/_, max 32 chars, e.g. \"tests\").";
+       ]
+     else [])
+
+(* ---- task_wait ---- *)
+
+let task_wait_tool ctx args =
+  if Config.bool ctx.cfg "no_tasks" then "background tasks are disabled"
+  else
+    match parse_args args with
+    | Error e -> e
+    | Ok json -> (
+        match
+          ( get_string_arg "id" json,
+            get_optional_int "timeout_seconds" json,
+            get_optional_bool "kill" json )
+        with
+        | Error e, _, _ | _, Error e, _ | _, _, Error e -> e
+        | Ok id, Ok timeout_seconds, Ok kill -> (
+            match Task.lookup ctx.tasks id with
+            | None -> Printf.sprintf "no such task: %s (use /tasks to list)" id
+            | Some task ->
+                let kill = Option.value kill ~default:false in
+                let clock = Eio.Stdenv.clock ctx.env in
+                let timeout_ms =
+                  match timeout_seconds with
+                  | Some s ->
+                      if s < 0 then -1 else s * 1000
+                  | None ->
+                      if kill then 0 else Config.duration_ms ctx.cfg "task.wait_timeout"
+                in
+                if timeout_ms < 0 then "'timeout_seconds' must be an integer >= 0"
+                else begin
+                  let deadline = Eio.Time.now clock +. (float_of_int timeout_ms /. 1000.) in
+                  (if kill then begin
+                     Task.kill ~env:ctx.env ~daemon_sw:ctx.sw task;
+                     let grace = Eio.Time.now clock +. (float_of_int timeout_ms /. 1000.) +. 0.5 in
+                     (try
+                        Task.wait_until ~clock ~cancel:ctx.cancel ~deadline:grace task
+                      with Cancel.Cancelled -> raise Cancel.Cancelled);
+                     if Task.is_running task then Task.signal_group task Sys.sigkill;
+                     (try
+                        Task.wait_until ~clock ~cancel:ctx.cancel ~deadline:(Eio.Time.now clock +. 2.0) task
+                      with Cancel.Cancelled -> raise Cancel.Cancelled)
+                   end
+                   else
+                     try Task.wait_until ~clock ~cancel:ctx.cancel ~deadline task
+                     with Cancel.Cancelled -> raise Cancel.Cancelled);
+                  task.announced <- true;
+                  let output = Task.take_output task in
+                  Task.format_report task output
+                end))
+
+let task_wait_description =
+  "Wait on one background task; returns the output it produced since you last saw it plus its \
+   status.\n\nReturns immediately for an already-finished task (this is also how you collect a \
+   task announced as finished), and returns early when a different task finishes so you can \
+   react to it. Wait on the task whose result you need next; do not poll in a loop of short \
+   waits.\n\nWith `kill`, the task is stopped (SIGTERM, then SIGKILL after a grace period) and \
+   its final output is returned; add `timeout_seconds` to first give the task that long to \
+   finish on its own."
+
+let task_wait_params =
+  [
+    param ~required:true "id" String "Task id to wait on (e.g. \"t1\").";
+    param ~minimum:0 "timeout_seconds" Integer
+      "How long to block waiting for the task to finish; 0 does not block. Defaults to a \
+       configured value (10 minutes unless changed); with `kill` it defaults to 0 (kill \
+       immediately).";
+    param "kill" Boolean
+      "Kill the task and report its final output. With `timeout_seconds`, the task first gets \
+       that window to finish on its own; the kill fires only if it is still running when the \
+       timeout elapses.";
+  ]
+
+(* ---- definitions and dispatch ---- *)
+
+let definitions cfg =
+  let tasks = not (Config.bool cfg "no_tasks") in
+  let base =
+    [
+      { name = "read"; description = read_description; params = read_params; run = read_tool };
+      { name = "edit"; description = edit_description; params = edit_params; run = edit_tool };
+      { name = "write"; description = write_description; params = write_params; run = write_tool };
+      {
+        name = "bash";
+        description = bash_description ~sandbox:(Sandbox.enabled cfg) ~tasks ();
+        params = bash_params ~tasks;
+        run = bash_tool;
+      };
+    ]
+  in
+  if tasks then
+    base
+    @ [
+        {
+          name = "task_wait";
+          description = task_wait_description;
+          params = task_wait_params;
+          run = task_wait_tool;
+        };
+      ]
+  else base
+
+let truncate_output cap output =
+  if cap <= 0 || String.length output <= cap then output
+  else
+    let omitted = String.length output - cap in
+    let head = cap * 2 / 3 in
+    let tail = cap - head in
+    let head_str = String.sub output 0 head in
+    let tail_str = String.sub output (String.length output - tail) tail in
+    Printf.sprintf "%s\n[... %d bytes omitted ...]\n%s" head_str omitted tail_str
+
+let run ctx ~name ~args =
+  match List.find_opt (fun t -> t.name = name) (definitions ctx.cfg) with
+  | None -> Printf.sprintf "unknown tool: %s" name
+  | Some tool ->
+      let output = tool.run ctx args in
+      truncate_output (Config.size ctx.cfg "tool_output_cap") output

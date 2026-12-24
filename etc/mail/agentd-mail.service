@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Install as a user unit:
+#   cp etc/mail/agentd-mail.service ~/.config/systemd/user/
+#   systemctl --user enable --now agentd-mail
+#   journalctl --user -u agentd-mail -f
+#
+# ~/.config/agentd/mail.env holds the configuration; see
+# etc/mail/agentd-mail.env.example. The unit is started from a login
+# environment in the common case, so also put provider credentials
+# (OPENAI_API_KEY, ...) in that file if the daemon is first started here.
+[Unit]
+Description=agentd-mail (answer mail with an agentd agent)
+Documentation=file:%h/.config/agentd/mail.env
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/agentd/mail.env
+ExecStart=%h/.local/bin/agentd-mail
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

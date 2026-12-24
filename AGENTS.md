@@ -1,0 +1,86 @@
+# AGENTS.md
+
+Guidance for AI agents working in this repository.
+
+## Build, test, lint
+
+```sh
+make                                     # installs opam deps as needed, then dune build
+make switch                              # force a local ./_opam switch and reinstall deps
+make tests                               # dune runtest (unit + end-to-end)
+make install PREFIX=~/.local             # dune install
+dune exec -- agentctl --help             # run from the build tree
+```
+
+The binaries are `_build/default/bin/agentd.exe` and `_build/default/bin/agentctl.exe`.
+`agentctl` starts the sibling `agentd` automatically. OCaml 5 and the libraries pinned in
+`agentd.opam` are the whole dependency set; do not add C code or a second language.
+
+## Architecture
+
+`agentd` is a per-directory daemon; `agentctl` is a thin line-oriented CLI client. A daemon owns
+one directory tree and every session, provider stream, tool execution, and background task for
+that tree. Clients talk to the closest owning daemon over a Unix socket using newline-delimited
+JSON. Daemons forward requests and file-tool calls to the owning daemon when another daemon owns
+the target directory.
+
+Modules under `lib/`:
+
+- `types.ml`: canonical `item` log, usage accounting, and item JSON conversion.
+- `session.ml`: JSONL session files, selection records, listing, and resume handles.
+- `config.ml` and `selection.ml`: setting registry, provider definitions, presets, and
+  precedence (request > preset > resumed session > config/env).
+- `prompt.ml`: system prompt, environment section, `AGENTS.md`, and skills.
+- `llm.ml` and `turn.ml`: provider-independent stream events and the pure turn state machine.
+- `providers/`: per-provider model code: the dispatch/retry layer and model inference
+  (`provider.ml`), OpenAI Chat Completions (`provider_openai.ml`), Anthropic Messages
+  (`provider_anthropic.ml`), the scripted mock (`provider_mock.ml`), and the pure-OCaml
+  HTTP/HTTPS client (`http_client.ml`).
+- `agent.ml` and `compact.ml`: the turn loop, tool dispatch, session persistence, and context
+  compaction.
+- `tools.ml` and `task.ml`: read/write/edit/bash/task_wait tools and background process tasks.
+- `hooks.ml`: Git-style executable lifecycle hooks (`before-prompt`, `after-prompt`,
+  `before-tool`, `after-tool`) with JSON stdin, environment variables, and timeouts.
+- `daemon.ml`, `registry.ml`, `protocol.ml`, `client.ml`: daemon, directory ownership registry,
+  JSONL RPC framing, and client connection helpers.
+- `prompt.ml`, `render.ml`, `diag.ml`: model-facing prompt text, plain REPL rendering, and
+  optional trace/transcript logs.
+
+`etc/` holds examples built on the CLI rather than on new core code; `etc/mail/` is an email
+front end that drives `agentctl do --json` and `--resume` from IMAP and SMTP.
+
+Keep protocol translation and state machines pure where practical so unit tests do not need a
+socket or TTY. The canonical conversation state is the `Types.item` list owned by a session; model
+requests use `Types.context_window` starting at the newest `compact_seed`.
+
+## Conventions
+
+- OCaml 5, kernel-inspired naming (`snake_case`, no abbreviations that obscure meaning).
+- Every source file starts with `(* SPDX-License-Identifier: AGPL-3.0-or-later *)`.
+- Use plain `Stdlib` buffering and `Eio` for concurrency; never block the daemon event loop in a
+  way that prevents other clients from being served.
+- Keep user output strictly line-oriented: complete plain text lines, no cursor movement or raw
+  terminal mode. One-shot, `--json`, and non-TTY output stays free of escape sequences; only the
+  interactive REPL attached to a terminal may emit SGR color attributes and the completion bell,
+  controlled by `ui.color` and `ui.bell` (see `lib/style.ml`).
+- Configuration and environment variables use the `AGENTD_` prefix; provider credential variables
+  keep their upstream names (`OPENAI_API_KEY`, etc.).
+- Record notable user-facing changes in `docs/CHANGELOG.md` under `[Unreleased]`.
+
+## Manual checks and debugging
+
+- `AGENTD_MOCK_SCRIPT=path` runs the scripted provider (directives are listed at the top of
+  `lib/providers/provider_mock.ml`).
+- `AGENTD_TRACE=path` logs redacted HTTP request bodies and SSE lines.
+- `AGENTD_TRANSCRIPT=path` appends the model-facing conversation.
+- Executable hooks live in `~/.config/agentd/hooks/<name>` and `<project>/.agentd/hooks/<name>`;
+  use `AGENTD_NO_HOOKS=1` to disable them while testing.
+- Point `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_RUNTIME_DIR` at scratch directories when
+  testing so the user's own sessions and daemons stay untouched.
+- `agentctl daemon list|status|start|stop` inspects daemons. Stop only daemons you started.
+
+## Tests
+
+Unit and end-to-end tests live in `tests/test_agentd.ml` (alcotest). End-to-end tests spawn the
+built binaries with isolated temporary XDG directories and stop their daemons afterwards; keep
+them fast and hermetic. Add unit tests next to the module that owns the behavior.

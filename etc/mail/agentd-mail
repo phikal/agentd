@@ -1,0 +1,566 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Answer email with an agentd agent.
+
+Polls an IMAP mailbox, hands each new message to `agentctl do --json` in
+AGENTD_MAIL_DIR, and mails the agent's final answer back over SMTP. Replies
+carry In-Reply-To and References headers built from the incoming message, so
+an ordinary mail client threads them. One agentd session is kept per mail
+thread, so follow-up mail continues the same conversation.
+"""
+
+import argparse
+import email
+import email.policy
+import fnmatch
+import hashlib
+import html
+import imaplib
+import json
+import os
+import re
+import shlex
+import signal
+import smtplib
+import ssl
+import subprocess
+import sys
+import time
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
+
+PROGRAM = "agentd-mail"
+MAX_SEEN = 500
+
+
+def log(message):
+    print(f"{PROGRAM}: {message}", file=sys.stderr, flush=True)
+
+
+class ConfigError(Exception):
+    pass
+
+
+def setting(name, default=None):
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return default
+    return value.strip()
+
+
+def int_setting(name, default):
+    raw = setting(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be an integer, got {raw!r}")
+
+
+def secret(prefix):
+    path = setting(prefix + "_FILE")
+    if path:
+        try:
+            with open(os.path.expanduser(path), encoding="utf-8") as handle:
+                return handle.read().strip()
+        except OSError as err:
+            raise ConfigError(f"cannot read {prefix}_FILE: {err}")
+    return setting(prefix)
+
+
+class Config:
+    def __init__(self):
+        self.address = setting("AGENTD_MAIL_ADDRESS")
+        if not self.address:
+            raise ConfigError("AGENTD_MAIL_ADDRESS is required (the address the agent reads and replies from)")
+        self.username = setting("AGENTD_MAIL_USERNAME", self.address)
+        self.password = secret("AGENTD_MAIL_PASSWORD")
+        if not self.password:
+            raise ConfigError("AGENTD_MAIL_PASSWORD or AGENTD_MAIL_PASSWORD_FILE is required")
+
+        self.imap_host = setting("AGENTD_MAIL_IMAP_HOST")
+        if not self.imap_host:
+            raise ConfigError("AGENTD_MAIL_IMAP_HOST is required")
+        self.imap_security = setting("AGENTD_MAIL_IMAP_SECURITY", "ssl").lower()
+        if self.imap_security not in ("ssl", "starttls", "none"):
+            raise ConfigError("AGENTD_MAIL_IMAP_SECURITY must be ssl, starttls, or none")
+        self.imap_port = int_setting(
+            "AGENTD_MAIL_IMAP_PORT", 993 if self.imap_security == "ssl" else 143
+        )
+        self.mailbox = setting("AGENTD_MAIL_IMAP_MAILBOX", "INBOX")
+
+        self.smtp_host = setting("AGENTD_MAIL_SMTP_HOST", self.imap_host)
+        self.smtp_security = setting("AGENTD_MAIL_SMTP_SECURITY", "ssl").lower()
+        if self.smtp_security not in ("ssl", "starttls", "none"):
+            raise ConfigError("AGENTD_MAIL_SMTP_SECURITY must be ssl, starttls, or none")
+        self.smtp_port = int_setting(
+            "AGENTD_MAIL_SMTP_PORT",
+            {"ssl": 465, "starttls": 587, "none": 25}[self.smtp_security],
+        )
+        self.smtp_username = setting("AGENTD_MAIL_SMTP_USERNAME", self.username)
+        self.smtp_password = secret("AGENTD_MAIL_SMTP_PASSWORD") or self.password
+        self.smtp_auth = setting("AGENTD_MAIL_SMTP_AUTH", "auto").lower()
+        if self.smtp_auth not in ("auto", "none"):
+            raise ConfigError("AGENTD_MAIL_SMTP_AUTH must be auto or none")
+        if self.smtp_auth == "auto" and self.smtp_username and not self.smtp_password:
+            raise ConfigError("AGENTD_MAIL_SMTP_PASSWORD or AGENTD_MAIL_SMTP_PASSWORD_FILE is required")
+
+        self.directory = os.path.expanduser(setting("AGENTD_MAIL_DIR", "~/agentd-mail"))
+        allow = setting("AGENTD_MAIL_ALLOW", "*")
+        self.allow = [pattern.strip() for pattern in allow.split(",") if pattern.strip()] or ["*"]
+        self.poll_seconds = int_setting("AGENTD_MAIL_POLL_SECONDS", 30)
+        self.max_attempts = int_setting("AGENTD_MAIL_MAX_ATTEMPTS", 3)
+        self.agentctl = setting("AGENTD_MAIL_AGENTCTL", "agentctl")
+        self.provider = setting("AGENTD_MAIL_PROVIDER")
+        self.model = setting("AGENTD_MAIL_MODEL")
+        self.preset = setting("AGENTD_MAIL_PRESET")
+
+        state_home = setting("XDG_STATE_HOME", os.path.expanduser("~/.local/state"))
+        self.state_file = os.path.expanduser(
+            setting("AGENTD_MAIL_STATE_FILE", os.path.join(state_home, "agentd", "mail", "threads.json"))
+        )
+
+        self.own_address = parseaddr(self.address)[1].lower()
+
+
+class State:
+    """Thread-to-session map plus the message ids already answered."""
+
+    def __init__(self, path):
+        self.path = path
+        self.threads = {}
+        self.seen = []
+        self.attempts = {}
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as err:
+            log(f"ignoring unreadable state file {path}: {err}")
+            return
+        self.threads = dict(data.get("threads") or {})
+        self.seen = list(data.get("seen") or [])
+        self.attempts = dict(data.get("attempts") or {})
+
+    def save(self):
+        directory = os.path.dirname(self.path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        temp = self.path + ".tmp"
+        payload = {
+            "threads": self.threads,
+            "seen": self.seen[-MAX_SEEN:],
+            "attempts": self.attempts,
+        }
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(temp, self.path)
+
+
+# ---- Message parsing ----
+
+
+def header(message, name):
+    value = message.get(name)
+    return str(value).strip() if value is not None else ""
+
+
+def message_ids(value):
+    return re.findall(r"<[^>]+>", str(value or ""))
+
+
+def threading_headers(message):
+    """Return (References, In-Reply-To, own Message-ID, thread root)."""
+    references = message_ids(header(message, "References"))
+    in_reply_to = message_ids(header(message, "In-Reply-To"))
+    own_ids = message_ids(header(message, "Message-ID"))
+    root = (
+        (references[0] if references else None)
+        or (in_reply_to[0] if in_reply_to else None)
+        or (own_ids[0] if own_ids else None)
+    )
+    return references, in_reply_to, own_ids, root
+
+
+def fallback_thread_key(sender, subject):
+    normalized = re.sub(r"(?i)^\s*(re|aw|sv)\s*:\s*", "", subject.strip()).strip().lower()
+    digest = hashlib.sha1(f"{sender.lower()}\n{normalized}".encode("utf-8")).hexdigest()
+    return f"subject:{digest[:16]}"
+
+
+def reply_subject(subject):
+    subject = subject.strip()
+    if not subject:
+        return "Re: (no subject)"
+    if re.match(r"(?i)^\s*re\s*:", subject):
+        return subject
+    return "Re: " + subject
+
+
+def strip_html(text):
+    text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", text)
+    text = re.sub(r"(?i)<br\s*/?>", "\n", text)
+    text = re.sub(r"(?i)</p>", "\n\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html.unescape(text)
+    return "\n".join(line.rstrip() for line in text.splitlines()).strip()
+
+
+def message_body(message):
+    try:
+        part = message.get_body(preferencelist=("plain", "html"))
+    except Exception:
+        part = None
+    if part is None:
+        return "(no text body)"
+    try:
+        text = part.get_content()
+    except Exception:
+        payload = part.get_payload(decode=True) or b""
+        text = payload.decode("utf-8", "replace")
+    if part.get_content_subtype() == "html":
+        text = strip_html(text)
+    text = text.strip()
+    return text or "(empty message)"
+
+
+def is_automated(message):
+    """Skip bounces, list mail, and auto-replies so the agent cannot loop."""
+    auto_submitted = header(message, "Auto-Submitted").lower()
+    if auto_submitted and not auto_submitted.startswith("no"):
+        return True
+    if header(message, "Precedence").lower() in ("bulk", "list", "junk"):
+        return True
+    return bool(header(message, "List-Id"))
+
+
+def sender_allowed(patterns, sender):
+    sender = sender.lower()
+    return any(fnmatch.fnmatchcase(sender, pattern.lower()) for pattern in patterns)
+
+
+# ---- Transports ----
+
+
+def ssl_context():
+    return ssl.create_default_context()
+
+
+def connect_imap(cfg):
+    if cfg.imap_security == "ssl":
+        connection = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port, ssl_context=ssl_context())
+    else:
+        connection = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
+        if cfg.imap_security == "starttls":
+            connection.starttls(ssl_context=ssl_context())
+    connection.login(cfg.username, cfg.password)
+    return connection
+
+
+def send_message(cfg, message, recipients):
+    if cfg.smtp_security == "ssl":
+        client = smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port, timeout=60, context=ssl_context())
+    else:
+        client = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=60)
+        if cfg.smtp_security == "starttls":
+            client.starttls(context=ssl_context())
+    try:
+        if cfg.smtp_auth == "auto" and cfg.smtp_username and cfg.smtp_password:
+            client.login(cfg.smtp_username, cfg.smtp_password)
+        client.send_message(message, from_addr=cfg.address, to_addrs=recipients)
+    finally:
+        try:
+            client.quit()
+        except Exception:
+            client.close()
+
+
+# ---- Conversation ----
+
+
+def build_prompt(from_header, message, body):
+    lines = [
+        f"Email from: {from_header or header(message, 'From') or '(unknown sender)'}",
+        f"Subject: {header(message, 'Subject') or '(none)'}",
+    ]
+    date = header(message, "Date")
+    if date:
+        lines.append(f"Date: {date}")
+    lines += [
+        "",
+        body.strip(),
+        "",
+        "Answer this email. Your final answer is sent verbatim to the sender as the plain-text reply.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def run_agentctl(cfg, cmd, prompt, verbose):
+    if verbose:
+        log("running: " + " ".join(shlex.quote(part) for part in cmd))
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=prompt.encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=cfg.directory,
+        )
+    except OSError as err:
+        return False, "", None, f"cannot run {cfg.agentctl}: {err}"
+    session_id = None
+    result = {}
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if record.get("type") == "session":
+            session_id = record.get("id") or session_id
+        elif record.get("type") == "result":
+            result = record
+    stderr = proc.stderr.decode("utf-8", "replace").strip()
+    outcome = result.get("outcome") or ("complete" if proc.returncode == 0 else "error")
+    error = result.get("error") or (stderr if proc.returncode != 0 else "")
+    ok = proc.returncode == 0 and outcome == "complete"
+    return ok, result.get("text") or "", result.get("session_id") or session_id, error
+
+
+def run_agent(cfg, prompt, session_id, verbose):
+    cmd = [cfg.agentctl, "do", "--json"]
+    if cfg.provider:
+        cmd += ["--provider", cfg.provider]
+    if cfg.model:
+        cmd += ["--model", cfg.model]
+    if cfg.preset:
+        cmd += ["--preset", cfg.preset]
+    if session_id:
+        cmd.append(f"--resume={session_id}")
+    ok, text, new_session, error = run_agentctl(cfg, cmd, prompt, verbose)
+    if not ok and session_id and "no session matching" in (error or ""):
+        log(f"session {session_id} no longer exists; starting a new one")
+        cmd = [part for part in cmd if not part.startswith("--resume=")]
+        ok, text, new_session, error = run_agentctl(cfg, cmd, prompt, verbose)
+    return ok, text, new_session, error
+
+
+def build_reply(cfg, original, sender, sender_name, text):
+    references, _in_reply_to, own_ids, _root = threading_headers(original)
+    parent = own_ids[0] if own_ids else None
+    reply = EmailMessage(policy=email.policy.SMTP)
+    reply["From"] = formataddr(("agentd", cfg.address))
+    reply["To"] = formataddr((sender_name or "", sender))
+    reply["Subject"] = reply_subject(header(original, "Subject"))
+    reply["Date"] = formatdate(localtime=True)
+    domain = cfg.address.rsplit("@", 1)[-1] if "@" in cfg.address else None
+    reply["Message-ID"] = make_msgid(domain=domain)
+    if parent:
+        reply["In-Reply-To"] = parent
+    chain = []
+    for mid in references + ([parent] if parent else []):
+        if mid not in chain:
+            chain.append(mid)
+    if chain:
+        reply["References"] = " ".join(chain)
+    reply.set_content(text.rstrip() + "\n", subtype="plain", charset="utf-8")
+    return reply
+
+
+def preview(reply):
+    return reply.as_string(policy=email.policy.SMTP.clone(linesep="\n"))
+
+
+def handle_message(cfg, state, raw, verbose, dry_run):
+    """Process one message. Returns "retry" when the caller should leave it unseen."""
+    try:
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+    except Exception as err:
+        log(f"cannot parse message: {err}")
+        return "ignored"
+
+    from_name, sender = parseaddr(header(message, "From"))
+    if not sender:
+        log("ignoring message without a sender address")
+        return "ignored"
+    sender = sender.strip()
+    references, in_reply_to, own_ids, root = threading_headers(message)
+    message_id = own_ids[0] if own_ids else ""
+
+    if sender.lower() == cfg.own_address:
+        return "ignored"
+    if message_id and message_id in state.seen:
+        return "ignored"
+    if is_automated(message):
+        if verbose:
+            log(f"ignoring automated message {message_id or '(no id)'} from {sender}")
+        return "ignored"
+    if not sender_allowed(cfg.allow, sender):
+        log(f"ignoring mail from {sender}: not in AGENTD_MAIL_ALLOW")
+        return "ignored"
+
+    subject = header(message, "Subject")
+    thread_key = root or fallback_thread_key(sender, subject)
+    session_id = state.threads.get(thread_key)
+    attempt_key = message_id or thread_key
+
+    body = message_body(message)
+    prompt = build_prompt(from_name, message, body)
+    if verbose:
+        log(f"mail from {sender} in thread {thread_key} (session {session_id or 'new'})")
+    ok, text, new_session, error = run_agent(cfg, prompt, session_id, verbose)
+    if not ok:
+        attempts = state.attempts.get(attempt_key, 0) + 1
+        state.attempts[attempt_key] = attempts
+        state.save()
+        log(f"agent run failed for {thread_key} (attempt {attempts}/{cfg.max_attempts}): {error or 'unknown error'}")
+        if attempts >= cfg.max_attempts:
+            log(f"giving up on {attempt_key}")
+            return "ignored"
+        return "retry"
+
+    if new_session:
+        state.threads[thread_key] = new_session
+
+    if not text.strip():
+        log(f"agent answered {thread_key} with no text; nothing to send")
+        state.attempts.pop(attempt_key, None)
+        if message_id:
+            state.seen.append(message_id)
+        state.save()
+        return "ignored"
+
+    reply = build_reply(cfg, message, sender, from_name, text)
+    if dry_run:
+        print(f"--- reply to {sender} (dry run) ---")
+        sys.stdout.write(preview(reply))
+        sys.stdout.flush()
+    else:
+        try:
+            send_message(cfg, reply, [sender])
+        except Exception as err:
+            state.attempts[attempt_key] = state.attempts.get(attempt_key, 0) + 1
+            state.save()
+            log(f"cannot send reply to {sender}: {err}")
+            if state.attempts[attempt_key] >= cfg.max_attempts:
+                log(f"giving up on {attempt_key}")
+                return "ignored"
+            return "retry"
+
+    state.attempts.pop(attempt_key, None)
+    if message_id and not dry_run:
+        state.seen.append(message_id)
+    state.save()
+    if verbose:
+        log(f"replied to {sender} ({'new' if session_id is None else 'existing'} session {new_session or session_id})")
+    return "replied"
+
+
+def mark_seen(connection, uid):
+    try:
+        connection.uid("store", uid, "+FLAGS", "(\\Seen)")
+    except imaplib.IMAP4.error as err:
+        log(f"cannot mark uid {uid} seen: {err}")
+
+
+def poll_once(cfg, state, verbose, dry_run):
+    connection = connect_imap(cfg)
+    try:
+        status, _ = connection.select(cfg.mailbox)
+        if status != "OK":
+            raise imaplib.IMAP4.error(f"cannot select mailbox {cfg.mailbox}")
+        status, data = connection.uid("search", None, "UNSEEN")
+        if status != "OK":
+            raise imaplib.IMAP4.error("UID SEARCH UNSEEN failed")
+        uids = data[0].split() if data and data[0] else []
+        if verbose:
+            log(f"{len(uids)} unseen message(s) in {cfg.mailbox}")
+        for uid in uids:
+            status, payload = connection.uid("fetch", uid, "(BODY.PEEK[])")
+            raw = None
+            if status == "OK" and payload:
+                for item in payload:
+                    if isinstance(item, tuple) and len(item) == 2:
+                        raw = item[1]
+                        break
+            if raw is None:
+                log(f"cannot fetch uid {uid.decode()}; skipping")
+                mark_seen(connection, uid)
+                continue
+            try:
+                outcome = handle_message(cfg, state, raw, verbose, dry_run)
+            except Exception as err:
+                log(f"error handling uid {uid.decode()}: {err}")
+                outcome = "retry"
+            if outcome != "retry" and not dry_run:
+                mark_seen(connection, uid)
+    finally:
+        try:
+            connection.logout()
+        except Exception:
+            pass
+
+
+def install_signal_handlers():
+    def stop(signum, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        prog=PROGRAM,
+        description="Poll an IMAP mailbox, answer through agentd, and reply over SMTP.",
+    )
+    parser.add_argument("--once", action="store_true", help="check the mailbox once and exit")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print replies to stdout instead of sending them and leave mail unseen",
+    )
+    parser.add_argument("--verbose", "-v", action="store_true", help="log each step to stderr")
+    args = parser.parse_args(argv)
+
+    try:
+        cfg = Config()
+    except ConfigError as err:
+        log(str(err))
+        return 2
+
+    if "*" in cfg.allow:
+        log("AGENTD_MAIL_ALLOW is '*': any sender can drive the agent; set it to restrict senders")
+
+    try:
+        os.makedirs(cfg.directory, exist_ok=True)
+    except OSError as err:
+        log(f"cannot use AGENTD_MAIL_DIR {cfg.directory}: {err}")
+        return 2
+
+    install_signal_handlers()
+    state = State(cfg.state_file)
+    while True:
+        try:
+            poll_once(cfg, state, args.verbose, args.dry_run)
+        except KeyboardInterrupt:
+            return 0
+        except Exception as err:
+            log(f"mailbox check failed: {err}")
+            if args.once:
+                return 1
+        if args.once:
+            return 0
+        try:
+            time.sleep(cfg.poll_seconds)
+        except KeyboardInterrupt:
+            return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

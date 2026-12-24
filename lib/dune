@@ -1,0 +1,19 @@
+(include_subdirs unqualified)
+
+(library
+ (name agentd_lib)
+ (libraries
+  eio
+  eio.unix
+  yojson
+  cohttp
+  cohttp-eio
+  http
+  uri
+  tls-eio
+  ca-certs
+  domain-name
+  mirage-crypto-rng.unix
+  uuidm
+  cstruct
+  unix))

@@ -1,0 +1,467 @@
+.Dd December 24, 2026
+.Dt AGENTCTL 1
+.Os
+.Sh NAME
+.Nm agentctl
+.Nd line-oriented coding assistant client
+.Sh SYNOPSIS
+.Nm
+.Op Fl -json
+.Op Fl c
+.Op Fl -resume Op = Ns Ar id
+.Op Fl -attach Op = Ns Ar id
+.Op Fl -review
+.Op Fl -no-session
+.Op Fl -raw
+.Op Fl -bare
+.Op Fl -provider Ar name
+.Op Fl -model Ar id
+.Op Fl -effort Ar level
+.Op Fl -preset Ar name
+.Nm
+.Cm do
+.Op Fl -json
+.Op Fl c
+.Op Fl -resume Op = Ns Ar id
+.Op Fl -no-session
+.Op Fl -raw
+.Op Fl -bare
+.Op Fl -provider Ar name
+.Op Fl -model Ar id
+.Op Fl -effort Ar level
+.Op Fl -preset Ar name
+.Op Ar prompt ...
+.Nm
+.Ar daemon
+.Cm list | status | start | stop
+.Op Ar directory
+.Sh DESCRIPTION
+.Nm
+is the command-line client for
+.Xr agentd 1 .
+It connects to the closest daemon owning the current working directory over a
+Unix domain socket, starting a daemon at the Git repository root (or at the
+current directory outside Git) when none owns the directory.
+.Pp
+With no arguments
+.Nm
+runs an interactive, line-oriented read-eval-print loop.
+.Cm agentctl do
+runs a single prompt to completion and exits; options may appear before or
+after
+.Cm do .
+Positional prompt arguments and
+.Fl -json
+also imply one-shot mode.
+Piped or redirected input is appended after positional arguments as context;
+when there are no arguments, that input becomes the prompt.
+.Pp
+All output is strictly line-oriented: complete plain-text lines with no cursor
+movement or raw terminal mode.
+One-shot,
+.Fl -json ,
+and non-terminal output never contains escape sequences.
+Only the interactive REPL attached to a terminal may emit SGR color attributes
+and the completion bell, controlled by the
+.Cm ui.color
+( auto by default, always, or never; NO_COLOR and
+.Ev TERM Ns = Ns dumb
+also disable color) and
+.Cm ui.bell
+settings.
+The REPL reads complete lines with a plain
+.Ql >\&
+prompt and never enters raw mode.
+The final assistant message goes to standard output; the provider banner, usage
+statistics, queue notices, errors, and resume hints go to standard error.
+Model output is printed as written (bold cyan when color is enabled); tool calls
+appear as
+.Ql [tool] argument-summary
+lines and tool results as tab-prefixed output rows (dimmed when color is
+enabled).
+.Pp
+In
+.Fl -json
+mode, standard output is a JSONL stream framed by two records: a leading
+.Ql type=session
+record carrying the session header fields without a timestamp
+.Pq with Cm id No omitted when recording is disabled ,
+the records the run appends as they are written, and a closing
+.Ql type=result
+record carrying
+.Cm outcome
+.Pq Cm complete , error , interrupted , No or Cm max_turns ,
+.Cm text , error , turns , elapsed_ms , context_tokens , cost , session_id ,
+and
+.Cm run_id ,
+which is usable with
+.Fl -attach Ar id
+to revisit the run's journal.
+Errors and warnings go to standard error in both modes.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl -json
+Run one-shot (as with
+.Cm do )
+and write a JSONL stream to standard output: a session record, conversation
+records as they are written, and a closing result record.
+.It Fl c , Fl -continue
+Resume the most recent session for the current directory.
+.It Fl -resume Op = Ns Ar id
+Resume a session by
+.Ar id
+or unique prefix.
+Without an id, list the sessions recorded for this directory.
+Resuming without a prompt continues where the session stopped.
+.It Fl -attach Op = Ns Ar id
+Follow a run already executing in the daemon instead of starting a new one.
+With an id, attach to that run; without one, attach to the newest running run
+for this directory, or to a queued run when nothing is executing.
+.It Fl -review
+When attaching, replay the run's buffered journal from the beginning instead of
+only its unseen output.
+.It Fl -no-session
+Do not record this conversation.
+.It Fl -raw
+Send only the prompt: no system prompt, context, or tools.
+.It Fl -bare
+Keep the base prompt, environment, and tools, but omit
+.Pa AGENTS.md
+and skills.
+.It Fl -provider Ar name
+Select the provider for this run.
+.It Fl -model Ar id
+Select the model for this run.
+When omitted or set to
+.Cm auto ,
+infer one from the provider's
+.Pa /models
+listing.
+.It Fl -effort Ar level
+Select reasoning effort for this run.
+.It Fl -preset Ar name
+Apply a named preset; explicit flags still win.
+A first positional argument naming a preset is treated as
+.Fl -preset ;
+with
+.Cm do ,
+this is the first argument after
+.Cm do .
+.It Fl h , Fl -help
+Show command help.
+.It Fl v , Fl -version
+Show the version.
+.El
+.Sh RUNS, QUEUEING, AND RE-ATTACHMENT
+A prompt becomes a run owned by the daemon, identified by a run id.
+The run continues in the daemon even if the client disconnects, and its events
+and final result are kept in a daemon-side journal so the client can attach,
+detach, and re-attach without losing output.
+.Pp
+Runs for the same working directory execute one at a time in submission order.
+A prompt submitted while another run is active for that directory waits in the
+queue and reports its position on standard error.
+Cancelling a queued run removes it from the queue without executing it.
+The daemon never formats output for the user; every rendered byte is produced
+by
+.Nm .
+.Pp
+Sending
+.Dv SIGINT
+or
+.Dv SIGTERM
+to
+.Nm
+cancels the run instead of discarding it: completed work is saved and the
+session stays resumable.
+The exit status is 130 for a cancelled run.
+If the connection to the daemon is lost before the run finishes,
+.Nm
+reconnects and re-attaches automatically; the re-attach hint on standard error
+shows the explicit command.
+.Pp
+In
+.Fl -json
+mode, the closing result record includes the
+.Sy run_id ,
+so a finished or detached run can be revisited with
+.Fl -attach Ar id Fl -review .
+.Sh COMMANDS
+.Ss One-shot command
+.Bl -tag -width Ds
+.It Cm do Op Ar prompt ...
+Run a single prompt to completion and exit.
+The final assistant message goes to standard output; the provider banner,
+usage statistics, errors, and resume hints go to standard error.
+With no positional prompt, standard input is read when piped or redirected.
+Options may be placed before or after
+.Cm do .
+.El
+.Ss Daemon commands
+.Bl -tag -width Ds
+.It Cm daemon list
+List running daemons and their sockets.
+.It Cm daemon status Op Ar directory
+Show the daemon owning
+.Ar directory
+(default: current directory).
+.It Cm daemon start Op Ar directory
+Start a daemon for
+.Ar directory Ns 's
+Git root (or the directory itself) and wait for it to claim the root.
+.It Cm daemon stop Op Ar directory
+Ask the daemon owning
+.Ar directory
+to shut down.
+.El
+.Ss REPL commands
+.Bl -tag -width Ds
+.It Cm /new Op preset
+Start a fresh conversation, optionally with a preset.
+.It Cm /resume Op id
+List sessions or resume one by id or prefix.
+.It Cm /provider Op id
+List providers or switch provider.
+.It Cm /model Op id
+Show or set the model.
+.It Cm /effort Op level
+Show or set reasoning effort;
+.Cm none
+clears it.
+.It Cm /preset Op name
+List or apply a preset.
+.It Cm /compact Op focus
+Summarize older context, optionally emphasizing a focus.
+.It Cm /tasks Op Ar kill id ... | kill all
+List or stop background tasks.
+.It Cm /session
+Show the current session's selection and cost.
+.It Cm /config Op key
+Show resolved settings or one setting.
+.It Cm /help
+List commands.
+.It Cm /quit
+Exit.
+.El
+.Pp
+At the interactive prompt,
+.Dv SIGINT
+redraws the prompt; during a run it sends a cancel request while keeping the
+session open.
+.Sh PROJECT CONTEXT
+Unless
+.Fl -raw
+is used, the model receives the base system prompt
+.Pq plus configured additions ,
+an Environment section
+.Pq working directory, home, OS, shell, model, Git root, available command-line tools ,
+discovered
+.Pa AGENTS.md
+instructions and skill descriptions, and the tools.
+.Pp
+.Pa AGENTS.md
+loads from
+.Pa ~/.config/agentd/AGENTS.md
+first, then from the Git repository root down to the current directory
+.Pq outside Git, only Pa ./AGENTS.md .
+Skills are discovered at
+.Pa <dir>/.agents/skills/<name>/SKILL.md
+from the current directory up to the repository root, then
+.Pa ~/.config/agentd/skills/ ,
+then
+.Pa ~/.agents/skills/ ;
+nearer directories shadow wider ones, and only the YAML
+.Cm name
+and
+.Cm description
+front matter fields are shown to the model.
+.Sh TOOLS AND BACKGROUND TASKS
+The model can call
+.Cm read , edit , write , bash ,
+and
+.Cm task_wait .
+File tools resolve relative paths against the session directory; when another
+daemon owns the target path, the serving daemon forwards the call to that
+daemon.
+.Pp
+.Cm bash
+runs commands in the session directory with combined standard output and
+error.
+A command that outlives its timeout detaches into a background task rather
+than being killed; use
+.Cm task_wait
+to collect its output or kill it.
+Background tasks started in a session are visible with
+.Cm /tasks
+and are bound to that session.
+See the SANDBOX section of
+.Xr agentd 1
+for the setting that confines tool writes to the session directory.
+.Sh HOOKS
+Like Git hooks,
+.Nm
+runs executable files named after lifecycle events.
+Hooks are optional: only executable regular files are considered, and a
+non-executable file with the hook name is ignored.
+Global hooks in
+.Pa $XDG_CONFIG_HOME/agentd/hooks/<name>
+run first, then project hooks in
+.Pa .agentd/hooks/<name>
+from the Git repository root down to the session working directory
+.Pq outside Git, only the working directory .
+.Bl -tag -width before-prompt
+.It Cm before-prompt
+Before a user prompt enters the model loop.
+A nonzero exit aborts the run with the hook's message and nothing is recorded.
+.It Cm after-prompt
+After a run finishes
+.Pq Cm complete , error , interrupted , No or Cm max_turns .
+Its exit status is ignored; useful for notifications.
+.It Cm before-tool
+Before the model's tool call runs.
+A nonzero exit blocks the call and returns the failure message to the model.
+.It Cm after-tool
+After a tool call ran successfully.
+Its exit status is ignored; useful for auditing or notifications.
+.El
+.Pp
+Each hook receives the hook name, session id
+.Pq empty when unrecorded ,
+and session working directory as
+.Va argv[1] , argv[2] ,
+and
+.Va argv[3] ;
+one line of JSON on standard input with
+.Cm hook , cwd , session_id , provider , model , effort ,
+and
+.Cm preset ,
+plus event fields:
+.Cm prompt
+and
+.Cm resumed
+for
+.Cm before-prompt ;
+.Cm outcome , text , error , turns , elapsed_ms , cost , usage ,
+and
+.Cm context_tokens
+for
+.Cm after-prompt ;
+and
+.Cm tool
+.Pq call_id , tool_name , No parsed Cm arguments
+for tool hooks, plus
+.Cm output
+for
+.Cm after-tool .
+The environment also carries
+.Ev AGENTD_HOOK , AGENTD_CWD , AGENTD_SESSION_ID , AGENTD_PROVIDER , AGENTD_MODEL , AGENTD_EFFORT , AGENTD_PRESET ,
+.Ev AGENTD_OUTCOME
+for
+.Cm after-prompt ,
+and
+.Ev AGENTD_TOOL
+for tool hooks; the daemon's environment is inherited otherwise.
+.Pp
+Hooks run in the session working directory and each gets
+.Cm hooks.timeout
+.Pq default 30 seconds ;
+a timed-out hook's process group is killed.
+.Cm before-*
+hooks stop at the first failing hook;
+.Cm after-*
+hooks all run.
+.Cm no_hooks
+.Pq Ev AGENTD_NO_HOOKS=1
+disables hooks entirely.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME , Ev XDG_RUNTIME_DIR
+Locate configuration, sessions, and the daemon registry and sockets.
+.It Ev AGENTD_BIN
+Path to the
+.Nm agentd
+binary used when starting a daemon.
+.It Ev AGENTD_ Ns Ar SETTING
+Configuration overrides such as
+.Ev AGENTD_PROVIDER ,
+.Ev AGENTD_MODEL ,
+.Ev AGENTD_EFFORT ,
+.Ev AGENTD_NO_HOOKS ,
+and
+.Ev AGENTD_SANDBOX ;
+see the configuration documentation for the full list.
+.It Ev OPENAI_API_KEY , Ev ANTHROPIC_API_KEY , ...
+Provider credentials, resolved by the daemon process.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.config/agentd/config.json
+Optional configuration file.
+.It Pa ~/.config/agentd/hooks/
+Global executable lifecycle hooks.
+.It Pa .agentd/hooks/
+Project executable lifecycle hooks.
+.It Pa ~/.local/state/agentd/sessions/
+Recorded sessions as JSONL, grouped by encoded working directory.
+.It Pa $XDG_RUNTIME_DIR/agentd/
+Daemon registry entries and Unix sockets.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 when a run completes
+.Pq outcome Dq complete ,
+130 when a run is interrupted or cancelled, and 1 on any other error or
+incomplete outcome.
+It exits 2 on command-line usage errors.
+.Sh EXAMPLES
+Run a one-shot prompt:
+.Bd -literal -offset indent
+agentctl do "fix the failing test"
+.Ed
+.Pp
+Review piped changes:
+.Bd -literal -offset indent
+git diff | agentctl do "review these changes"
+.Ed
+.Pp
+Start a run, detach, and review it later from another shell:
+.Bd -literal -offset indent
+agentctl do --json "update the documentation"
+agentctl --attach=run-id --review
+.Ed
+.Pp
+Queue a second prompt behind the active run for this directory:
+.Bd -literal -offset indent
+agentctl do "run the test suite"
+agentctl do -c "then update the changelog"
+.Ed
+.Pp
+Notify yourself when a run completes by installing an executable
+.Pa after-prompt
+hook as
+.Pa ~/.config/agentd/hooks/after-prompt
+(or under the project, at
+.Pa .agentd/hooks/after-prompt ) .
+The hook reads the run's JSON payload on standard input, where
+.Dq outcome ,
+.Dq text ,
+and
+.Dq error
+describe the result, and
+.Ev AGENTD_OUTCOME
+and
+.Ev AGENTD_CWD
+are also set in its environment:
+.Bd -literal -offset indent
+#!/bin/sh
+[ "$AGENTD_OUTCOME" = complete ] || exit 0
+printf 'agentd run finished in %s\en' "$AGENTD_CWD" |
+    mail -s "agentd: $AGENTD_OUTCOME" you@example.com
+.Ed
+.Sh SEE ALSO
+.Xr agentd 1
+.Pp
+The
+.Pa docs/philosophy.md
+file shipped with the source describes the design choices behind
+.Nm .
