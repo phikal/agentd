@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Daemons report a wire-protocol generation from `hello` and `status` (also shown by
+  `agentctl daemon status`), and `agentctl` checks it on every connection. A daemon outlives the
+  binary that spawned it, so a rebuilt `agentctl` could meet one that had never heard of the
+  methods it sends and fail with `unknown method: ...`; an older daemon is now stopped and
+  replaced by one from the current binary, and a newer one reports that `agentctl` is the stale
+  side. `resolve` is asked for before a prompt, so the failure showed up as
+  `agentctl: unknown method: resolve` on the first run after every rebuild.
+
 - The interactive REPL highlights output and notifies on completion when attached to a terminal:
   assistant text is bold cyan, tool calls and results are dimmed, task updates and warnings are
   yellow, errors are red, and a terminal bell rings when a prompt finishes (not when cancelled).
