@@ -72,10 +72,10 @@ clean:
 	$(DUNE) clean
 
 # The website lives on the website branch rather than in this tree. Check it out as a git
-# worktree beside this checkout so the pages can be edited and previewed without carrying
-# them here.
+# worktree at website/ inside this checkout so the pages can be edited and previewed without
+# carrying them here.
 WEBSITE_BRANCH := website
-WEBSITE_WORKTREE ?= ../$(notdir $(CURDIR))-website
+WEBSITE_WORKTREE ?= website
 
 website:
 	@if [ -d "$(WEBSITE_WORKTREE)/www" ]; then \
