@@ -37,7 +37,6 @@ render() {
     exit 1
   fi
   nav='<nav><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="index.html">manual pages</a>: <b>'"$name"'(1)</b> | <a href="https://github.com/phikal/agentd">source</a></nav>'
-  footer='<footer><p><small><a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot; <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a> &middot; agentd is a rewrite of <a href="https://github.com/OleksandrChekhovskyi/hax">hax</a>, its source and inspiration; portions derived from hax remain under the <a href="https://opensource.org/license/mit">MIT License</a> &middot; generated from docs/man/'"$name"'.1 by scripts/build-site.sh</small></p></footer>'
   # -O style=/dev/null keeps mandoc from embedding its default stylesheet and man=%N.%S.html
   # turns Xr cross references between the manuals into links. The remaining post-processing:
   #   - drop the <link> that pointed at the stylesheet,
@@ -45,10 +44,9 @@ render() {
   #     of links is exactly the set of pages that exist,
   #   - repair fragments that do not match an id case-insensitively (mandoc writes
   #     href="#Sandbox" for Sx while the section carries id="SANDBOX"),
-  #   - put the site navigation bar under the manual's own title table, and a footer
-  #     before </body>.
+  #   - put the site navigation bar under the manual's own title table.
   mandoc -T html -O style=/dev/null,man=%N.%S.html "$src" |
-    awk -v nav="$nav" -v footer="$footer" '
+    awk -v nav="$nav" '
       function fix_xr(line,    out, seg, inner) {
         out = ""
         while (match(line, /<a class="Xr" href="[^"]*"[^>]*>[^<]*<\/a>/)) {
@@ -96,10 +94,6 @@ render() {
           if (line == "<div class=\"manual-text\">") {
             print nav
             print "<hr>"
-          }
-          if (line == "</body>") {
-            print "<hr>"
-            print footer
           }
           print line
         }
