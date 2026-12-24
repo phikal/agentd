@@ -1,11 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Render the manual pages into the GitHub Pages tree in www/.
+# Render the manual pages into a GitHub Pages site tree.
 #
 # The prose pages in www/ are hand-written HTML with no stylesheet; the man page HTML in
-# www/man/ is generated here from docs/man/*.1 by mandoc, with the navigation bar of the
-# site spliced in and mandoc's default stylesheet removed so it matches the rest.
+# <site>/man/ is generated here from docs/man/*.1 by mandoc, with the navigation bar of the
+# site spliced in and mandoc's default stylesheet removed so it matches the rest. The
+# generated pages are not committed: the deploy workflow renders them into a staging
+# directory, and www/man/*.1.html is ignored by git.
 #
 # Usage: scripts/build-site.sh [SITE_DIR]   (run from anywhere; needs mandoc)
 #
@@ -25,7 +27,7 @@ fi
 
 mkdir -p "$out"
 
-nav='<p><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="agentctl.1.html">agentctl(1)</a> | <a href="agentd.1.html">agentd(1)</a> | <a href="https://github.com/phikal/agentd">source</a></p>'
+nav='<nav><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="agentctl.1.html">agentctl(1)</a> | <a href="agentd.1.html">agentd(1)</a> | <a href="https://github.com/phikal/agentd">source</a></nav>'
 
 # $1 = page name without the section suffix (agentctl, agentd)
 render() {
@@ -36,7 +38,7 @@ render() {
     echo "build-site.sh: missing $src" >&2
     exit 1
   fi
-  footer='<p><small><a href="../index.html">agentd</a> &middot; generated from docs/man/'"$name"'.1 by scripts/build-site.sh &middot; <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a></small></p>'
+  footer='<footer><p><small><a href="../index.html">agentd</a> &middot; generated from docs/man/'"$name"'.1 by scripts/build-site.sh &middot; <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a></small></p></footer>'
   # -O style=/dev/null keeps mandoc from embedding its default stylesheet and man=%N.%S.html
   # turns Xr cross references between the manuals into links. The remaining post-processing:
   #   - drop the <link> that pointed at the stylesheet,
