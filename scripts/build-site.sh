@@ -27,8 +27,6 @@ fi
 
 mkdir -p "$out"
 
-nav='<nav><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="agentctl.1.html">agentctl(1)</a> | <a href="agentd.1.html">agentd(1)</a> | <a href="https://github.com/phikal/agentd">source</a></nav>'
-
 # $1 = page name without the section suffix (agentctl, agentd)
 render() {
   name=$1
@@ -38,7 +36,8 @@ render() {
     echo "build-site.sh: missing $src" >&2
     exit 1
   fi
-  footer='<footer><p><small><a href="../index.html">agentd</a> &middot; generated from docs/man/'"$name"'.1 by scripts/build-site.sh &middot; <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a></small></p></footer>'
+  nav='<nav><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="index.html">manual pages</a>: <b>'"$name"'(1)</b> | <a href="https://github.com/phikal/agentd">source</a></nav>'
+  footer='<footer><p><small><a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot; <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a> &middot; agentd is a rewrite of <a href="https://github.com/OleksandrChekhovskyi/hax">hax</a>, its source and inspiration; portions derived from hax remain under the <a href="https://opensource.org/license/mit">MIT License</a> &middot; generated from docs/man/'"$name"'.1 by scripts/build-site.sh</small></p></footer>'
   # -O style=/dev/null keeps mandoc from embedding its default stylesheet and man=%N.%S.html
   # turns Xr cross references between the manuals into links. The remaining post-processing:
   #   - drop the <link> that pointed at the stylesheet,

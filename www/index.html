@@ -8,17 +8,15 @@
 <body>
 
 <header>
-<h1>agentd</h1>
-
-<p><b>a minimalist, unix-native coding assistant</b></p>
-
 <nav>
+<b>agentd</b> |
 <a href="docs.html">documentation</a> |
 <a href="demos/index.html">demos</a> |
-<a href="man/agentctl.1.html">agentctl(1)</a> |
-<a href="man/agentd.1.html">agentd(1)</a> |
+<a href="man/index.html">manual pages</a> |
 <a href="https://github.com/phikal/agentd">source</a>
 </nav>
+
+<p><b>a minimalist, unix-native coding assistant</b></p>
 </header>
 
 <hr>
@@ -30,6 +28,15 @@
 directory tree and the <tt>agentctl</tt> client drives it from anywhere inside that tree.
 It talks to hosted or local models, executes tools, keeps plain-text sessions, and prints
 line-oriented output suitable for scripts, mail, and other automation.
+</p>
+
+<p>
+<b>agentd is a rewrite of
+<a href="https://github.com/OleksandrChekhovskyi/hax">hax</a></b>, Oleksandr
+Chekhovskyi's coding assistant, which is the source and inspiration for this project.
+The base system prompt, tool descriptions, and configuration and session format
+conventions are carried over from hax under the
+<a href="https://opensource.org/license/mit">MIT License</a>.
 </p>
 
 <h2>What it does</h2>
@@ -117,9 +124,10 @@ file tools aimed at a peer's path are forwarded the same way.
 <footer>
 <p><small>
 <a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot;
-new code is free software under the
-<a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License,
-version 3 or later</a>; portions derived from hax remain available under the
+<a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a> &middot;
+agentd is a rewrite of
+<a href="https://github.com/OleksandrChekhovskyi/hax">hax</a>, its source and
+inspiration; portions derived from hax remain under the
 <a href="https://opensource.org/license/mit">MIT License</a>.
 </small></p>
 
