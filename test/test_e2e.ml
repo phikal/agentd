@@ -321,7 +321,8 @@ let test_e2e_sandbox () =
          end-turn\n"
       in
       with_integration ~script_text:disabled_script "sandbox-off" (fun t ->
-          write_file (Filename.concat t.config "agentd/config.json") {|{"sandbox":"off"}|};
+          write_file (Filename.concat t.config "agentd/config.sh")
+            "export AGENTD_SANDBOX=off\n";
           let result = agentctl t [ "do"; "--provider"; "mock"; "--json"; "hello" ] [] in
           check int "sandbox disabled exit 0" 0 (exit_code result);
           check bool "bash writes outside when disabled" true
@@ -814,7 +815,8 @@ let test_e2e_max_turns () =
   with_integration
     ~script_text:"tool bash {\"command\": \"echo hi\"}\nend-turn\ntext never\nend-turn\n"
     "max-turns" (fun t ->
-      write_file (Filename.concat t.config "agentd/config.json") {|{"max_turns": 1}|};
+      write_file (Filename.concat t.config "agentd/config.sh")
+        "export AGENTD_MAX_TURNS=1\n";
       let result = agentctl t [ "do"; "--provider"; "mock"; "--json"; "loop" ] [] in
       check int "max_turns exits 1" 1 (exit_code result);
       let records = json_lines result.stdout in
@@ -832,8 +834,10 @@ let test_e2e_max_turns () =
 let test_e2e_preset_continue () =
   with_integration
     ~script_text:"text preset answer\nend-turn\ntext continued answer\nend-turn\n" "preset" (fun t ->
-      write_file (Filename.concat t.config "agentd/config.json")
-        {|{"presets":{"fast":{"provider":"mock","model":"fast-model","effort":"low"}}}|};
+      write_file (Filename.concat t.config "agentd/config.sh")
+        "export AGENTD_PRESETS_FAST_PROVIDER=mock\n\
+         export AGENTD_PRESETS_FAST_MODEL=fast-model\n\
+         export AGENTD_PRESETS_FAST_EFFORT=low\n";
       let first = agentctl t [ "do"; "fast"; "--json"; "hi" ] [] in
       check int "preset run exit 0" 0 (exit_code first);
       let first_session =

@@ -113,7 +113,7 @@ let resolve_provider ~cfg selection =
   match provider_def with
   | Error e -> Error e
   | Ok def -> (
-      match Config.unavailable_reason def with
+      match Config.unavailable_reason cfg def with
       | Some reason -> Error (Printf.sprintf "provider %s unavailable: %s" def.id reason)
       | None ->
           let model =

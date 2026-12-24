@@ -64,17 +64,17 @@ let stream ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provid
 let models_url (def : Config.provider_def) = Config.endpoint def "/models"
 
 (* Headers for [GET /models], shaped for the provider's wire API. *)
-let discovery_headers (def : Config.provider_def) =
+let discovery_headers ~(cfg : Config.t) (def : Config.provider_def) =
   match def.kind with
   | Config.Anthropic ->
-      (match Config.api_key def with Some key -> [ ("x-api-key", key) ] | None -> [])
+      (match Config.api_key cfg def with Some key -> [ ("x-api-key", key) ] | None -> [])
       @ [ ("anthropic-version", "2023-06-01") ]
   | _ ->
-      (match Config.api_key def with Some key -> [ ("authorization", "Bearer " ^ key) ] | None -> [])
+      (match Config.api_key cfg def with Some key -> [ ("authorization", "Bearer " ^ key) ] | None -> [])
 
-let list_models ~(env : Eio_unix.Stdenv.base) ~(def : Config.provider_def) =
+let list_models ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def) =
   match
-    Http_client.get_json ~env ~url:(models_url def) ~headers:(discovery_headers def)
+    Http_client.get_json ~env ~url:(models_url def) ~headers:(discovery_headers ~cfg def)
       ~timeout_s:5.0
   with
   | Error e -> Error e
@@ -190,10 +190,10 @@ let choose_model ~(kind : Config.provider_kind) (ids : string list) =
   let pool = if chat_models = [] then ids else chat_models in
   match List.sort (compare_candidates kind) pool with id :: _ -> Some id | [] -> None
 
-let infer_model ~(env : Eio_unix.Stdenv.base) ~(def : Config.provider_def) =
+let infer_model ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def) =
   if def.kind = Config.Mock then Ok "mock"
   else
-    match list_models ~env ~def with
+    match list_models ~env ~cfg ~def with
     | Error e -> Error e
     | Ok ids -> (
         match choose_model ~kind:def.kind ids with
@@ -204,7 +204,6 @@ let infer_model ~(env : Eio_unix.Stdenv.base) ~(def : Config.provider_def) =
    inference from the provider's model catalog. An explicit [auto] skips [default_model]. *)
 let resolve_model ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
     ~(def : Config.provider_def) selection_model =
-  let _ = cfg in
   match selection_model with
   | Some m when m <> "" && String.lowercase_ascii m <> "auto" -> Ok m
   | selection_model -> (
@@ -216,11 +215,11 @@ let resolve_model ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
       match configured with
       | Some m when m <> "" -> Ok m
       | _ -> (
-          match infer_model ~env ~def with
+          match infer_model ~env ~cfg ~def with
           | Ok m -> Ok m
           | Error why ->
               Error
                 (Printf.sprintf
                    "no model selected for provider %s and inference failed (%s); pass --model \
-                    or set \"model\" in config"
+                    or set AGENTD_MODEL"
                    def.id why)))

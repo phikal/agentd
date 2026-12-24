@@ -11,7 +11,7 @@ val xdg : var:string -> fallback:string -> string
 val config_dir : unit -> string
 val state_dir : unit -> string
 val runtime_dir : unit -> string
-val config_file : unit -> string
+val config_script : unit -> string
 
 val mkdir_p : string -> unit
 

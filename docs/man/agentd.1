@@ -48,27 +48,34 @@ Defaults to the current working directory.
 .El
 .Sh CONFIGURATION
 Configuration is optional.
-Settings live in
-.Pa ~/.config/agentd/config.json
-(or
-.Pa $XDG_CONFIG_HOME Ns /agentd/config.json )
-and are overridden by
+Settings are
 .Ev AGENTD_ Ns Ar SETTING
-environment variables and by CLI or REPL selection flags.
-For ordinary settings, environment variables override
-.Pa config.json ,
-which overrides the compiled-in default.
+environment variables, optionally set in
+.Pa ~/.config/agentd/config.sh
+(or
+.Pa $XDG_CONFIG_HOME Ns /agentd/config.sh ) ,
+a shell script that is sourced in a shell inheriting the process environment.
+Explicit process environment variables override the script, and the script
+overrides the compiled-in default.
+CLI and REPL selection flags override both.
 .Pp
-Provider, model, and effort selection resolves field by field from, highest
+Provider, model, and effort selection resolves field by field, from highest
 first: the explicit request
 .Pq Fl -provider , Fl -model , Fl -effort ,
 the requested preset, the resumed session's recorded selection, environment
-and config settings, then the config preset.
+and script settings, then the configured preset.
 .Pp
-Dotted keys may be nested objects
-.Pq Ql {"compact":{"threshold":80}}
-or flat keys
-.Pq Ql {"compact.threshold":80} .
+Dotted setting names map to upper-case environment variables: for example
+.Cm compact.threshold
+is
+.Ev AGENTD_COMPACT_THRESHOLD ,
+a provider overlay field is
+.Ev AGENTD_PROVIDERS_ Ns Ar ID Ns _ Ns Ar FIELD ,
+and a preset field is
+.Ev AGENTD_PRESETS_ Ns Ar NAME Ns _ Ns Ar FIELD .
+Provider and preset names are uppercased with hyphens written as underscores
+in a variable name, and lowercased with underscores turned into hyphens when
+read back.
 Durations accept the
 .Cm ms , s , m ,
 and
@@ -256,34 +263,32 @@ Notifications are emitted only on a real terminal and never in one-shot or
 output.
 .El
 .Ss Providers
-A
-.Ql providers.<id>
-block overlays a built-in provider or defines a custom one:
+A provider overlay is a set of
+.Ev AGENTD_PROVIDERS_ Ns Ar ID Ns _ Ns Ar FIELD
+variables that overlays a built-in provider or defines a custom one.
+For example, a custom vLLM endpoint:
 .Bd -literal -offset indent
-{
-  "provider": "vllm",
-  "model": "Qwen3-30B",
-  "providers": {
-    "vllm": {
-      "type": "openai",
-      "base_url": "http://127.0.0.1:8000/v1",
-      "api_key_env": "",
-      "context_limit": 65536
-    }
-  }
-}
+export AGENTD_PROVIDER=vllm
+export AGENTD_MODEL=Qwen3-30B
+export AGENTD_PROVIDERS_VLLM_TYPE=openai
+export AGENTD_PROVIDERS_VLLM_BASE_URL=http://127.0.0.1:8000/v1
+export AGENTD_PROVIDERS_VLLM_API_KEY_ENV=
+export AGENTD_PROVIDERS_VLLM_CONTEXT_LIMIT=65536
 .Ed
 .Pp
 Fields are
 .Cm type
 .Pq Cm openai No or Cm anthropic ,
-.Cm base_url , display_name , api_key_env , default_model , headers
-(sent with every request, with
+.Cm base_url , display_name , api_key_env , default_model ,
+.Cm headers
+(newline-separated
+.Ql Name: value
+lines, sent with every request, with
 .Ql {session_id}
 replaced by the session id),
 .Cm extra_body
-(merged into the request body),
-.Cm context_limit , max_tokens ,
+(a JSON object string, merged into the request body),
+.Cm context_limit , max_tokens , local ,
 and
 .Cm port
 for
@@ -372,18 +377,14 @@ is sent as
 .Ql reasoning_effort
 for OpenAI-shaped requests; Anthropic requests do not enable extended thinking.
 .Ss Presets
-A preset names a favorite provider, model, and effort selection:
+A preset names a favorite provider, model, and effort selection through
+.Ev AGENTD_PRESETS_ Ns Ar NAME Ns _ Ns Ar FIELD
+variables:
 .Bd -literal -offset indent
-{
-  "presets": {
-    "fast": {
-      "provider": "openrouter",
-      "model": "anthropic/claude-haiku-5",
-      "effort": "low",
-      "description": "quick everyday model"
-    }
-  }
-}
+export AGENTD_PRESETS_FAST_PROVIDER=openrouter
+export AGENTD_PRESETS_FAST_MODEL=anthropic/claude-haiku-5
+export AGENTD_PRESETS_FAST_EFFORT=low
+export AGENTD_PRESETS_FAST_DESCRIPTION="quick everyday model"
 .Ed
 .Pp
 Presets also accept
@@ -435,9 +436,9 @@ selects a specific binary, and
 .Cm sandbox.writable
 .Pq Ev AGENTD_SANDBOX_WRITABLE
 names additional writable directories.
-The daemon resolves the setting, so restart a daemon for environment-variable
-changes to take effect, while a
-.Pa config.json
+The daemon resolves the setting on each request, so restart a daemon for
+environment-variable changes to take effect, while a
+.Pa config.sh
 change applies to the next run.
 .Sh SESSIONS
 Conversations are recorded as append-only JSONL files under
@@ -463,16 +464,16 @@ falls back to
 .It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME
 Locate configuration and sessions.
 .It Ev AGENTD_ Ns Ar SETTING
-Configuration overrides such as
+Configuration variables such as
 .Ev AGENTD_PROVIDER ,
 .Ev AGENTD_MODEL ,
 .Ev AGENTD_SANDBOX ,
 .Ev AGENTD_MOCK_SCRIPT ,
 .Ev AGENTD_TRANSCRIPT ,
 and
-.Ev AGENTD_TRACE ;
-environment variables override
-.Pa config.json .
+.Ev AGENTD_TRACE .
+Explicit environment variables override
+.Pa config.sh .
 Point the XDG variables at scratch directories to keep test sessions and
 daemons out of your own state.
 .It Ev OPENAI_API_KEY , Ev ANTHROPIC_API_KEY , ...
@@ -483,8 +484,9 @@ the daemon for a directory is first started or start it explicitly with
 .El
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa ~/.config/agentd/config.json
-Settings, provider blocks, and presets.
+.It Pa ~/.config/agentd/config.sh
+Optional shell configuration sourced by
+.Nm .
 .It Pa ~/.config/agentd/AGENTS.md
 Global instructions included in the system prompt.
 .It Pa ~/.config/agentd/hooks/
