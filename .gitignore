@@ -3,6 +3,9 @@
 /_opam/
 /.deps-stamp
 
+# Git worktree holding the website branch (`make website`)
+/website/
+
 # Local editor/OS noise
 .cache/
 *.swp
