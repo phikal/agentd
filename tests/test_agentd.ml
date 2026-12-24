@@ -1357,6 +1357,183 @@ let test_e2e_interrupt_group () =
       (* A fresh daemon would reset the mock script cursor and replay turn one instead. *)
       check string "same daemon answered follow-up" "second answer\n" follow.stdout)
 
+(* A stand-in for a daemon from another build: it claims the root with its own socket and
+   registry entry, reports [protocol] from [hello] (absent when the daemon predates the field),
+   and rejects every other method with "unknown method". *)
+let spawn_fake_daemon ?protocol ~root () =
+  let socket_path = Registry.socket_for_root root in
+  let entry_path = Registry.entry_file_for_root root in
+  let pid = Unix.fork () in
+  if pid = 0 then begin
+    ignore (try Unix.setsid () with Unix.Unix_error _ -> 0);
+    Paths.mkdir_p (Filename.dirname socket_path);
+    Paths.mkdir_p (Filename.dirname entry_path);
+    (try Unix.unlink socket_path with Unix.Unix_error _ -> ());
+    let server = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+    Unix.bind server (Unix.ADDR_UNIX socket_path);
+    Unix.listen server 8;
+    Paths.write_file_atomic entry_path
+      (Jsonu.to_string
+         (Registry.to_json
+            {
+              Registry.id = "fake-daemon";
+              root;
+              socket = socket_path;
+              pid = Unix.getpid ();
+              started = Unix.gettimeofday ();
+            }));
+    let read_line fd =
+      let buf = Buffer.create 256 in
+      let byte = Bytes.create 1 in
+      let rec go () =
+        match Unix.read fd byte 0 1 with
+        | 0 -> None
+        | _ ->
+            let c = Bytes.get byte 0 in
+            if c = '\n' then Some (Buffer.contents buf)
+            else begin
+              Buffer.add_char buf c;
+              go ()
+            end
+      in
+      go ()
+    in
+    let stopped = ref false in
+    while not !stopped do
+      let client, _ = Unix.accept server in
+      (match read_line client with
+      | None -> ()
+      | Some line -> (
+          match Jsonu.parse_opt line with
+          | None -> ()
+          | Some msg ->
+              let id = Jsonu.get_int "id" msg in
+              let method_name = Option.value (Jsonu.get_string "method" msg) ~default:"" in
+              let response =
+                if method_name = "hello" then
+                  Protocol.result ~id
+                    [
+                      Jsonu.field "version" (`String "0.1.0");
+                      Jsonu.f_int "protocol" protocol;
+                    ]
+                else if method_name = "shutdown" then begin
+                  stopped := true;
+                  Protocol.result ~id [ Jsonu.field "stopping" (`Bool true) ]
+                end
+                else Protocol.error ~id ("unknown method: " ^ method_name)
+              in
+              let data = Jsonu.to_string response ^ "\n" in
+              ignore (Unix.write_substring client data 0 (String.length data))));
+      Unix.close client
+    done;
+    (try Sys.remove entry_path with Sys_error _ -> ());
+    (try Unix.unlink socket_path with Unix.Unix_error _ -> ());
+    Unix._exit 0
+  end
+  else pid
+
+let wait_for_file path timeout =
+  let deadline = Unix.gettimeofday () +. timeout in
+  let rec go () =
+    if Sys.file_exists path then true
+    else if Unix.gettimeofday () > deadline then false
+    else begin
+      Unix.sleepf 0.02;
+      go ()
+    end
+  in
+  go ()
+
+(* A client must not fail with "unknown method" when the daemon owning its directory predates the
+   binary: it stops that daemon and starts one of its own. *)
+let test_e2e_stale_daemon () =
+  with_integration ~script_text:"text served by fresh daemon\nend-turn\n" "stale" (fun t ->
+      with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+          let stale_pid = spawn_fake_daemon ~root:t.proj () in
+          let stale_socket = Registry.socket_for_root t.proj in
+          check bool "stale daemon is listening" true (wait_for_file stale_socket 10.);
+          let reaped () =
+            match Unix.waitpid [ Unix.WNOHANG ] stale_pid with
+            | 0, _ -> false
+            | _ -> true
+            | exception Unix.Unix_error _ -> true
+          in
+          Fun.protect
+            ~finally:(fun () ->
+              if not (reaped ()) then begin
+                (try Unix.kill stale_pid Sys.sigkill with Unix.Unix_error _ -> ());
+                (try ignore (Unix.waitpid [] stale_pid) with Unix.Unix_error _ -> ())
+              end)
+            (fun () ->
+              let result = agentctl t [ "do"; "--provider"; "mock"; "hello" ] [] in
+              check int "exit 0 against a replaced daemon" 0 (exit_code result);
+              check string "fresh daemon answered" "served by fresh daemon\n" result.stdout;
+              let rec wait_exit n =
+                if reaped () then true
+                else if n <= 0 then false
+                else begin
+                  Unix.sleepf 0.05;
+                  wait_exit (n - 1)
+                end
+              in
+              check bool "stale daemon was stopped" true (wait_exit 100);
+              let owner = Registry.find_by_root t.proj in
+              check bool "a current daemon owns the root"
+                true
+                (match owner with Some d -> d.Registry.pid <> stale_pid | None -> false))))
+
+(* A daemon speaking a newer protocol than this client is left alone: the client is the stale
+   side and says so instead of stopping something it does not understand. *)
+let test_e2e_newer_daemon () =
+  with_integration ~script_text:"text never reached\nend-turn\n" "newer" (fun t ->
+      with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+          let newer_pid = spawn_fake_daemon ~protocol:99 ~root:t.proj () in
+          let newer_socket = Registry.socket_for_root t.proj in
+          check bool "newer daemon is listening" true (wait_for_file newer_socket 10.);
+          Fun.protect
+            ~finally:(fun () ->
+              (try Unix.kill newer_pid Sys.sigkill with Unix.Unix_error _ -> ());
+              (try ignore (Unix.waitpid [] newer_pid) with Unix.Unix_error _ -> ()))
+            (fun () ->
+              let result = agentctl t [ "do"; "--provider"; "mock"; "hello" ] [] in
+              check int "a newer daemon is refused" 1 (exit_code result);
+              check bool "the error names both protocols" true
+                (contains_substring ~sub:"speaks protocol 99" result.stderr
+                && contains_substring ~sub:(Printf.sprintf "agentctl speaks %d" Protocol.version)
+                     result.stderr);
+              check bool "the error points at agentctl" true
+                (contains_substring ~sub:"update agentctl" result.stderr);
+              check bool "the newer daemon keeps running" true
+                (try
+                   Unix.kill newer_pid 0;
+                   true
+                 with Unix.Unix_error _ -> false))))
+
+(* The daemon commands report the protocol generation, list the owner, and clean up on stop. *)
+let test_e2e_daemon_lifecycle () =
+  with_integration ~script_text:"text hi\nend-turn\n" "daemon-lifecycle" (fun t ->
+      let root = Paths.canonical t.proj in
+      check int "status without a daemon exits 1" 1
+        (exit_code (agentctl t [ "daemon"; "status"; t.proj ] []));
+      check int "the run starts a daemon" 0
+        (exit_code (agentctl t [ "do"; "--provider"; "mock"; "hi" ] []));
+      let status = agentctl t [ "daemon"; "status"; t.proj ] [] in
+      check int "status exit 0" 0 (exit_code status);
+      check bool "status reports the root" true (contains_substring ~sub:("root: " ^ root) status.stdout);
+      check bool "status reports the protocol generation" true
+        (contains_substring ~sub:(Printf.sprintf "protocol: %d" Protocol.version) status.stdout);
+      check bool "status reports the version" true (contains_substring ~sub:"version: " status.stdout);
+      let listed = agentctl t [ "daemon"; "list" ] [] in
+      check bool "list has the daemon" true (contains_substring ~sub:root listed.stdout);
+      let stopped = agentctl t [ "daemon"; "stop"; t.proj ] [] in
+      check int "stop exit 0" 0 (exit_code stopped);
+      check bool "stop names the daemon" true
+        (contains_substring ~sub:("stopped daemon for " ^ root) stopped.stdout);
+      check string "list is empty after stop" "no daemons running\n"
+        (agentctl t [ "daemon"; "list" ] []).stdout;
+      check int "a second stop finds nothing" 1
+        (exit_code (agentctl t [ "daemon"; "stop"; t.proj ] [])))
+
 (* ---- Suite ---- *)
 
 let () =
@@ -1390,7 +1567,10 @@ let () =
           test_case "queued requests" `Quick test_e2e_queue;
           test_case "sandbox" `Quick test_e2e_sandbox;
           test_case "resume" `Quick test_e2e_resume;
+          test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
           test_case "cross daemon" `Quick test_e2e_cross_daemon;
+          test_case "stale daemon" `Quick test_e2e_stale_daemon;
+          test_case "newer daemon" `Quick test_e2e_newer_daemon;
           test_case "hooks" `Quick test_e2e_hooks;
           test_case "hook control" `Quick test_e2e_hooks_control;
           test_case "interrupt" `Slow test_e2e_interrupt;

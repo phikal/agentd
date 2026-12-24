@@ -910,6 +910,9 @@ let daemon_command args =
                     (match Jsonu.get_string "version" result with
                     | Some v -> Printf.printf "version: %s\n" v
                     | None -> ());
+                    (match Jsonu.get_int "protocol" result with
+                    | Some p -> Printf.printf "protocol: %d\n" p
+                    | None -> ());
                     let children = Option.value (Jsonu.get_list "children" result) ~default:[] in
                     Printf.printf "children: %d\n" (List.length children);
                     List.iter

@@ -11,9 +11,9 @@
    it saw. A [cancel] message has no [id] and produces no response.
 
    Methods, with params and results:
-     hello           -                          version, daemon
+     hello           -                          version, protocol, daemon
      ping            -                          pong
-     status          -                          version, daemon, children, tasks
+     status          -                          version, protocol, daemon, children, tasks
      providers       -                          providers: id, display_name, kind,
                                                 availability, reason, default_model
      config          key?                       value, or the settings list
@@ -53,6 +53,12 @@
    (queued, running, or finished), active, and queue_position when queued. Finished runs are
    pruned once a daemon keeps more than sixteen; live runs are never pruned.
 
+   Protocol generation: a daemon outlives the binary that spawned it, so a client that has just
+   been rebuilt can meet a daemon that has never heard of the methods it needs and answers
+   "unknown method". [hello] and [status] report [protocol], the generation in [version] below,
+   and a client replaces a daemon that reports another one. Bump it whenever a method, a
+   parameter, or a result field changes shape.
+
    Discovery and ownership: a daemon claims its root under a lock in $XDG_RUNTIME_DIR/agentd/
    (duplicate live owners of the same root are refused, stale entries are cleaned), and its
    socket lives in the same directory. agentctl talks to the daemon with the longest root
@@ -66,6 +72,10 @@ type conn = {
   writer : Eio.Buf_write.t;
   write_mutex : Eio.Mutex.t;
 }
+
+(* Wire protocol generation reported by [hello] and [status] and checked by every client before it
+   sends a request. Daemons built before the field existed report nothing, which reads as 0. *)
+let version = 2
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
   let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in

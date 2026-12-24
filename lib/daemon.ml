@@ -439,6 +439,7 @@ let handle_status (st : state) conn ~id =
     (Protocol.result ~id
        [
          Jsonu.field "version" (`String Version.version);
+         Jsonu.field "protocol" (`Int Protocol.version);
          Jsonu.field "daemon" (daemon_json st.daemon);
          Jsonu.field "children" (`List children);
          Jsonu.field "tasks"
@@ -607,6 +608,7 @@ let dispatch (st : state) conn ~id ~method_name ~params =
         (Protocol.result ~id
            [
              Jsonu.field "version" (`String Version.version);
+             Jsonu.field "protocol" (`Int Protocol.version);
              Jsonu.field "daemon" (daemon_json st.daemon);
            ])
   | "ping" -> Protocol.send conn (Protocol.result ~id [ Jsonu.field "pong" (`Bool true) ])
