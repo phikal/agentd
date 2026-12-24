@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AGENTCTL(1)</title>
+</head>
+<body>
+<table class="head">
+  <tr>
+    <td class="head-ltitle">AGENTCTL(1)</td>
+    <td class="head-vol">General Commands Manual</td>
+    <td class="head-rtitle">AGENTCTL(1)</td>
+  </tr>
+</table>
+<p><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="agentctl.1.html">agentctl(1)</a> | <a href="agentd.1.html">agentd(1)</a> | <a href="https://github.com/phikal/agentd">source</a></p>
+<hr>
+<div class="manual-text">
+<section class="Sh">
+<h1 class="Sh" id="NAME"><a class="permalink" href="#NAME">NAME</a></h1>
+<p class="Pp"><code class="Nm">agentctl</code> &#x2014;
+    <span class="Nd">line-oriented coding assistant client</span></p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="SYNOPSIS"><a class="permalink" href="#SYNOPSIS">SYNOPSIS</a></h1>
+<table class="Nm">
+  <tr>
+    <td><code class="Nm">agentctl</code></td>
+    <td>[<code class="Fl">--json</code>] [<code class="Fl">-c</code>]
+      [<code class="Fl">--resume</code> [=<var class="Ar">id</var>]]
+      [<code class="Fl">--attach</code> [=<var class="Ar">id</var>]]
+      [<code class="Fl">--review</code>] [<code class="Fl">--no-session</code>]
+      [<code class="Fl">--raw</code>] [<code class="Fl">--bare</code>]
+      [<code class="Fl">--provider</code> <var class="Ar">name</var>]
+      [<code class="Fl">--model</code> <var class="Ar">id</var>]
+      [<code class="Fl">--effort</code> <var class="Ar">level</var>]
+      [<code class="Fl">--preset</code> <var class="Ar">name</var>]</td>
+  </tr>
+</table>
+<br/>
+<table class="Nm">
+  <tr>
+    <td><code class="Nm">agentctl</code></td>
+    <td><code class="Cm">do</code> [<code class="Fl">--json</code>]
+      [<code class="Fl">-c</code>] [<code class="Fl">--resume</code>
+      [=<var class="Ar">id</var>]] [<code class="Fl">--no-session</code>]
+      [<code class="Fl">--raw</code>] [<code class="Fl">--bare</code>]
+      [<code class="Fl">--provider</code> <var class="Ar">name</var>]
+      [<code class="Fl">--model</code> <var class="Ar">id</var>]
+      [<code class="Fl">--effort</code> <var class="Ar">level</var>]
+      [<code class="Fl">--preset</code> <var class="Ar">name</var>]
+      [<var class="Ar">prompt ...</var>]</td>
+  </tr>
+</table>
+<br/>
+<table class="Nm">
+  <tr>
+    <td><code class="Nm">agentctl</code></td>
+    <td><var class="Ar">daemon</var> <code class="Cm">list</code> |
+      <code class="Cm">status</code> | <code class="Cm">start</code> |
+      <code class="Cm">stop</code> [<var class="Ar">directory</var>]</td>
+  </tr>
+</table>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="DESCRIPTION"><a class="permalink" href="#DESCRIPTION">DESCRIPTION</a></h1>
+<p class="Pp"><code class="Nm">agentctl</code> is the command-line client for
+    <a class="Xr" href="agentd.1.html">agentd(1)</a>. It connects to the closest
+    daemon owning the current working directory over a Unix domain socket,
+    starting a daemon at the Git repository root (or at the current directory
+    outside Git) when none owns the directory.</p>
+<p class="Pp">With no arguments <code class="Nm">agentctl</code> runs an
+    interactive, line-oriented read-eval-print loop. <code class="Cm">agentctl
+    do</code> runs a single prompt to completion and exits; options may appear
+    before or after <code class="Cm">do</code>. Positional prompt arguments and
+    <code class="Fl">--json</code> also imply one-shot mode. Piped or redirected
+    input is appended after positional arguments as context; when there are no
+    arguments, that input becomes the prompt.</p>
+<p class="Pp">All output is strictly line-oriented: complete plain-text lines
+    with no cursor movement or raw terminal mode. One-shot and
+    <code class="Fl">--json</code> output never contains escape sequences. Only
+    the interactive REPL may emit SGR color attributes and the completion bell,
+    controlled by the <code class="Cm">ui.color</code> ( auto by default,
+    always, or never) and <code class="Cm">ui.bell</code> settings. With
+    <code class="Cm">auto</code>, the environment decides: NO_COLOR, CLICOLOR=0,
+    and <code class="Ev">TERM</code>=dumb disable color, CLICOLOR_FORCE and
+    FORCE_COLOR enable it even off a terminal, and otherwise color is only used
+    when the output is a terminal. The REPL reads complete lines with a plain
+    &#x2018;<code class="Li">&gt;</code>&#x2019; prompt and never enters raw
+    mode. The final assistant message goes to standard output; the provider
+    banner, usage statistics, queue notices, errors, and resume hints go to
+    standard error. Model output is printed as written (bold cyan when color is
+    enabled); tool calls appear as &#x2018;<code class="Li">[tool]
+    argument-summary</code>&#x2019; lines and tool results as tab-prefixed
+    output rows (dimmed when color is enabled).</p>
+<p class="Pp">In <code class="Fl">--json</code> mode, standard output is a JSONL
+    stream framed by two records: a leading
+    &#x2018;<code class="Li">type=session</code>&#x2019; record carrying the
+    session header fields without a timestamp (with <code class="Cm">id</code>
+    <span class="No">omitted when recording is disabled</span>), the records the
+    run appends as they are written, and a closing
+    &#x2018;<code class="Li">type=result</code>&#x2019; record carrying
+    <code class="Cm">outcome</code> (<code class="Cm">complete</code>,
+    <code class="Cm">error</code>, <code class="Cm">interrupted</code>,
+    <span class="No">or</span> <code class="Cm">max_turns</code>),
+    <code class="Cm">text</code>, <code class="Cm">error</code>,
+    <code class="Cm">turns</code>, <code class="Cm">elapsed_ms</code>,
+    <code class="Cm">context_tokens</code>, <code class="Cm">cost</code>,
+    <code class="Cm">session_id</code>, and <code class="Cm">run_id</code>,
+    which is usable with <code class="Fl">--attach</code>
+    <var class="Ar">id</var> to revisit the run's journal. Errors and warnings
+    go to standard error in both modes.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="OPTIONS"><a class="permalink" href="#OPTIONS">OPTIONS</a></h1>
+<dl class="Bl-tag">
+  <dt id="json"><a class="permalink" href="#json"><code class="Fl">--json</code></a></dt>
+  <dd>Run one-shot (as with <code class="Cm">do</code>) and write a JSONL stream
+      to standard output: a session record, conversation records as they are
+      written, and a closing result record.</dd>
+  <dt id="c"><a class="permalink" href="#c"><code class="Fl">-c</code></a>,
+    <code class="Fl">--continue</code></dt>
+  <dd>Resume the most recent session for the current directory.</dd>
+  <dt id="resume"><a class="permalink" href="#resume"><code class="Fl">--resume</code></a>
+    [=<var class="Ar">id</var>]</dt>
+  <dd>Resume a session by <var class="Ar">id</var> or unique prefix. Without an
+      id, list the sessions recorded for this directory. Resuming without a
+      prompt continues where the session stopped.</dd>
+  <dt id="attach"><a class="permalink" href="#attach"><code class="Fl">--attach</code></a>
+    [=<var class="Ar">id</var>]</dt>
+  <dd>Follow a run already executing in the daemon instead of starting a new
+      one. With an id, attach to that run; without one, attach to the newest
+      running run for this directory, or to a queued run when nothing is
+      executing.</dd>
+  <dt id="review"><a class="permalink" href="#review"><code class="Fl">--review</code></a></dt>
+  <dd>When attaching, replay the run's buffered journal from the beginning
+      instead of only its unseen output.</dd>
+  <dt id="no-session"><a class="permalink" href="#no-session"><code class="Fl">--no-session</code></a></dt>
+  <dd>Do not record this conversation.</dd>
+  <dt id="raw"><a class="permalink" href="#raw"><code class="Fl">--raw</code></a></dt>
+  <dd>Send only the prompt: no system prompt, context, or tools.</dd>
+  <dt id="bare"><a class="permalink" href="#bare"><code class="Fl">--bare</code></a></dt>
+  <dd>Keep the base prompt, environment, and tools, but omit
+      <span class="Pa">AGENTS.md</span> and skills.</dd>
+  <dt id="provider"><a class="permalink" href="#provider"><code class="Fl">--provider</code></a>
+    <var class="Ar">name</var></dt>
+  <dd>Select the provider for this run.</dd>
+  <dt id="model"><a class="permalink" href="#model"><code class="Fl">--model</code></a>
+    <var class="Ar">id</var></dt>
+  <dd>Select the model for this run. When omitted or set to
+      <code class="Cm">auto</code>, infer one from the provider's
+      <span class="Pa">/models</span> listing.</dd>
+  <dt id="effort"><a class="permalink" href="#effort"><code class="Fl">--effort</code></a>
+    <var class="Ar">level</var></dt>
+  <dd>Select reasoning effort for this run.</dd>
+  <dt id="preset"><a class="permalink" href="#preset"><code class="Fl">--preset</code></a>
+    <var class="Ar">name</var></dt>
+  <dd>Apply a named preset; explicit flags still win. A first positional
+      argument naming a preset is treated as <code class="Fl">--preset</code>;
+      with <code class="Cm">do</code>, this is the first argument after
+      <code class="Cm">do</code>.</dd>
+  <dt id="h"><a class="permalink" href="#h"><code class="Fl">-h</code></a>,
+    <code class="Fl">--help</code></dt>
+  <dd>Show command help.</dd>
+  <dt id="v"><a class="permalink" href="#v"><code class="Fl">-v</code></a>,
+    <code class="Fl">--version</code></dt>
+  <dd>Show the version.</dd>
+</dl>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="RUNS,_QUEUEING,_AND_RE-ATTACHMENT"><a class="permalink" href="#RUNS,_QUEUEING,_AND_RE-ATTACHMENT">RUNS,
+  QUEUEING, AND RE-ATTACHMENT</a></h1>
+<p class="Pp">A prompt becomes a run owned by the daemon, identified by a run
+    id. The run continues in the daemon even if the client disconnects, and its
+    events and final result are kept in a daemon-side journal so the client can
+    attach, detach, and re-attach without losing output.</p>
+<p class="Pp">Runs for the same working directory execute one at a time in
+    submission order. A prompt submitted while another run is active for that
+    directory waits in the queue and reports its position on standard error.
+    Cancelling a queued run removes it from the queue without executing it. The
+    daemon never formats output for the user; every rendered byte is produced by
+    <code class="Nm">agentctl</code>.</p>
+<p class="Pp">Sending <code class="Dv">SIGINT</code> or
+    <code class="Dv">SIGTERM</code> to <code class="Nm">agentctl</code> cancels
+    the run instead of discarding it: completed work is saved and the session
+    stays resumable. The exit status is 130 for a cancelled run. If the
+    connection to the daemon is lost before the run finishes,
+    <code class="Nm">agentctl</code> reconnects and re-attaches automatically;
+    the re-attach hint on standard error shows the explicit command.</p>
+<p class="Pp" id="run_id">In <code class="Fl">--json</code> mode, the closing
+    result record includes the
+    <a class="permalink" href="#run_id"><b class="Sy">run_id</b></a>, so a
+    finished or detached run can be revisited with
+    <code class="Fl">--attach</code> <var class="Ar">id</var>
+    <code class="Fl">--review</code>.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="COMMANDS"><a class="permalink" href="#COMMANDS">COMMANDS</a></h1>
+<section class="Ss">
+<h2 class="Ss" id="One-shot_command"><a class="permalink" href="#One-shot_command">One-shot
+  command</a></h2>
+<dl class="Bl-tag">
+  <dt id="do"><a class="permalink" href="#do"><code class="Cm">do</code></a>
+    [<var class="Ar">prompt ...</var>]</dt>
+  <dd>Run a single prompt to completion and exit. The final assistant message
+      goes to standard output; the provider banner, usage statistics, errors,
+      and resume hints go to standard error. With no positional prompt, standard
+      input is read when piped or redirected. Options may be placed before or
+      after <code class="Cm">do</code>.</dd>
+</dl>
+</section>
+<section class="Ss">
+<h2 class="Ss" id="Daemon_commands"><a class="permalink" href="#Daemon_commands">Daemon
+  commands</a></h2>
+<dl class="Bl-tag">
+  <dt id="daemon"><a class="permalink" href="#daemon"><code class="Cm">daemon
+    list</code></a></dt>
+  <dd>List running daemons and their sockets.</dd>
+  <dt id="daemon~2"><a class="permalink" href="#daemon~2"><code class="Cm">daemon
+    status</code></a> [<var class="Ar">directory</var>]</dt>
+  <dd>Show the daemon owning <var class="Ar">directory</var> (default: current
+      directory).</dd>
+  <dt id="daemon~3"><a class="permalink" href="#daemon~3"><code class="Cm">daemon
+    start</code></a> [<var class="Ar">directory</var>]</dt>
+  <dd>Start a daemon for <var class="Ar">directory</var>'s Git root (or the
+      directory itself) and wait for it to claim the root.</dd>
+  <dt id="daemon~4"><a class="permalink" href="#daemon~4"><code class="Cm">daemon
+    stop</code></a> [<var class="Ar">directory</var>]</dt>
+  <dd>Ask the daemon owning <var class="Ar">directory</var> to shut down.</dd>
+</dl>
+</section>
+<section class="Ss">
+<h2 class="Ss" id="REPL_commands"><a class="permalink" href="#REPL_commands">REPL
+  commands</a></h2>
+<dl class="Bl-tag">
+  <dt id="/new"><a class="permalink" href="#/new"><code class="Cm">/new</code></a>
+    [preset]</dt>
+  <dd>Start a fresh conversation, optionally with a preset.</dd>
+  <dt id="/resume"><a class="permalink" href="#/resume"><code class="Cm">/resume</code></a>
+    [id]</dt>
+  <dd>List sessions or resume one by id or prefix.</dd>
+  <dt id="/provider"><a class="permalink" href="#/provider"><code class="Cm">/provider</code></a>
+    [id]</dt>
+  <dd>List providers or switch provider.</dd>
+  <dt id="/model"><a class="permalink" href="#/model"><code class="Cm">/model</code></a>
+    [id]</dt>
+  <dd>Show or set the model.</dd>
+  <dt id="/effort"><a class="permalink" href="#/effort"><code class="Cm">/effort</code></a>
+    [level]</dt>
+  <dd>Show or set reasoning effort; <code class="Cm">none</code> clears it.</dd>
+  <dt id="/preset"><a class="permalink" href="#/preset"><code class="Cm">/preset</code></a>
+    [name]</dt>
+  <dd>List or apply a preset.</dd>
+  <dt id="/compact"><a class="permalink" href="#/compact"><code class="Cm">/compact</code></a>
+    [focus]</dt>
+  <dd>Summarize older context, optionally emphasizing a focus.</dd>
+  <dt id="/tasks"><a class="permalink" href="#/tasks"><code class="Cm">/tasks</code></a>
+    [<var class="Ar">kill id ...</var> | <var class="Ar">kill all</var>]</dt>
+  <dd>List or stop background tasks.</dd>
+  <dt id="/session"><a class="permalink" href="#/session"><code class="Cm">/session</code></a></dt>
+  <dd>Show the current session's selection and cost.</dd>
+  <dt id="/config"><a class="permalink" href="#/config"><code class="Cm">/config</code></a>
+    [key]</dt>
+  <dd>Show resolved settings or one setting.</dd>
+  <dt id="/help"><a class="permalink" href="#/help"><code class="Cm">/help</code></a></dt>
+  <dd>List commands.</dd>
+  <dt id="/quit"><a class="permalink" href="#/quit"><code class="Cm">/quit</code></a></dt>
+  <dd>Exit.</dd>
+</dl>
+<p class="Pp">At the interactive prompt, <code class="Dv">SIGINT</code> redraws
+    the prompt; during a run it sends a cancel request while keeping the session
+    open.</p>
+</section>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="PROJECT_CONTEXT"><a class="permalink" href="#PROJECT_CONTEXT">PROJECT
+  CONTEXT</a></h1>
+<p class="Pp">Unless <code class="Fl">--raw</code> is used, the model receives
+    the base system prompt (plus configured additions), an Environment section
+    (working directory, home, OS, shell, model, Git root, available command-line
+    tools), discovered <span class="Pa">AGENTS.md</span> instructions and skill
+    descriptions, and the tools.</p>
+<p class="Pp"><span class="Pa">AGENTS.md</span> loads from
+    <span class="Pa">~/.config/agentd/AGENTS.md</span> first, then from the Git
+    repository root down to the current directory (outside Git, only
+    <span class="Pa">./AGENTS.md</span>). Skills are discovered at
+    <span class="Pa">&lt;dir&gt;/.agents/skills/&lt;name&gt;/SKILL.md</span>
+    from the current directory up to the repository root, then
+    <span class="Pa">~/.config/agentd/skills/</span>, then
+    <span class="Pa">~/.agents/skills/</span>; nearer directories shadow wider
+    ones, and only the YAML <code class="Cm">name</code> and
+    <code class="Cm">description</code> front matter fields are shown to the
+    model.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="TOOLS_AND_BACKGROUND_TASKS"><a class="permalink" href="#TOOLS_AND_BACKGROUND_TASKS">TOOLS
+  AND BACKGROUND TASKS</a></h1>
+<p class="Pp">The model can call <code class="Cm">read</code>,
+    <code class="Cm">edit</code>, <code class="Cm">write</code>,
+    <code class="Cm">bash</code>, and <code class="Cm">task_wait</code>. File
+    tools resolve relative paths against the session directory; when another
+    daemon owns the target path, the serving daemon forwards the call to that
+    daemon. <code class="Cm">write</code> and <code class="Cm">edit</code>
+    report the change as a unified diff produced by
+    diff(1); without it the summary line is
+    returned without hunks, and the edit still happens.</p>
+<p class="Pp"><code class="Cm">bash</code> runs commands in the session
+    directory with combined standard output and error. A command that outlives
+    its timeout detaches into a background task rather than being killed; use
+    <code class="Cm">task_wait</code> to collect its output or kill it.
+    Background tasks started in a session are visible with
+    <code class="Cm">/tasks</code> and are bound to that session. See the
+    SANDBOX section of <a class="Xr" href="agentd.1.html">agentd(1)</a> for the
+    setting that confines tool writes to the session directory.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="HOOKS"><a class="permalink" href="#HOOKS">HOOKS</a></h1>
+<p class="Pp">Like Git hooks, <code class="Nm">agentctl</code> runs executable
+    files named after lifecycle events. Hooks are optional: only executable
+    regular files are considered, and a non-executable file with the hook name
+    is ignored. Global hooks in
+    <span class="Pa">$XDG_CONFIG_HOME/agentd/hooks/&lt;name&gt;</span> run
+    first, then project hooks in
+    <span class="Pa">.agentd/hooks/&lt;name&gt;</span> from the Git repository
+    root down to the session working directory (outside Git, only the working
+    directory).</p>
+<dl class="Bl-tag">
+  <dt id="before-prompt"><a class="permalink" href="#before-prompt"><code class="Cm">before-prompt</code></a></dt>
+  <dd>Before a user prompt enters the model loop. A nonzero exit aborts the run
+      with the hook's message and nothing is recorded.</dd>
+  <dt id="after-prompt"><a class="permalink" href="#after-prompt"><code class="Cm">after-prompt</code></a></dt>
+  <dd>After a run finishes (<code class="Cm">complete</code>,
+      <code class="Cm">error</code>, <code class="Cm">interrupted</code>,
+      <span class="No">or</span> <code class="Cm">max_turns</code>). Its exit
+      status is ignored; useful for notifications.</dd>
+  <dt id="before-tool"><a class="permalink" href="#before-tool"><code class="Cm">before-tool</code></a></dt>
+  <dd>Before the model's tool call runs. A nonzero exit blocks the call and
+      returns the failure message to the model.</dd>
+  <dt id="after-tool"><a class="permalink" href="#after-tool"><code class="Cm">after-tool</code></a></dt>
+  <dd>After a tool call ran successfully. Its exit status is ignored; useful for
+      auditing or notifications.</dd>
+</dl>
+<p class="Pp">Each hook receives the hook name, session id (empty when
+    unrecorded), and session working directory as <var class="Va">argv[1]</var>,
+    <var class="Va">argv[2]</var>, and <var class="Va">argv[3]</var>; one line
+    of JSON on standard input with <code class="Cm">hook</code>,
+    <code class="Cm">cwd</code>, <code class="Cm">session_id</code>,
+    <code class="Cm">provider</code>, <code class="Cm">model</code>,
+    <code class="Cm">effort</code>, and <code class="Cm">preset</code>, plus
+    event fields: <code class="Cm">prompt</code> and
+    <code class="Cm">resumed</code> for <code class="Cm">before-prompt</code>;
+    <code class="Cm">outcome</code>, <code class="Cm">text</code>,
+    <code class="Cm">error</code>, <code class="Cm">turns</code>,
+    <code class="Cm">elapsed_ms</code>, <code class="Cm">cost</code>,
+    <code class="Cm">usage</code>, and <code class="Cm">context_tokens</code>
+    for <code class="Cm">after-prompt</code>; and <code class="Cm">tool</code>
+    (call_id, tool_name, <span class="No">parsed</span>
+    <code class="Cm">arguments</code>) for tool hooks, plus
+    <code class="Cm">output</code> for <code class="Cm">after-tool</code>. The
+    environment also carries <code class="Ev">AGENTD_HOOK</code>,
+    <code class="Ev">AGENTD_CWD</code>,
+    <code class="Ev">AGENTD_SESSION_ID</code>,
+    <code class="Ev">AGENTD_PROVIDER</code>,
+    <code class="Ev">AGENTD_MODEL</code>, <code class="Ev">AGENTD_EFFORT</code>,
+    <code class="Ev">AGENTD_PRESET</code>,
+    <code class="Ev">AGENTD_OUTCOME</code> for
+    <code class="Cm">after-prompt</code>, and
+    <code class="Ev">AGENTD_TOOL</code> for tool hooks; the daemon's environment
+    is inherited otherwise.</p>
+<p class="Pp">Hooks run in the session working directory and each gets
+    <code class="Cm">hooks.timeout</code> (default 30 seconds); a timed-out
+    hook's process group is killed. <code class="Cm">before-*</code> hooks stop
+    at the first failing hook; <code class="Cm">after-*</code> hooks all run.
+    <code class="Cm">no_hooks</code> (<code class="Ev">AGENTD_NO_HOOKS=1</code>)
+    disables hooks entirely.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="ENVIRONMENT"><a class="permalink" href="#ENVIRONMENT">ENVIRONMENT</a></h1>
+<dl class="Bl-tag">
+  <dt id="XDG_CONFIG_HOME"><a class="permalink" href="#XDG_CONFIG_HOME"><code class="Ev">XDG_CONFIG_HOME</code></a>,
+    <code class="Ev">XDG_STATE_HOME</code>,
+    <code class="Ev">XDG_RUNTIME_DIR</code></dt>
+  <dd>Locate configuration, sessions, and the daemon registry and sockets.</dd>
+  <dt id="AGENTD_BIN"><a class="permalink" href="#AGENTD_BIN"><code class="Ev">AGENTD_BIN</code></a></dt>
+  <dd>Path to the <code class="Nm">agentd</code> binary used when starting a
+      daemon.</dd>
+  <dt id="AGENTD_"><a class="permalink" href="#AGENTD_"><code class="Ev">AGENTD_</code></a><var class="Ar">SETTING</var></dt>
+  <dd>Configuration overrides such as <code class="Ev">AGENTD_PROVIDER</code>,
+      <code class="Ev">AGENTD_MODEL</code>,
+      <code class="Ev">AGENTD_EFFORT</code>,
+      <code class="Ev">AGENTD_NO_HOOKS</code>, and
+      <code class="Ev">AGENTD_SANDBOX</code>; see the configuration
+      documentation for the full list.</dd>
+  <dt id="OPENAI_API_KEY"><a class="permalink" href="#OPENAI_API_KEY"><code class="Ev">OPENAI_API_KEY</code></a>,
+    <code class="Ev">ANTHROPIC_API_KEY</code>, <code class="Ev">...</code></dt>
+  <dd>Provider credentials, resolved by the daemon process.</dd>
+</dl>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="FILES"><a class="permalink" href="#FILES">FILES</a></h1>
+<dl class="Bl-tag">
+  <dt><span class="Pa">~/.config/agentd/config.json</span></dt>
+  <dd>Optional configuration file.</dd>
+  <dt><span class="Pa">~/.config/agentd/hooks/</span></dt>
+  <dd>Global executable lifecycle hooks.</dd>
+  <dt><span class="Pa">.agentd/hooks/</span></dt>
+  <dd>Project executable lifecycle hooks.</dd>
+  <dt><span class="Pa">~/.local/state/agentd/sessions/</span></dt>
+  <dd>Recorded sessions as JSONL, grouped by encoded working directory.</dd>
+  <dt><span class="Pa">$XDG_RUNTIME_DIR/agentd/</span></dt>
+  <dd>Daemon registry entries and Unix sockets.</dd>
+</dl>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="EXIT_STATUS"><a class="permalink" href="#EXIT_STATUS">EXIT
+  STATUS</a></h1>
+<p class="Pp"><code class="Nm">agentctl</code> exits 0 when a run completes
+    (outcome &#x201C;complete&#x201D;), 130 when a run is interrupted or
+    cancelled, and 1 on any other error or incomplete outcome. It exits 2 on
+    command-line usage errors.</p>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="EXAMPLES"><a class="permalink" href="#EXAMPLES">EXAMPLES</a></h1>
+<p class="Pp">Run a one-shot prompt:</p>
+<div class="Bd Pp Bd-indent Li">
+<pre>agentctl do &quot;fix the failing test&quot;</pre>
+</div>
+<p class="Pp">Review piped changes:</p>
+<div class="Bd Pp Bd-indent Li">
+<pre>git diff | agentctl do &quot;review these changes&quot;</pre>
+</div>
+<p class="Pp">Start a run, detach, and review it later from another shell:</p>
+<div class="Bd Pp Bd-indent Li">
+<pre>agentctl do --json &quot;update the documentation&quot;
+agentctl --attach=run-id --review</pre>
+</div>
+<p class="Pp">Queue a second prompt behind the active run for this
+  directory:</p>
+<div class="Bd Pp Bd-indent Li">
+<pre>agentctl do &quot;run the test suite&quot;
+agentctl do -c &quot;then update the changelog&quot;</pre>
+</div>
+<p class="Pp">Notify yourself when a run completes by installing an executable
+    <span class="Pa">after-prompt</span> hook as
+    <span class="Pa">~/.config/agentd/hooks/after-prompt</span> (or under the
+    project, at <span class="Pa">.agentd/hooks/after-prompt</span>). The hook
+    reads the run's JSON payload on standard input, where
+    &#x201C;outcome&#x201D;, &#x201C;text&#x201D;, and &#x201C;error&#x201D;
+    describe the result, and <code class="Ev">AGENTD_OUTCOME</code> and
+    <code class="Ev">AGENTD_CWD</code> are also set in its environment:</p>
+<div class="Bd Pp Bd-indent Li">
+<pre>#!/bin/sh
+[ &quot;$AGENTD_OUTCOME&quot; = complete ] || exit 0
+printf 'agentd run finished in %s\n' &quot;$AGENTD_CWD&quot; |
+    mail -s &quot;agentd: $AGENTD_OUTCOME&quot; you@example.com</pre>
+</div>
+</section>
+<section class="Sh">
+<h1 class="Sh" id="SEE_ALSO"><a class="permalink" href="#SEE_ALSO">SEE
+  ALSO</a></h1>
+<p class="Pp"><a class="Xr" href="agentd.1.html">agentd(1)</a></p>
+<p class="Pp">The <span class="Pa">docs/philosophy.md</span> file shipped with
+    the source describes the design choices behind
+    <code class="Nm">agentctl</code>.</p>
+</section>
+</div>
+<table class="foot">
+  <tr>
+    <td class="foot-date">December 24, 2026</td>
+    <td class="foot-os">Debian</td>
+  </tr>
+</table>
+<hr>
+<p><small><a href="../index.html">agentd</a> &middot; generated from docs/man/agentctl.1 by scripts/build-site.sh &middot; <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a></small></p>
+</body>
+</html>

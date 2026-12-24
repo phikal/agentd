@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd demos: the mail front end</title>
+</head>
+<body>
+
+<h1>Mail front end</h1>
+
+<p>
+<a href="../index.html">agentd</a> |
+<a href="../docs.html">documentation</a> |
+<a href="index.html">demos</a> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</p>
+
+<hr>
+
+<p>
+<tt>etc/mail/agentd-mail</tt> is a worked example of composing agentd as a Unix tool: it
+connects an agent to an ordinary email account. Mail sent to the agent's address becomes a
+prompt, the final answer is mailed back with <tt>In-Reply-To</tt> and <tt>References</tt>
+headers so an ordinary mail client shows the exchange as one thread, and each thread is one
+agentd session, so a reply continues the same conversation. Nothing in the core is
+email-aware: it drives <tt>agentctl do --json</tt> and <tt>--resume</tt>.
+</p>
+
+<pre>
+mail client --SMTP--&gt; mailbox --IMAP--&gt; agentd-mail
+                                            |
+                       agentctl do --json   +--&gt; agentd --&gt; provider
+                                            |
+                                            +--SMTP--&gt; threaded reply
+                                                        (Re: subject, In-Reply-To,
+                                                         References)
+</pre>
+
+<h2>Setup</h2>
+
+<pre>
+    install -Dm755 etc/mail/agentd-mail ~/.local/bin/agentd-mail
+    cp etc/mail/agentd-mail.env.example ~/.config/agentd/mail.env
+    chmod 600 ~/.config/agentd/mail.env
+    $EDITOR ~/.config/agentd/mail.env
+
+    mkdir -p ~/agentd-mail
+    cp etc/mail/AGENTS.md ~/agentd-mail/AGENTS.md
+
+    set -a; . ~/.config/agentd/mail.env; set +a
+    agentd-mail --once --dry-run --verbose
+</pre>
+
+<p>
+<tt>AGENTD_MAIL_ADDRESS</tt>, <tt>AGENTD_MAIL_IMAP_HOST</tt>, and a password are required;
+the rest have defaults. Provider credentials are read by the daemon as usual, so export
+them where the poller runs. The script is Python 3 with the standard library only
+(<tt>imaplib</tt>, <tt>smtplib</tt>, <tt>email</tt>); agentd itself and its dependencies are
+unchanged.
+</p>
+
+<h2>A dry run against a fake mail server</h2>
+
+<p>
+This is the poller answering one message from <tt>bob@example.com</tt> with
+<tt>--dry-run</tt>, so the reply was printed instead of sent and the message left unseen.
+The reply is on stdout and the <tt>agentd-mail:</tt> lines are <tt>--verbose</tt> output on
+stderr:
+</p>
+
+<pre>
+$ agentd-mail --once --dry-run --verbose
+--- reply to bob@example.com (dry run) ---
+From: agentd &lt;agent@example.com&gt;
+To: Bob &lt;bob@example.com&gt;
+Subject: Re: Quick question
+Date: Thu, 24 Dec 2026 18:33:14 +0100
+Message-ID: &lt;179813359468.519030.1022234805939170236@example.com&gt;
+In-Reply-To: &lt;a@example.com&gt;
+References: &lt;a@example.com&gt;
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+4 is the answer to 2+2.
+
+agentd-mail: 1 unseen message(s) in INBOX
+agentd-mail: mail from bob@example.com in thread &lt;a@example.com&gt; (session new)
+agentd-mail: running: agentctl do --json --provider mock
+agentd-mail: replied to bob@example.com (new session a02c0897-d18b-4e62-89d7-e165612a1c1f)
+</pre>
+
+<p>A follow-up to that thread resumes the session with <tt>--resume</tt>, so the model sees
+the earlier exchange, and the reply extends the <tt>References</tt> chain.</p>
+
+<h2>The files</h2>
+
+<ul>
+<li><a href="https://github.com/phikal/agentd/blob/master/etc/mail/agentd-mail">etc/mail/agentd-mail</a>
+    -- the poller (Python 3, standard library only).</li>
+<li><a href="https://github.com/phikal/agentd/blob/master/etc/mail/agentd-mail.env.example">etc/mail/agentd-mail.env.example</a>
+    -- commented configuration template.</li>
+<li><a href="https://github.com/phikal/agentd/blob/master/etc/mail/agentd-mail.service">etc/mail/agentd-mail.service</a>
+    -- systemd user service.</li>
+<li><a href="https://github.com/phikal/agentd/blob/master/etc/mail/AGENTS.md">etc/mail/AGENTS.md</a>
+    -- reply etiquette for the mailbox's agent.</li>
+<li><a href="https://github.com/phikal/agentd/blob/master/etc/mail/test_mail.py">etc/mail/test_mail.py</a>
+    -- end-to-end test with fake IMAP and SMTP servers.</li>
+<li><a href="https://github.com/phikal/agentd/blob/master/etc/mail/README.md">etc/mail/README.md</a>
+    -- setup, the full configuration table, and security notes.</li>
+</ul>
+
+<h2>The end-to-end test</h2>
+
+<p>
+<tt>python3 etc/mail/test_mail.py</tt> runs the poller against a fake IMAP and SMTP server
+with the real <tt>agentctl</tt> and the scripted mock provider, and checks threading,
+session reuse, the filters, and <tt>--dry-run</tt>. It prints:
+</p>
+
+<pre>
+ok: one reply sent for the first message
+ok: reply is from the agent address
+ok: reply goes back to the sender
+ok: subject is prefixed with Re:
+ok: reply sets In-Reply-To to the incoming Message-ID
+ok: reply References starts the chain
+ok: reply body is the agent's answer
+ok: handled message is marked seen
+ok: thread is keyed by its root Message-ID
+ok: answered message id is recorded
+ok: one reply sent for the follow-up
+ok: follow-up reply answers the follow-up message
+ok: follow-up reply extends the References chain
+ok: follow-up resumed the same mock session
+ok: thread still maps to the original session
+ok: one agentd session file was created for both messages
+ok: no replies for disallowed, self-sent, or automated mail
+ok: ignored mail is marked seen
+ok: disallowed sender is reported
+ok: dry run sends nothing
+ok: dry run prints the reply
+ok: dry run prints the agent's answer
+ok: dry run leaves the message unseen
+ok: dry run does not record the message as answered
+ok: each poll logs in once (got 4)
+all mail example checks passed
+</pre>
+
+<h2>Security and limits</h2>
+
+<p>
+Treat the mailbox as a remote control for the directory in <tt>AGENTD_MAIL_DIR</tt>: set
+<tt>AGENTD_MAIL_ALLOW</tt> to the senders you trust (the default <tt>*</tt> accepts
+everyone), point <tt>AGENTD_MAIL_DIR</tt> at a dedicated directory rather than your home, use
+an app password stored in a <tt>chmod 600</tt> file, and keep <tt>max_turns</tt> and the
+sandbox in mind for unattended runs. <tt>From</tt> addresses are not authenticated, so the
+allowlist is only as good as your mail server's own filtering. Replies are plain text;
+attachments and HTML are ignored, and delivery is at-least-once.
+</p>
+
+<p>
+The full configuration table, the message-handling walkthrough, and the security notes are
+in <a href="https://github.com/phikal/agentd/blob/master/etc/mail/README.md">etc/mail/README.md</a>.
+</p>
+
+<hr>
+
+<p>
+<a href="hooks.html">previous: hooks</a> &middot;
+<a href="index.html">all demos</a> &middot;
+<a href="../index.html">home</a>
+</p>
+
+<p><small>
+<a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot;
+<a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a>
+</small></p>
+
+</body>
+</html>

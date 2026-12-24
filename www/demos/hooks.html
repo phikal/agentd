@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd demos: hooks</title>
+</head>
+<body>
+
+<h1>Hooks</h1>
+
+<p>
+<a href="../index.html">agentd</a> |
+<a href="../docs.html">documentation</a> |
+<a href="index.html">demos</a> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</p>
+
+<hr>
+
+<p>
+Hooks are executable files named after lifecycle events, found in
+<tt>~/.config/agentd/hooks/&lt;name&gt;</tt> and <tt>.agentd/hooks/&lt;name&gt;</tt>. They
+read one line of JSON on stdin and get the hook name, session id, and working directory as
+<tt>argv[1]</tt>, <tt>argv[2]</tt>, and <tt>argv[3]</tt>; a nonzero exit from a
+<tt>before-*</tt> hook blocks the prompt or tool call.
+</p>
+
+<h2>Two project hooks</h2>
+
+<p><tt>.agentd/hooks/before-prompt</tt> -- logs the payload and refuses prompts that deploy
+to production:</p>
+
+<pre>
+#!/bin/sh
+# before-prompt: argv[1]=hook argv[2]=session id argv[3]=cwd, JSON payload on stdin.
+payload=$(cat)
+echo "before-prompt: $payload" &gt;&gt; hooks.log
+case "$payload" in
+  *deploy*production*)
+    echo "blocked: prompts that deploy to production need a human" &gt;&amp;2
+    exit 1 ;;
+esac
+exit 0
+</pre>
+
+<p><tt>.agentd/hooks/after-prompt</tt> -- notified when a run finishes:</p>
+
+<pre>
+#!/bin/sh
+# after-prompt: notify yourself when a run finishes.
+echo "after-prompt: outcome=$AGENTD_OUTCOME session=$AGENTD_SESSION_ID" &gt;&gt; hooks.log
+exit 0
+</pre>
+
+<h2>The run</h2>
+
+<pre>
+$ agentctl do --provider mock "deploy the service to production"
+agentctl: before-prompt hook failed: blocked: prompts that deploy to production need a human
+usage: turns 0 | 0.0s
+re-attach with: agentctl --attach=03e40d29-88a8-4a18-a7f4-5e194b16b84e
+(exit 1)
+
+$ agentctl do --provider mock "record the changelog entry"
+agentctl: mock | mock
+session b1c56a85-3f2f-4d65-b1e7-afb5910f2e43
+The changelog entry is recorded under Unreleased.
+usage: in 800 | cached 0 | out 14 | cost $0.0003 | turns 1 | 0.0s
+resume with: agentctl do --resume=b1c56a85-3f2f-4d65-b1e7-afb5910f2e43
+re-attach with: agentctl --attach=27da8a0f-013e-4275-912a-85b1f7dd587e
+
+$ cat hooks.log
+before-prompt: {"hook":"before-prompt","cwd":"/home/me/project","provider":"mock","model":"mock","prompt":"deploy the service to production","resumed":false}
+before-prompt: {"hook":"before-prompt","cwd":"/home/me/project","provider":"mock","model":"mock","prompt":"record the changelog entry","resumed":false}
+after-prompt: outcome=complete session=b1c56a85-3f2f-4d65-b1e7-afb5910f2e43
+</pre>
+
+<h2>What to notice</h2>
+
+<ul>
+<li>The blocked prompt exited 1 with the hook's message and nothing was recorded: no
+    session id appears in the first <tt>before-prompt</tt> payload, and no
+    <tt>after-prompt</tt> ran for it.</li>
+<li>The second prompt went through, ran one turn, and its <tt>after-prompt</tt> hook saw
+    <tt>AGENTD_OUTCOME=complete</tt> and the session id in its environment.</li>
+<li>The payload carries the run's selection (<tt>provider</tt>, <tt>model</tt>,
+    <tt>effort</tt>, <tt>preset</tt>) next to the event fields, so a hook can route or veto
+    by model as well as by text.</li>
+</ul>
+
+<p>
+The four hooks are <tt>before-prompt</tt>, <tt>after-prompt</tt>, <tt>before-tool</tt>,
+and <tt>after-tool</tt>. Global hooks run before project hooks, and project hooks run from
+the Git repository root down to the session working directory. A <tt>before-tool</tt> hook
+that exits nonzero blocks the tool call and returns its message to the model; <tt>after-*</tt>
+hooks all run and their exit status is ignored. Each hook gets <tt>hooks.timeout</tt> (30
+seconds by default, process group killed on expiry), and <tt>AGENTD_NO_HOOKS=1</tt> turns
+them off.
+</p>
+
+<p>
+The <a href="../man/agentctl.1.html#HOOKS">HOOKS section of agentctl(1)</a> lists every
+field and environment variable.
+</p>
+
+<hr>
+
+<p>
+<a href="tasks.html">previous: tools and background tasks</a> &middot;
+<a href="mail.html">next: the mail front end</a> &middot;
+<a href="index.html">all demos</a> &middot;
+<a href="../index.html">home</a>
+</p>
+
+<p><small>
+<a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot;
+<a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a>
+</small></p>
+
+</body>
+</html>

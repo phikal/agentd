@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd demos</title>
+</head>
+<body>
+
+<h1>agentd demos</h1>
+
+<p>
+<a href="../index.html">agentd</a> |
+<a href="../docs.html">documentation</a> |
+<b>demos</b> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</p>
+
+<hr>
+
+<p>
+Recorded terminal sessions. Every transcript on these pages is a real run, captured with the
+scripted <tt>mock</tt> provider (<tt>--provider mock</tt> and <tt>AGENTD_MOCK_SCRIPT</tt>),
+so each one replays offline and is reproducible on your own machine. Paths and session ids
+are shortened for reading; nothing else is edited.
+</p>
+
+<ul>
+<li><a href="one-shot.html">One-shot runs</a> -- <tt>agentctl do</tt>, the <tt>--json</tt>
+    record stream, continuing a session with <tt>-c</tt>, and the daemon commands.</li>
+<li><a href="repl.html">The REPL</a> -- an interactive conversation with a tool call, the
+    <tt>[tool]</tt> rendering, and the <tt>/session</tt> and <tt>/tasks</tt> commands.</li>
+<li><a href="tasks.html">Tools and background tasks</a> -- a <tt>bash</tt> command that
+    outlives its timeout, detaches into a task, and is collected later with
+    <tt>task_wait</tt>.</li>
+<li><a href="hooks.html">Hooks</a> -- a <tt>before-prompt</tt> hook that vetoes a prompt and
+    an <tt>after-prompt</tt> hook that logs the outcome of every run.</li>
+<li><a href="mail.html">Mail front end</a> -- <tt>etc/mail/agentd-mail</tt>, which answers
+    mail through <tt>agentctl do --json</tt> and one session per mail thread.</li>
+</ul>
+
+<hr>
+
+<p>
+<a href="../docs.html">documentation</a> &middot;
+<a href="../man/agentctl.1.html">agentctl(1)</a> &middot;
+<a href="../man/agentd.1.html">agentd(1)</a> &middot;
+<a href="../index.html">home</a>
+</p>
+
+<p><small>
+<a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot;
+<a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a>
+</small></p>
+
+</body>
+</html>

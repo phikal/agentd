@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd demos: one-shot runs</title>
+</head>
+<body>
+
+<h1>One-shot runs</h1>
+
+<p>
+<a href="../index.html">agentd</a> |
+<a href="../docs.html">documentation</a> |
+<a href="index.html">demos</a> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</p>
+
+<hr>
+
+<h2>A single prompt, the answer on stdout</h2>
+
+<p>
+<tt>agentctl do</tt> runs one prompt to completion and exits. The final assistant answer
+goes to stdout; the provider banner, usage line, and resume hints go to stderr, so
+<tt>agentctl do ... &gt; answer.txt</tt> is clean. Here the model wrote a file and counted
+its lines with <tt>bash</tt> before answering:
+</p>
+
+<pre>
+$ agentctl do --provider mock "add a TODO list to NOTES.md and count the lines"
+agentctl: mock | mock
+session f5515eda-ca4c-40c3-b684-74bc3b08db3f
+Added NOTES.md with two TODOs; wc -l reports 3 lines.
+usage: in 1420 | cached 0 | out 61 | cost $0.0012 | turns 3 | 0.1s
+resume with: agentctl do --resume=f5515eda-ca4c-40c3-b684-74bc3b08db3f
+re-attach with: agentctl --attach=7cb17514-1b5e-4a62-b752-0e3d7e0999e8
+</pre>
+
+<p>
+Three provider round-trips: <tt>write</tt>, <tt>bash</tt>, then the answer. The
+<tt>resume with:</tt> hint is the command that continues this conversation, and
+<tt>re-attach with:</tt> is the run id kept in the daemon's journal.
+</p>
+
+<h2>The same run as a JSONL stream</h2>
+
+<p>
+<tt>--json</tt> replaces the human output on stdout with a record stream framed by a
+leading <tt>type=session</tt> record and a closing <tt>type=result</tt> record:
+</p>
+
+<pre>
+$ agentctl do --provider mock --json "add a TODO list to NOTES.md"
+{"type":"session","version":1,"agentd_version":"0.1.0","id":"a6770b28-3be3-409e-b9cd-c739c0cabb27","cwd":"/home/me/project","provider":"mock","model":"mock"}
+{"kind":"user","text":"add a TODO list to NOTES.md"}
+{"kind":"turn_boundary"}
+{"kind":"tool_call","call_id":"562809e9-6ef3-4905-8d98-bb6a0f380bd7","tool_name":"write","arguments":"{\"path\": \"NOTES.md\", \"content\": \"# TODO\\n- finish the site\\n- review the README\\n\"}"}
+{"kind":"turn_usage","usage":{},"elapsed_ms":0,"context_limit":128000,"served_model":"mock","response_id":"mock-0"}
+{"kind":"tool_result","call_id":"562809e9-6ef3-4905-8d98-bb6a0f380bd7","output":"created NOTES.md (3 lines, 45 bytes)"}
+{"kind":"turn_boundary"}
+{"kind":"tool_call","call_id":"0dfb9fde-63b5-4b25-b1c2-ce9bdbd4916d","tool_name":"bash","arguments":"{\"command\": \"wc -l NOTES.md\"}"}
+{"kind":"turn_usage","usage":{},"elapsed_ms":0,"context_limit":128000,"served_model":"mock","response_id":"mock-1"}
+{"kind":"tool_result","call_id":"0dfb9fde-63b5-4b25-b1c2-ce9bdbd4916d","output":"3 NOTES.md\n"}
+{"kind":"turn_boundary"}
+{"kind":"assistant","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines."}
+{"kind":"turn_usage","usage":{"input":1420,"output":61,"cached":0},"elapsed_ms":0,"cost_total":0.0012,"context_limit":128000,"served_model":"mock","response_id":"mock-2"}
+{"type":"user_turn","elapsed_ms":51}
+{"type":"result","outcome":"complete","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines.","turns":3,"elapsed_ms":51,"context_tokens":576,"cost":0.0012,"session_id":"a6770b28-3be3-409e-b9cd-c739c0cabb27","run_id":"4e8a43f7-3f1f-4de4-b676-288ebbc64daa"}
+</pre>
+
+<p>
+The same shape works for piping a prompt in and reading just the answer out:
+</p>
+
+<pre>
+$ git diff | agentctl do "review these changes" &gt; review.txt
+$ agentctl do --json "summarize this" |
+      jq -r 'select(.type == "result") | .text' &gt; summary.txt
+</pre>
+
+<h2>Continuing a session, and the daemon commands</h2>
+
+<p>
+The session id on stderr is what <tt>-c</tt> (continue the latest session for this
+directory) or <tt>--resume=id</tt> picks up. The daemon keeps the conversation, so the
+follow-up runs against the same session:
+</p>
+
+<pre>
+$ agentctl do --provider mock "which test is failing?"
+agentctl: mock | mock
+session 591b910d-96f1-4145-b781-c331b3ea095f
+The failing test is test_config; it expects the new default.
+usage: in 520 | cached 0 | out 18 | cost $0.0002 | turns 1 | 0.0s
+resume with: agentctl do --resume=591b910d-96f1-4145-b781-c331b3ea095f
+re-attach with: agentctl --attach=33782154-48bc-4487-a328-1d26271752dd
+
+$ agentctl -c --provider mock "fix it"
+agentctl: mock | mock (resumed)
+session 591b910d-96f1-4145-b781-c331b3ea095f
+Test_config passes now; I added the missing default to config.ml.
+usage: in 640 | cached 480 | out 21 | cost $0.0003 | turns 1 | 0.0s
+resume with: agentctl do --resume=591b910d-96f1-4145-b781-c331b3ea095f
+re-attach with: agentctl --attach=0c0fcbd2-bc6e-4590-945e-cdee93c1e3be
+
+$ agentctl daemon list
+/home/me/project  pid 518983  /run/user/1000/agentd/d-f6e6705f58ef5eac.sock
+
+$ agentctl daemon status .
+root: /home/me/project
+pid: 518983
+socket: /run/user/1000/agentd/d-f6e6705f58ef5eac.sock
+version: 0.1.0
+protocol: 2
+children: 0
+tasks: 0
+</pre>
+
+<p>
+The daemon was started by the first <tt>agentctl</tt> invocation, at the Git repository root
+(or the working directory outside Git), and stays around: the second run printed
+<tt>(resumed)</tt> because it continued the session the first one left behind.
+</p>
+
+<hr>
+
+<p>
+<a href="repl.html">next demo: the REPL</a> &middot;
+<a href="index.html">all demos</a> &middot;
+<a href="../index.html">home</a>
+</p>
+
+<p><small>
+<a href="https://github.com/phikal/agentd">github.com/phikal/agentd</a> &middot;
+<a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a>
+</small></p>
+
+</body>
+</html>
