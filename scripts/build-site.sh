@@ -40,7 +40,7 @@ render() {
     echo "build-site.sh: missing $src" >&2
     exit 1
   fi
-  nav='<nav><a href="../index.html">agentd</a> | <a href="../docs.html">documentation</a> | <a href="../demos/index.html">demos</a> | <a href="index.html">manual pages</a>: <strong>'"$name"'(1)</strong> | <a href="https://github.com/phikal/agentd">source</a></nav>'
+  nav='<nav><a href="../index.html">agentd</a> | <a href="../demos/index.html">demos</a> | <a href="index.html">manual pages</a>: <strong>'"$name"'(1)</strong> | <a href="https://github.com/phikal/agentd">source</a></nav>'
   links='<link rel="home" href="../index.html"><link rel="up" href="index.html">'
   # -O style=/dev/null keeps mandoc from embedding its default stylesheet and man=%N.%S.html
   # turns Xr cross references between the manuals into links. The remaining post-processing:
