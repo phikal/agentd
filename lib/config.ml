@@ -130,7 +130,7 @@ let settings : setting list =
         "Color interactive REPL output: auto (NO_COLOR, CLICOLOR, TERM, CLICOLOR_FORCE, \
          FORCE_COLOR, and the terminal decide), always, or never" };
     { key = "ui.bell"; env = "AGENTD_UI_BELL"; default = "1"; value_kind = `Bool;
-      description = "Ring the terminal bell when an interactive prompt finishes" };
+      description = "Ring the terminal bell when an interactive prompt finishes (not on dumb terminals)" };
   ]
 
 let setting_of_key key = List.find_opt (fun s -> s.key = key) settings

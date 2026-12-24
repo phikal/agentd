@@ -8,7 +8,8 @@
    exist for the purpose instead of a policy of our own: NO_COLOR (set to anything non-empty),
    CLICOLOR=0, and TERM=dumb turn it off, CLICOLOR_FORCE and FORCE_COLOR turn it on even when
    output is not a terminal, and otherwise it follows the terminal. [ui.color] (always or
-   never) overrides that decision, and [ui.bell] controls the completion bell. Only whole-line
+   never) overrides that decision, and [ui.bell] controls the completion bell, which is only
+   emitted on a real terminal whose TERM is not the featureless dumb terminal. Only whole-line
    color attributes are used — never cursor movement, carriage returns, or raw terminal mode —
    so output remains line-oriented. *)
 
@@ -33,6 +34,13 @@ let color_enabled ~setting ~is_tty ~env =
               else if env "TERM" = Some "dumb" then false
               else is_tty))
 
+(* Whether the terminal can ring a bell: it must be a real terminal, and its TERM must not be
+   the featureless dumb entry; without TERM at all nothing is assumed supported, so both are
+   refused. *)
+let bell_enabled ~is_tty ~env =
+  is_tty
+  && match env "TERM" with Some "dumb" | None -> false | Some _ -> true
+
 let for_interactive (cfg : Config.t) =
   let setting = Config.string cfg "ui.color" in
   let color =
@@ -41,7 +49,10 @@ let for_interactive (cfg : Config.t) =
       ~env:Paths.getenv_nonempty
   in
   let bell =
-    Config.bool cfg "ui.bell" && (Unix.isatty Unix.stdout || Unix.isatty Unix.stderr)
+    Config.bool cfg "ui.bell"
+    && bell_enabled
+         ~is_tty:(Unix.isatty Unix.stdout || Unix.isatty Unix.stderr)
+         ~env:Paths.getenv_nonempty
   in
   { color; bell }
 
