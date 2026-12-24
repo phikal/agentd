@@ -39,14 +39,17 @@ jobs:
       - name: Install mandoc
         run: sudo apt-get update && sudo apt-get install -y mandoc
 
-      - name: Render the manual pages
-        run: ./scripts/build-site.sh
+      - name: Render the manual pages into a staging directory
+        run: |
+          rm -rf "$RUNNER_TEMP/site"
+          cp -R www "$RUNNER_TEMP/site"
+          ./scripts/build-site.sh "$RUNNER_TEMP/site"
 
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: www
+          path: ${{ runner.temp }}/site
 
       - id: deployment
         uses: actions/deploy-pages@v4
