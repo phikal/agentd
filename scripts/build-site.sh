@@ -13,12 +13,16 @@
 #
 # SITE_DIR is the website tree to render into and defaults to www/. It need not be
 # inside the checkout, which lets CI generate the site without writing to the repo.
+# MAN_DIR is the directory holding the manual page sources and defaults to docs/man/
+# in the branch; the manual pages live on master, so pass MAN_DIR when rendering from
+# the worktree.
 
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 site=${1:-"$root/www"}
 out="$site/man"
+man=${MAN_DIR:-"$root/docs/man"}
 
 if ! command -v mandoc >/dev/null 2>&1; then
   echo "build-site.sh: mandoc is required to render the manual pages" >&2
@@ -30,7 +34,7 @@ mkdir -p "$out"
 # $1 = page name without the section suffix (agentctl, agentd)
 render() {
   name=$1
-  src="$root/docs/man/$name.1"
+  src="$man/$name.1"
   dest="$out/$name.1.html"
   if [ ! -f "$src" ]; then
     echo "build-site.sh: missing $src" >&2
