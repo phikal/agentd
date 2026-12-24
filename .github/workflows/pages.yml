@@ -1,7 +1,8 @@
 # Publish the website in www/ to GitHub Pages.
 #
-# The prose pages are plain HTML with no stylesheet; www/man/ is rendered from docs/man/*.1
-# by scripts/build-site.sh at deploy time, so the site cannot drift from the manual pages.
+# The prose pages are hand-written HTML5 with no stylesheet; www/man/ is rendered from
+# docs/man/*.1 by scripts/build-site.sh into a staging directory at deploy time, so the site
+# cannot drift from the manual pages and no generated HTML is committed.
 #
 # One-time setup: in the repository settings, set Pages -> Build and deployment -> Source to
 # "GitHub Actions". The site then appears at https://phikal.github.io/agentd/.
