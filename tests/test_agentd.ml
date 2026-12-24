@@ -641,6 +641,25 @@ let test_sandbox () =
               match Sandbox.command explicit ~cwd ~shell ~argv with
               | Ok (executable, _) -> check string "explicit binary" fake_bwrap executable
               | Error e -> fail ("unexpected explicit sandbox error: " ^ e));
+          (* /tmp and directories in sandbox.writable stay writable inside the sandbox. *)
+          let cache = Filename.concat outside "cache" in
+          Unix.mkdir cache 0o755;
+          let writable =
+            { Config.json =
+                `Assoc
+                  [ ("sandbox", `String "on");
+                    ("sandbox.bwrap", `String fake_bwrap);
+                    ("sandbox.writable", `String cache) ]
+            }
+          in
+          (match Sandbox.command writable ~cwd ~shell ~argv with
+          | Ok (_, args) ->
+              let joined = String.concat " " args in
+              check bool "/tmp always writable" true
+                (contains_substring ~sub:("--bind " ^ Paths.canonical "/tmp") joined);
+              check bool "configured directory writable" true
+                (contains_substring ~sub:("--bind " ^ Paths.canonical cache) joined)
+          | Error e -> fail ("unexpected writable sandbox error: " ^ e));
           (* Native file tools may only write inside the session directory. *)
           let on = cfg_of (Some "on") in
           check bool "inside cwd allowed" true
@@ -841,7 +860,7 @@ let test_style () =
        ~env:(env [ ("NO_COLOR", "1") ]));
   check bool "never overrides tty" false
     (Style.color_enabled ~setting:"never" ~is_tty:true ~env:(env xterm));
-  let styled = { Style.color = true; bell = true } in
+  let styled = { Style.color = true; bell = true; notify = true } in
   check string "assistant styled" "\027[1;36mhello\027[0m" (Style.assistant styled "hello");
   check string "assistant plain when disabled" "hello" (Style.assistant Style.disabled "hello");
   check string "empty text unstyled" "" (Style.assistant styled "");
@@ -849,6 +868,9 @@ let test_style () =
   check string "error red" "\027[31mboo\027[0m" (Style.error styled "boo");
   check string "bell on" "\007" (Style.bell_notice styled);
   check string "bell off" "" (Style.bell_notice Style.disabled);
+  check string "notify osc9" "\027]9;done\007" (Style.notify styled "done");
+  check string "notify empty message" "" (Style.notify styled "");
+  check string "notify off when disabled" "" (Style.notify Style.disabled "done");
   check bool "bell tty xterm" true
     (Style.bell_enabled ~is_tty:true ~env:(env xterm));
   check bool "bell not tty" false
@@ -856,7 +878,25 @@ let test_style () =
   check bool "bell dumb term" false
     (Style.bell_enabled ~is_tty:true ~env:(env [ ("TERM", "dumb") ]));
   check bool "bell no TERM" false
-    (Style.bell_enabled ~is_tty:true ~env:(env []))
+    (Style.bell_enabled ~is_tty:true ~env:(env []));
+  let iterm = [ ("TERM", "xterm-256color"); ("TERM_PROGRAM", "iTerm.app") ] in
+  check bool "notify auto iterm" true
+    (Style.notify_enabled ~setting:"auto" ~is_tty:true ~env:(env iterm));
+  check bool "notify auto wezterm" true
+    (Style.notify_enabled ~setting:"auto" ~is_tty:true
+       ~env:(env [ ("TERM", "xterm-256color"); ("TERM_PROGRAM", "WezTerm") ]));
+  check bool "notify auto kitty term" true
+    (Style.notify_enabled ~setting:"auto" ~is_tty:true ~env:(env [ ("TERM", "xterm-kitty") ]));
+  check bool "notify auto plain xterm" false
+    (Style.notify_enabled ~setting:"auto" ~is_tty:true ~env:(env xterm));
+  check bool "notify auto not tty" false
+    (Style.notify_enabled ~setting:"auto" ~is_tty:false ~env:(env iterm));
+  check bool "notify on forces xterm" true
+    (Style.notify_enabled ~setting:"on" ~is_tty:true ~env:(env xterm));
+  check bool "notify on dumb term" false
+    (Style.notify_enabled ~setting:"on" ~is_tty:true ~env:(env [ ("TERM", "dumb") ]));
+  check bool "notify off overrides iterm" false
+    (Style.notify_enabled ~setting:"off" ~is_tty:true ~env:(env iterm))
 
 let test_tools () =
   Eio_main.run @@ fun env ->

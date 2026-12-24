@@ -178,6 +178,12 @@ Explicit path to the bubblewrap binary; default
 .Cm bwrap
 on
 .Ev PATH .
+.It Cm sandbox.writable Pq Ev AGENTD_SANDBOX_WRITABLE
+Colon-separated directories kept writable inside the sandbox in addition to the
+session directory;
+.Pa /tmp
+is always included; default
+.Cm /tmp .
 .It Cm git.author_name Pq Ev AGENTD_GIT_AUTHOR_NAME
 Author name for Git commits created by tools; default
 .Cm agentd .
@@ -238,6 +244,16 @@ wins over
 .It Cm ui.bell Pq Ev AGENTD_UI_BELL
 Ring the terminal bell when an interactive prompt finishes; default
 .Cm 1 .
+.It Cm ui.notify Pq Ev AGENTD_UI_NOTIFY
+Show an OSC 9 job-finished notification on terminals that support it:
+.Cm auto
+(default; iTerm2, WezTerm, and kitty),
+.Cm on ,
+or
+.Cm off .
+Notifications are emitted only on a real terminal and never in one-shot or
+.Fl -json
+output.
 .El
 .Ss Providers
 A
@@ -388,7 +404,11 @@ remounted read-only,
 .Pa /dev
 and
 .Pa /proc
-provided, and only the session directory bound writable, while the native
+provided, and the session directory,
+.Pa /tmp ,
+and any directories in
+.Cm sandbox.writable
+bound writable, while the native
 write and edit tools refuse paths outside that directory, including symlinked
 parents.
 Reads remain unrestricted.
@@ -411,7 +431,10 @@ requires it, and
 disables it.
 .Cm sandbox.bwrap
 .Pq Ev AGENTD_SANDBOX_BWRAP
-selects a specific binary.
+selects a specific binary, and
+.Cm sandbox.writable
+.Pq Ev AGENTD_SANDBOX_WRITABLE
+names additional writable directories.
 The daemon resolves the setting, so restart a daemon for environment-variable
 changes to take effect, while a
 .Pa config.json

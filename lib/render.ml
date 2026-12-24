@@ -12,8 +12,7 @@ let one_line text =
   String.iter
     (fun c -> if c = '\n' || c = '\r' then Buffer.add_char buf ' ' else Buffer.add_char buf c)
     text;
-  let s = Buffer.contents buf in
-  if String.length s > 120 then String.sub s 0 120 ^ "..." else s
+  Buffer.contents buf
 
 let summarize_arguments tool_name args =
   match Jsonu.parse_opt args with

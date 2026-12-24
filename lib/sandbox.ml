@@ -49,10 +49,31 @@ let enabled cfg =
   | On -> true
   | Auto -> bwrap_path cfg <> None
 
+(* A directory worth binding writable inside the sandbox: an existing directory that is not
+   the root (binding / writable would undo the read-only mount). *)
+let bindable_dir raw =
+  let dir = Paths.canonical (Paths.expand_home (String.trim raw)) in
+  if String.length dir > 1 && Sys.file_exists dir && Sys.is_directory dir then Some dir else None
+
+(* Directories kept writable inside the sandbox besides [cwd]. /tmp is always included because
+   many programs (git, shells, compilers) need a writable temporary directory; [sandbox.writable]
+   (a colon-separated list) adds more. *)
+let writable_dirs cfg =
+  let configured =
+    String.split_on_char ':' (Config.string cfg "sandbox.writable")
+    |> List.filter_map bindable_dir
+  in
+  let rec dedup acc = function
+    | [] -> List.rev acc
+    | dir :: rest -> dedup (if List.mem dir acc then acc else dir :: acc) rest
+  in
+  let always_tmp = match bindable_dir "/tmp" with Some dir -> [ dir ] | None -> [] in
+  dedup [] (always_tmp @ configured)
+
 (* Build the executable and argv for one shell command. The sandbox keeps reading and Unix
    socket connections working (the root filesystem is only remounted read-only), so commands
    that talk to other processes or the daemon keep working; only filesystem writes outside
-   [cwd] are denied. *)
+   [cwd] and the writable directories are denied. *)
 let command cfg ~cwd ~shell ~argv =
   match mode cfg with
   | Off -> Ok (shell, argv)
@@ -60,6 +81,9 @@ let command cfg ~cwd ~shell ~argv =
       match bwrap_path cfg with
       | Some bwrap ->
           let cwd = Paths.canonical cwd in
+          let bindings =
+            List.concat_map (fun dir -> [ "--bind"; dir; dir ]) (writable_dirs cfg)
+          in
           let args =
             [
               bwrap;
@@ -73,11 +97,14 @@ let command cfg ~cwd ~shell ~argv =
               "--bind";
               cwd;
               cwd;
-              "--chdir";
-              cwd;
-              "--die-with-parent";
-              "--";
             ]
+            @ bindings
+            @ [
+                "--chdir";
+                cwd;
+                "--die-with-parent";
+                "--";
+              ]
             @ argv
           in
           Ok (bwrap, args)

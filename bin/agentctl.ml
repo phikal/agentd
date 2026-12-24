@@ -186,7 +186,19 @@ let stream_renderer ?(style = Style.disabled) () =
                   | _ -> rendered
                 in
                 print_endline rendered;
-                flush stdout
+                flush stdout;
+                (* A finished background task is a job; surface it as an OSC 9 notification too. *)
+                (match Jsonu.get_string "origin" record with
+                | Some "task_note" ->
+                    let text = Option.value (Jsonu.get_string "text" record) ~default:"" in
+                    let first_line =
+                      match String.index_opt text '\n' with
+                      | Some i -> String.sub text 0 i
+                      | None -> text
+                    in
+                    print_string (Style.notify style ("agentd: " ^ first_line));
+                    flush stdout
+                | _ -> ())
             | None -> ())
         | None -> ())
     | Some "retry" -> prerr_endline (retry_line event)
@@ -439,6 +451,13 @@ let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~te
       (* Notify that the prompt finished; a cancelled run was acknowledged by the user's Ctrl-C. *)
       if outcome <> "interrupted" then begin
         print_string (Style.bell_notice style);
+        print_string
+          (Style.notify style
+             (match outcome with
+             | "complete" -> "agentd: prompt finished"
+             | "error" -> "agentd: prompt failed"
+             | "max_turns" -> "agentd: stopped (max_turns)"
+             | _ -> "agentd: finished"));
         flush stdout
       end;
       (match Jsonu.get_string "session_id" result with

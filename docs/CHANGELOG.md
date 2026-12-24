@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- The bubblewrap sandbox now keeps `/tmp` writable (many programs, including Git, need a
+  writable temporary directory) and accepts a `sandbox.writable` setting
+  (`AGENTD_SANDBOX_WRITABLE`, a colon-separated list) for additional directories to keep
+  writable. `[bash]` lines in the REPL are no longer truncated at 120 characters.
+- The interactive REPL can now send an OSC 9 job-finished notification when a prompt or a
+  background task finishes. `ui.notify` (`AGENTD_UI_NOTIFY`) defaults to `auto`, which emits
+  only on terminals known to support OSC 9 (iTerm2, WezTerm, and kitty); `on` and `off` force
+  it. One-shot, `--json`, and piped output stay free of escape sequences.
+
 - `write` and `edit` now report their unified diff straight from `diff(1)` instead of a small
   hand-written diff of our own, so the hunks and context lines are the real thing; when `diff`
   is not on `PATH` the tools fall back to their summary line and the edit still happens.
