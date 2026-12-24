@@ -49,6 +49,9 @@ Modules under `lib/`:
 `etc/` holds examples built on the CLI rather than on new core code; `etc/mail/` is an email
 front end that drives `agentctl do --json` and `--resume` from IMAP and SMTP.
 
+The manual page sources in `docs/man/` are written in mdoc's semantic macros (`Fl`, `Cm`, `Ev`,
+`Pa`, `Ar`, `Op`, `Sy`, `Xr`, `Sx`) and never with font escapes.
+
 Keep protocol translation and state machines pure where practical so unit tests do not need a
 socket or TTY. The canonical conversation state is the `Types.item` list owned by a session; model
 requests use `Types.context_window` starting at the newest `compact_seed`.
