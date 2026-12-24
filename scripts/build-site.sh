@@ -45,6 +45,8 @@ render() {
   #     of links is exactly the set of pages that exist,
   #   - repair fragments that do not match an id case-insensitively (mandoc writes
   #     href="#Sandbox" for Sx while the section carries id="SANDBOX"),
+  #   - render the bold of Sy as <strong>, the site's semantic equivalent of mandoc's
+  #     presentational <b class="Sy">,
   #   - point <head> at the site's home and the manual index with rel=home and rel=up,
   #   - put the site navigation bar under the manual's own title table.
   mandoc -T html -O style=/dev/null,man=%N.%S.html "$src" |
@@ -77,6 +79,11 @@ render() {
         }
         return out line
       }
+      function fix_emphasis(line) {
+        gsub(/<b class=/, "<strong class=", line)
+        gsub(/<\/b>/, "</strong>", line)
+        return line
+      }
       {
         lines[NR] = $0
         rest = $0
@@ -92,7 +99,7 @@ render() {
           line = lines[i]
           if (line ~ /<link rel="stylesheet"/)
             continue
-          line = fix_fragment(fix_xr(line))
+          line = fix_emphasis(fix_fragment(fix_xr(line)))
           if (line == "</head>")
             print links
           if (line == "<div class=\"manual-text\">") {
