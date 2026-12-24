@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Documentation is consolidated into the manual pages: the website's separate documentation
+  page is gone, and its overview (installation, providers, sessions and resume, tools and
+  background tasks, project context, hooks, sandbox, daemons, scripting, files and environment)
+  now lives in agentctl(1) and agentd(1), corrected to match the environment-variable and
+  `config.sh` configuration.
+
 - `agentctl do` now prints only the assistant's response by default. The provider banner,
   usage statistics, queue and retry notices, and the resume/re-attach hints are shown only
   with `--verbose`, on standard error; errors still go to standard error unconditionally.

@@ -1,4 +1,4 @@
-.Dd December 24, 2026
+.Dd December 25, 2026
 .Dt AGENTD 1
 .Os
 .Sh NAME
@@ -24,6 +24,11 @@ Directories that contain another daemon's root belong to that nested daemon; a
 daemon forwards requests and file-tool calls for a directory owned by a peer.
 Duplicate live owners of the same root are refused, and stale registry entries
 are cleaned on startup.
+A daemon reports the wire protocol generation it speaks, and a client replaces
+a daemon left over from an older build instead of failing on methods it has
+never heard of.
+A daemon notifies the nearest ancestor daemon when a nested daemon starts or
+stops.
 .Pp
 Prompt runs execute one at a time per working directory in submission order.
 A run that arrives while another run is active for the same directory waits in a
@@ -46,6 +51,29 @@ Directory tree this daemon owns, including subdirectories without their own
 daemon.
 Defaults to the current working directory.
 .El
+.Sh INSTALLATION
+.Nm
+and
+.Xr agentctl 1
+are written in OCaml 5 and built with dune and opam, which along with the
+libraries pinned in
+.Pa agentd.opam
+are the whole dependency set: there is no C code and no second language.
+.Cm make
+installs the opam dependencies, creating a local switch in
+.Pa ./_opam
+when none is selected, and builds both binaries.
+.Bd -literal -offset indent
+make                  # install opam deps as needed, then dune build
+make install          # /usr/local when writable, else ~/.local
+make install PREFIX=~/.local
+make tests            # unit and end-to-end tests
+.Ed
+.Pp
+The manual pages are installed with the binaries.
+There is no service to enable:
+.Xr agentctl 1
+starts the daemon it needs.
 .Sh CONFIGURATION
 Configuration is optional.
 Settings are
@@ -373,6 +401,12 @@ preferred family, and full-sized over mini or nano tiers.
 forces that inference; if discovery fails the run reports the error and asks
 for
 .Fl -model .
+The inferred model is recorded in the session together with the rest of the
+resolved selection.
+.Cm /provider
+in
+.Xr agentctl 1
+lists the configured providers and whether their credentials are present.
 .Cm effort
 is sent as
 .Ql reasoning_effort
@@ -443,8 +477,23 @@ environment-variable changes to take effect, while a
 change applies to the next run.
 .Sh SESSIONS
 Conversations are recorded as append-only JSONL files under
+.Pa $XDG_STATE_HOME Ns /agentd/sessions/<encoded-cwd>/ ,
+defaulting to
 .Pa ~/.local/state/agentd/sessions/<encoded-cwd>/ ,
 flushed at each line.
+A session is resumed by id or unique prefix, or continued as the most recent
+session for its directory; the selection it recorded is reused field by field
+unless the request overrides it.
+Sessions untouched for more than
+.Cm session_retention_days
+(default 30) days are pruned when a new session is created in their directory.
+.Cm no_session
+(or
+.Fl -no-session
+in
+.Xr agentctl 1 )
+turns recording off.
+.Pp
 .Cm /compact
 summarizes older context into a compaction seed; automatic compaction runs
 before a model request when estimated context usage crosses
@@ -490,6 +539,8 @@ Optional shell configuration sourced by
 .Nm .
 .It Pa ~/.config/agentd/AGENTS.md
 Global instructions included in the system prompt.
+.It Pa ~/.config/agentd/skills/ , Pa ~/.agents/skills/
+Global skill directories, searched after the project skill directories.
 .It Pa ~/.config/agentd/hooks/
 Global executable lifecycle hooks.
 .It Pa .agentd/hooks/
@@ -506,6 +557,31 @@ Daemon ownership and sockets can be inspected with
 .Cm agentctl daemon list
 and
 .Cm agentctl daemon status .
+.Pp
+.Ev AGENTD_TRACE Ns = Ns Ar path
+logs redacted provider request bodies and every SSE line received,
+.Ev AGENTD_TRANSCRIPT Ns = Ns Ar path
+appends the model-facing conversation, and
+.Ev AGENTD_MOCK_SCRIPT Ns = Ns Ar path
+drives the scripted
+.Cm mock
+provider, whose directives are listed at the top of
+.Pa lib/providers/provider_mock.ml .
+Point
+.Ev XDG_STATE_HOME ,
+.Ev XDG_CONFIG_HOME ,
+and
+.Ev XDG_RUNTIME_DIR
+at scratch directories when experimenting so sessions and daemons stay separate.
+.Pp
+The protocol between clients and daemons, newline-delimited JSON over Unix
+domain sockets, is documented at the top of
+.Pa lib/protocol.ml .
 .Sh SEE ALSO
 .Xr agentctl 1 ,
 .Xr bwrap 1
+.Pp
+.Pa docs/philosophy.md
+shipped with the source describes what
+.Nm
+deliberately does not have, and why.
