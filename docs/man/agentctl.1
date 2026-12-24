@@ -281,6 +281,22 @@ List commands.
 Exit.
 .El
 .Pp
+Lines beginning with
+.Sq \&!
+run the rest of the line in a shell configured by
+.Cm bash.shell
+from the session directory and print its combined output and any nonzero exit
+status or terminating signal.
+.Cm \&! Ns Ar command
+adds the command and its output, truncated to
+.Cm tool_output_cap ,
+to the next prompt as context;
+.Cm \&!\&! Ns Ar command
+runs the command without adding anything to the prompt.
+Pending context is discarded by
+.Cm /new
+and after it is sent with the next prompt.
+.Pp
 At the interactive prompt,
 .Dv SIGINT
 redraws the prompt; during a run it sends a cancel request while keeping the
@@ -489,7 +505,7 @@ Path to the
 .Nm agentd
 binary used when starting a daemon.
 .It Ev AGENTD_ Ns Ar SETTING
-Configuration overrides such as
+Configuration variables such as
 .Ev AGENTD_PROVIDER ,
 .Ev AGENTD_MODEL ,
 .Ev AGENTD_EFFORT ,
@@ -502,8 +518,9 @@ Provider credentials, resolved by the daemon process.
 .El
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa ~/.config/agentd/config.json
-Optional configuration file.
+.It Pa ~/.config/agentd/config.sh
+Optional shell configuration sourced by
+.Nm agentd .
 .It Pa ~/.config/agentd/hooks/
 Global executable lifecycle hooks.
 .It Pa .agentd/hooks/

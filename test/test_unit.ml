@@ -771,6 +771,40 @@ let test_style () =
   check bool "notify off overrides iterm" false
     (Style.notify_enabled ~setting:"off" ~is_tty:true ~env:(env iterm))
 
+let test_repl () =
+  (match Repl.shell_escape "  !echo hi  " with
+  | Some { command = "echo hi"; keep_output = true } -> ()
+  | _ -> fail "expected kept shell escape");
+  (match Repl.shell_escape "!!printf x" with
+  | Some { command = "printf x"; keep_output = false } -> ()
+  | _ -> fail "expected unkept shell escape");
+  (match Repl.shell_escape "!" with
+  | Some { command = ""; keep_output = true } -> ()
+  | _ -> fail "expected empty shell escape command");
+  check bool "no escape without bang" true (Repl.shell_escape "echo hi" = None);
+  check bool "no escape for empty line" true (Repl.shell_escape "" = None);
+  check (option string) "exit 0 has no note" None (Repl.status_text (Repl.Exited 0));
+  check (option string) "nonzero exit note" (Some "[exit 2]")
+    (Repl.status_text (Repl.Exited 2));
+  check (option string) "signal note" (Some "[signal KILL]")
+    (Repl.status_text (Repl.Signaled Sys.sigkill));
+  check (option string) "unknown signal keeps its number" (Some "[signal 42]")
+    (Repl.status_text (Repl.Signaled 42));
+  check string "no context leaves prompt unchanged" "hello"
+    (Repl.with_context ~prompt:"hello" []);
+  let context =
+    Repl.with_context ~prompt:"hello"
+      [
+        { Repl.command = "printf 'a\\n'"; output = "a\n"; status = Repl.Exited 0 };
+        { Repl.command = "false"; output = ""; status = Repl.Exited 1 };
+      ]
+  in
+  check bool "prompt comes first" true (String.starts_with ~prefix:"hello\n\n" context);
+  check bool "kept command and output" true
+    (contains_substring ~sub:"$ printf 'a\\n'\na" context);
+  check bool "empty output and status note" true
+    (contains_substring ~sub:"$ false\n(no output)\n[exit 1]" context)
+
 (* Every rendered record is one bracketed lowercase label naming its kind, a one-line summary,
    and tab-indented detail, so output rows can never be read as annotations. *)
 let test_render () =
@@ -1133,6 +1167,7 @@ let tests =
     test_case "turn state machine" `Quick test_turn;
     test_case "tools" `Quick test_tools;
     test_case "terminal style" `Quick test_style;
+    test_case "repl shell escapes" `Quick test_repl;
     test_case "record rendering" `Quick test_render;
     test_case "run journals" `Quick test_runs;
     test_case "git author env" `Quick test_git_author_env;

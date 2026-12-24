@@ -386,6 +386,7 @@ let run_attach ~env ~sw ~conn ~daemon ~cwd ~attach ~(opts : opts) =
 type repl_state = {
   mutable session_id : string option;
   mutable selection : Selection.t;
+  mutable pending_context : Repl.shell_run list;
   raw : bool;
   bare : bool;
   no_session : bool;
@@ -423,9 +424,11 @@ let apply_preset_to_selection (cfg : Config.t) (selection : Selection.t) name =
         }
 
 let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~text =
+  let prompt = Repl.with_context ~prompt:text state.pending_context in
+  state.pending_context <- [];
   let run_id = Ids.uuid () in
   let params =
-    prompt_params ~cwd ~prompt:text ~run_id ~selection:state.selection ~raw:state.raw
+    prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~raw:state.raw
       ~bare:state.bare ~no_session:state.no_session ~resume_id:state.session_id ~continue:false
   in
   let on_event, flush_line = stream_renderer ~style () in
@@ -485,6 +488,97 @@ let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~te
           preset = nonempty (Jsonu.get_string "preset" result);
         }
 
+(* Run one '!' command in a shell from the session directory, printing its combined output as
+   it arrives and returning what was captured plus the exit status. Standard input is
+   /dev/null: the REPL stays line-oriented and never shares its own input with the child. *)
+let run_repl_shell ~env ~cwd ~cfg command =
+  let mgr = Eio.Stdenv.process_mgr env in
+  let cwd_path = Eio.Path.( / ) (Eio.Stdenv.fs env) cwd in
+  let shell =
+    match String.trim (Config.string cfg "bash.shell") with
+    | "" -> Paths.shell ()
+    | shell -> shell
+  in
+  let output = Buffer.create 256 in
+  let status = ref (Repl.Exited 127) in
+  let failure = ref None in
+  let spawn () =
+    Eio.Switch.run @@ fun shell_sw ->
+    let out_r, out_w = Eio_unix.pipe shell_sw in
+    let null_fd = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
+    let null = Eio_unix.Fd.of_unix ~sw:shell_sw ~close_unix:true null_fd in
+    let proc =
+      Eio_unix.Process.spawn_unix ~sw:shell_sw mgr ~cwd:cwd_path
+        ~fds:
+          [
+            (0, null, `Blocking);
+            (1, Eio_unix.Resource.fd out_w, `Blocking);
+            (2, Eio_unix.Resource.fd out_w, `Blocking);
+          ]
+        ~executable:shell [ shell; "-c"; command ]
+    in
+    Eio.Flow.close out_w;
+    let reader_done, reader_u = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw:shell_sw (fun () ->
+        (try
+           let buf = Cstruct.create 4096 in
+           let rec read () =
+             match Eio.Flow.single_read out_r buf with
+             | n ->
+                 let text = Cstruct.to_string (Cstruct.sub buf 0 n) in
+                 Buffer.add_string output text;
+                 print_string text;
+                 flush stdout;
+                 read ()
+             | exception End_of_file -> ()
+           in
+           read ()
+         with _ -> ());
+        Eio.Promise.resolve reader_u ());
+    let exit_status =
+      try Eio.Process.await proc with
+      | Sys.Break -> `Signaled Sys.sigint
+      | _ -> `Signaled Sys.sigkill
+    in
+    (try
+       Eio.Fiber.first
+         (fun () -> Eio.Promise.await reader_done)
+         (fun () -> Eio.Time.sleep (Eio.Stdenv.clock env) 0.5)
+     with _ -> ());
+    status :=
+      (match exit_status with `Exited n -> Repl.Exited n | `Signaled s -> Repl.Signaled s)
+  in
+  (try spawn () with
+  | Sys.Break -> status := Repl.Signaled Sys.sigint
+  | exn -> failure := Some (Printexc.to_string exn));
+  match !failure with
+  | Some message -> Error message
+  | None -> Ok (Buffer.contents output, !status)
+
+(* Handle a '!cmd' or '!!cmd' REPL line: run it, print its output, and keep it as context for
+   the next prompt unless the line used '!!'. *)
+let handle_shell_escape ~env ~cwd ~cfg ~(state : repl_state) (escape : Repl.shell_escape) =
+  if escape.command = "" then prerr_endline "agentctl: missing command after '!'"
+  else
+    match run_repl_shell ~env ~cwd ~cfg escape.command with
+    | Error message -> prerr_endline ("agentctl: " ^ message)
+    | Ok (output, status) ->
+        (if output <> "" && output.[String.length output - 1] <> '\n' then begin
+           print_char '\n';
+           flush stdout
+         end);
+        (match Repl.status_text status with
+        | Some text ->
+            print_endline text;
+            flush stdout
+        | None -> ());
+        if escape.keep_output then begin
+          let cap = Config.size cfg "tool_output_cap" in
+          let output = Tools.truncate_output cap output in
+          state.pending_context <-
+            state.pending_context @ [ { Repl.command = escape.command; output; status } ]
+        end
+
 let slash_help =
   String.concat "\n"
     [
@@ -501,6 +595,9 @@ let slash_help =
       "  /config [key]          show resolved settings";
       "  /help                  list commands";
       "  /quit                  exit";
+      "shell escapes:";
+      "  !command               run in a shell; add the output to the next prompt as context";
+      "  !!command              run in a shell without adding the output to the context";
     ]
 
 let handle_slash ~conn ~cwd ~(state : repl_state) ~(cfg : Config.t) line =
@@ -789,7 +886,8 @@ let handle_slash ~conn ~cwd ~(state : repl_state) ~(cfg : Config.t) line =
                 print_endline (Printf.sprintf "%s = %s" key displayed))
               settings
       else if value <> "" then
-        prerr_endline "config overrides are not supported; edit ~/.config/agentd/config.json"
+        prerr_endline
+          "config overrides are not supported; set AGENTD_* variables or edit ~/.config/agentd/config.sh"
       else
         match
           Client.call conn ~method_name:"config"
@@ -805,7 +903,16 @@ let handle_slash ~conn ~cwd ~(state : repl_state) ~(cfg : Config.t) line =
 let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
   let cfg = Config.load () in
   let style = Style.for_interactive cfg in
-  let state = { session_id = None; selection; raw = opts.raw; bare = opts.bare; no_session = opts.no_session } in
+  let state =
+    {
+      session_id = None;
+      selection;
+      pending_context = [];
+      raw = opts.raw;
+      bare = opts.bare;
+      no_session = opts.no_session;
+    }
+  in
   (match (opts.resume, opts.continue) with
   | Some id, _ when id <> "latest" -> (
       match list_sessions conn ~cwd with
@@ -862,15 +969,21 @@ let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
         | Some line ->
             let trimmed = String.trim line in
             if trimmed = "" then loop ()
-            else if trimmed.[0] = '/' then (
-              try
-                handle_slash ~conn ~cwd ~state ~cfg trimmed;
-                loop ()
-              with Quit -> 0)
-            else begin
-              run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~state ~style ~text:trimmed;
-              loop ()
-            end
+            else
+              match Repl.shell_escape trimmed with
+              | Some escape ->
+                  handle_shell_escape ~env ~cwd ~cfg ~state escape;
+                  loop ()
+              | None ->
+                  if trimmed.[0] = '/' then (
+                    try
+                      handle_slash ~conn ~cwd ~state ~cfg trimmed;
+                      loop ()
+                    with Quit -> 0)
+                  else begin
+                    run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~state ~style ~text:trimmed;
+                    loop ()
+                  end
       in
       loop ()
 
