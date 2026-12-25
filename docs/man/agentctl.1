@@ -143,6 +143,21 @@ Valid with
 .Cm do
 and
 .Cm attach .
+.It Fl -sexp
+Write the same records as
+.Fl -json ,
+one s-expression per line: a keyword plist in which object keys are keywords,
+JSON null and false are
+.Cm nil ,
+true is
+.Cm t ,
+arrays are lists, and strings are double-quoted.
+It exists so front ends written in an s-expression language
+can read the stream without a JSON parser.
+Valid with
+.Cm do
+and
+.Cm attach .
 .It Fl c , Fl -continue
 Resume the most recent session for the current directory.
 .It Fl -new

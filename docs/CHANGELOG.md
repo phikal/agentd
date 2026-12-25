@@ -11,6 +11,9 @@
   (`AGENTD_DAEMON_IDLE_TIMEOUT`, 30 minutes by default): no client connection, no live run,
   and no running background task keeps it alive. `0` disables the timer.
 
+- `agentctl do --sexp` writes the `--json` record stream as one s-expression plist per line, so
+  s-expression readers can follow a run without a JSON parser.
+
 - A provider's answer names the model that actually served it. Attribution now follows that
   served model rather than the requested one, which matters behind a router such as
   OpenRouter: the model the provider reports replaces the requested model in the prompt's

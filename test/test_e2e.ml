@@ -74,6 +74,42 @@ let test_e2e_oneshot () =
       check bool "verbose stderr banner" true
         (String.starts_with ~prefix:"agentctl: mock | mock" verbose.stderr))
 
+(* --sexp writes the same records as --json, one s-expression plist per line. *)
+let test_e2e_sexp () =
+  with_integration ~script_text:"text hello from mock\nusage in=7 out=3\nend-turn\n" "sexp"
+    (fun t ->
+      let result = agentctl t [ "do"; "--provider"; "mock"; "--sexp"; "hello" ] [] in
+      check int "exit 0" 0 (exit_code result);
+      let lines = String.split_on_char '\n' (String.trim result.stdout) in
+      check bool "each record is one list" true
+        (List.for_all (fun l -> String.starts_with ~prefix:"(:type " l) lines);
+      check bool "session record" true
+        (List.exists
+           (fun l -> contains_substring ~sub:{|:provider "mock"|} l)
+           lines);
+      check bool "streamed text record" true
+        (List.exists (fun l -> l = {|(:type "text" :text "hello from mock")|}) lines);
+      let result_line = List.find (fun l -> contains_substring ~sub:{|:outcome |} l) lines in
+      check bool "result outcome and text" true
+        (contains_substring ~sub:{|:outcome "complete"|} result_line
+        && contains_substring ~sub:{|:text "hello from mock"|} result_line);
+      (* The records read back as s-expressions in an s-expression language. *)
+      (match Paths.which "emacs" with
+      | None -> ()
+      | Some emacs ->
+          let programme =
+            Printf.sprintf
+              {|(with-temp-buffer (insert-file-contents "%s") (let (records) (condition-case nil (while t (push (read (current-buffer)) records)) (end-of-file nil)) (let ((result (car records))) (princ (concat (plist-get result :outcome) "|" (plist-get result :text))))))|}
+              (Filename.concat t.root "records.sexp")
+          in
+          write_file (Filename.concat t.root "records.sexp") result.stdout;
+          let checked =
+            run_proc ~prog:emacs ~args:[ "--batch"; "--eval"; programme ] ~env:(env_of t [])
+              ~cwd:t.proj ()
+          in
+          check string "emacs reads every record back" "complete|hello from mock"
+            checked.stdout))
+
 let test_e2e_tools () =
   let script =
     "tool write {\"path\": \"a.txt\", \"content\": \"one\\ntwo\\n\"}\n\
@@ -906,6 +942,7 @@ let test_e2e_daemon_idle_timeout () =
 let tests =
   [
     test_case "one-shot output" `Quick test_e2e_oneshot;
+    test_case "sexp records" `Quick test_e2e_sexp;
     test_case "tool loop" `Quick test_e2e_tools;
     test_case "git identity" `Quick test_e2e_git_identity;
     test_case "model attribution" `Quick test_e2e_model_attribution;
