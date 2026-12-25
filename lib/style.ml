@@ -78,6 +78,7 @@ let for_interactive (cfg : Config.t) =
   { color; bell; notify }
 
 let sgr t code text =
+  let text = Text.sanitize_terminal_text text in
   if t.color && text <> "" then "\027[" ^ code ^ "m" ^ text ^ "\027[0m" else text
 
 let assistant t text = sgr t "1;36" text
@@ -88,4 +89,6 @@ let bell_notice t = if t.bell then "\007" else ""
 
 (* OSC 9 notification ([ESC ] 9 ; <message> BEL), the iTerm2 extension that several other
    terminals also support; returns nothing when notifications are disabled. *)
-let notify t message = if t.notify && message <> "" then "\027]9;" ^ message ^ "\007" else ""
+let notify t message =
+  let message = Text.sanitize_terminal_text message in
+  if t.notify && message <> "" then "\027]9;" ^ message ^ "\007" else ""
