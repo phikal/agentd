@@ -12,9 +12,9 @@
 <nav>
 <strong>agentd</strong> |
 <a href="demos/">demos</a> |
-<a href="man/agent-do.1.html">agent-do(1)</a> |
-<a href="man/agent-shell.1.html">agent-shell(1)</a> |
-<a href="man/agent-todo.1.html">agent-todo(1)</a> |
+<a href="man/agentd-do.1.html">agentd-do(1)</a> |
+<a href="man/agentd-shell.1.html">agentd-shell(1)</a> |
+<a href="man/agentd-todo.1.html">agentd-todo(1)</a> |
 <a href="man/agentctl.1.html">agentctl(1)</a> |
 <a href="man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -28,7 +28,7 @@
 <p>
 <img style="float: right; max-width: 80px;" src="https://upload.wikimedia.org/wikipedia/commons/0/06/AGPLv3_Logo.svg">
 agentd is a coding assistant you run from the terminal. A small daemon owns a
-directory tree and the agent-do, agent-shell, and agent-todo clients drive it from anywhere
+directory tree and the agentd-do, agentd-shell, and agentd-todo clients drive it from anywhere
 inside that tree; agentctl administers daemons, sessions, and runs.
 It talks to hosted or local models, executes tools, keeps plain-text sessions, and prints
 line-oriented output suitable for scripts, mail, and other automation.
@@ -48,9 +48,9 @@ this program.
 
 <ul>
 <li>
-Conversations: an interactive line-oriented REPL (<code>agent-shell</code>), one-shot runs
-(<code>agent-do</code>) whose final answer goes to stdout, and unattended TODO processing
-(<code>agent-todo</code>).</li>
+Conversations: an interactive line-oriented REPL (<code>agentd-shell</code>), one-shot runs
+(<code>agentd-do</code>) whose final answer goes to stdout, and unattended TODO processing
+(<code>agentd-todo</code>).</li>
 <li>A per-directory daemon that keeps sessions, provider streams, tools, and background
 tasks alive across client invocations. Prompts for a directory queue one at a time. Unless
 <code>--resume</code> is explicit, a queued prompt inherits the session of the nearest

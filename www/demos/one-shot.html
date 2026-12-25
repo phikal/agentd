@@ -15,9 +15,9 @@
 <nav>
 <a href="../">agentd</a> |
 <a href=".">demos</a>: <strong>one-shot runs</strong> |
-<a href="../man/agent-do.1.html">agent-do(1)</a> |
-<a href="../man/agent-shell.1.html">agent-shell(1)</a> |
-<a href="../man/agent-todo.1.html">agent-todo(1)</a> |
+<a href="../man/agentd-do.1.html">agentd-do(1)</a> |
+<a href="../man/agentd-shell.1.html">agentd-shell(1)</a> |
+<a href="../man/agentd-todo.1.html">agentd-todo(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -31,15 +31,15 @@
 <h2>A single prompt, the answer on stdout</h2>
 
 <p>
-<code>agent-do</code> runs one prompt to completion and exits. Tool annotations and the
+<code>agentd-do</code> runs one prompt to completion and exits. Tool annotations and the
 assistant's answer go to stdout; the provider banner, usage line, and resume hints go to
 stderr and are shown with <code>--verbose</code>. Here the model wrote a file and counted
 its lines with <code>bash</code> before answering; the transcript combines the two streams:
 </p>
 
 <pre>
-$ agent-do --verbose --provider mock "add a TODO list to NOTES.md and count the lines"
-agent-do: mock | mock
+$ agentd-do --verbose --provider mock "add a TODO list to NOTES.md and count the lines"
+agentd-do: mock | mock
 session 5a340780-5441-48f5-a87f-2c01dd1b3486
 [write] NOTES.md
 	created NOTES.md (3 lines, 45 bytes)
@@ -47,7 +47,7 @@ session 5a340780-5441-48f5-a87f-2c01dd1b3486
 	3 NOTES.md
 Added NOTES.md with two TODOs; wc -l reports 3 lines.
 usage: in 1420 | cached 0 | out 61 | cost $0.0012 | turns 3 | 0.1s
-resume with: agent-do --resume=5a340780-5441-48f5-a87f-2c01dd1b3486
+resume with: agentd-do --resume=5a340780-5441-48f5-a87f-2c01dd1b3486
 re-attach with: agentctl attach b4b9a7e1-2f1c-4588-aa38-ec7fc1e57c6e
 </pre>
 
@@ -67,7 +67,7 @@ leading <code>type=session</code> record and a closing <code>type=result</code> 
 </p>
 
 <pre>
-$ agent-do --provider mock --json "add a TODO list to NOTES.md"
+$ agentd-do --provider mock --json "add a TODO list to NOTES.md"
 {"type":"session","version":1,"agentd_version":"0.1.0","id":"17a5c3b5-e1cf-4476-84dd-1aa1689eb3c8","cwd":"/home/me/project","provider":"mock","model":"mock"}
 {"kind":"user","text":"add a TODO list to NOTES.md"}
 {"kind":"turn_boundary"}
@@ -90,8 +90,8 @@ The same shape works for piping a prompt in and reading just the answer out:
 </p>
 
 <pre>
-$ git diff | agent-do "review these changes" &gt; review.txt
-$ agent-do --json "summarize this" |
+$ git diff | agentd-do "review these changes" &gt; review.txt
+$ agentd-do --json "summarize this" |
       jq -r 'select(.type == "result") | .text' &gt; summary.txt
 </pre>
 
@@ -104,20 +104,20 @@ conversation, so the follow-up runs against the same session:
 </p>
 
 <pre>
-$ agent-do --verbose --provider mock "which test is failing?"
-agent-do: mock | mock
+$ agentd-do --verbose --provider mock "which test is failing?"
+agentd-do: mock | mock
 session f0bbba1f-0c65-43b2-881e-9f37be2202eb
 The failing test is test_config; it expects the new default.
 usage: in 520 | cached 0 | out 18 | cost $0.0002 | turns 1 | 0.0s
-resume with: agent-do --resume=f0bbba1f-0c65-43b2-881e-9f37be2202eb
+resume with: agentd-do --resume=f0bbba1f-0c65-43b2-881e-9f37be2202eb
 re-attach with: agentctl attach 8c0f216b-7212-4d29-b0ca-bae1504de17b
 
-$ agent-do --resume=latest --verbose --provider mock "fix it"
-agent-do: mock | mock (resumed)
+$ agentd-do --resume=latest --verbose --provider mock "fix it"
+agentd-do: mock | mock (resumed)
 session f0bbba1f-0c65-43b2-881e-9f37be2202eb
 Test_config passes now; I added the missing default to config.ml.
 usage: in 640 | cached 480 | out 21 | cost $0.0003 | turns 1 | 0.0s
-resume with: agent-do --resume=f0bbba1f-0c65-43b2-881e-9f37be2202eb
+resume with: agentd-do --resume=f0bbba1f-0c65-43b2-881e-9f37be2202eb
 re-attach with: agentctl attach 7bcc020c-74b8-451f-ab98-d0dfe67b7373
 
 $ agentctl list
@@ -135,7 +135,7 @@ tasks: 0
 </pre>
 
 <p>
-The daemon was started by the first <code>agent-do</code> invocation, at the Git repository root
+The daemon was started by the first <code>agentd-do</code> invocation, at the Git repository root
 (or the working directory outside Git), and stays around: the second run printed
 <code>(resumed)</code> because it continued the session the first one left behind.
 </p>
