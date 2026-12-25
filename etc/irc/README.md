@@ -5,7 +5,8 @@ each channel you join is a separate agentd session and workspace. The server ans
 messages through `agentctl do --json` and resumes the channel's session on follow-up
 messages. Private messages to the server nickname use separate per-sender sessions.
 
-The only program to install is `agentd-ircd`; there is no separate bot to start.
+The only program to install is `agentd-ircd`; there is no separate bot to start. A recorded
+session in irssi is on the [IRC demo page](https://phikal.github.io/agentd/demos/irc.html).
 
 ## Setup
 
