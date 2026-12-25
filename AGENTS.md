@@ -46,7 +46,8 @@ Modules under `lib/`:
   optional trace/transcript logs.
 
 `etc/` holds examples built on the CLI rather than on new core code; `etc/mail/` is an email
-front end that drives `agentctl do --json` and `--resume` from IMAP and SMTP.
+front end that drives `agentctl do --json` and `--resume` from IMAP and SMTP, and `etc/emacs/`
+is a thin Emacs front end that reads `agentctl do --sexp`.
 
 The website published to GitHub Pages is kept on the `website` branch rather than in this
 tree: it holds the hand-written HTML5 pages in `www/`, the `scripts/build-site.sh` renderer,

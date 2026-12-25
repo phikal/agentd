@@ -152,7 +152,8 @@ JSON null and false are
 true is
 .Cm t ,
 arrays are lists, and strings are double-quoted.
-It exists so front ends written in an s-expression language
+It exists so front ends written in an s-expression language (see
+.Pa etc/emacs/ )
 can read the stream without a JSON parser.
 Valid with
 .Cm do
@@ -507,7 +508,11 @@ directory shipped with the source drives
 .Nm do Fl -json
 and
 .Fl -resume
-from IMAP and SMTP, and
+from IMAP and SMTP,
+.Pa etc/emacs/
+is a thin Emacs front end built on
+.Nm do Fl -sexp ,
+and
 .Pa docs/philosophy.md
 describes the design choices behind
 .Nm .
