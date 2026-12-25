@@ -441,6 +441,31 @@ let test_e2e_tools () =
       in
       check int "three tool results" 3 (List.length tool_results))
 
+(* Plain one-shot output shows tool annotations as they happen; an annotation states what the
+   agent is doing instead of leaving only the final answer. *)
+let test_e2e_plain_tool_annotations () =
+  with_integration "plain-annotations" (fun t ->
+      let path = Filename.concat t.proj "plain-annotation.txt" in
+      write_file path "file-body\n";
+      let turn f =
+        Printf.sprintf "tool read {\"path\": \"%s\"}\nend-turn\ntool bash {\"command\": \
+                       \"printf out\"}\nend-turn\n%s\nend-turn\n"
+          path f
+      in
+      write_file t.script (turn "text done" ^ turn "text done again");
+      let plain = agentctl t [ "do"; "--provider"; "mock"; "go" ] [] in
+      check int "plain exit 0" 0 (exit_code plain);
+      check bool "read annotation shown" true
+        (contains_substring ~sub:("[read] " ^ path) plain.stdout);
+      check bool "file contents omitted without -v" false
+        (contains_substring ~sub:"file-body" plain.stdout);
+      check bool "bash annotation shown" true
+        (contains_substring ~sub:"[bash] printf out" plain.stdout);
+      check bool "final answer shown" true (contains_substring ~sub:"done\n" plain.stdout);
+      let verbose = agentctl t [ "do"; "--verbose"; "--provider"; "mock"; "go again" ] [] in
+      check bool "verbose includes read contents" true
+        (contains_substring ~sub:"file-body" verbose.stdout))
+
 let test_e2e_git_identity () =
   let script =
     "tool bash {\"command\": \"git init -q && git config user.name 'Repo User' && \
@@ -1436,6 +1461,7 @@ let tests =
     test_case "emacs front end" `Quick test_e2e_emacs_front_end;
     test_case "tui front end" `Quick test_e2e_tui_front_end;
     test_case "tool loop" `Quick test_e2e_tools;
+    test_case "plain tool annotations" `Quick test_e2e_plain_tool_annotations;
     test_case "git identity" `Quick test_e2e_git_identity;
     test_case "model attribution" `Quick test_e2e_model_attribution;
     test_case "attach follow" `Quick test_e2e_attach_follow;
