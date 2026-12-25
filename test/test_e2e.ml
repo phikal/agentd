@@ -283,6 +283,22 @@ print("queued-three=%s" % ("queued: three" in text))
           check int "three prompts resumed one session" 3 (count {|"kind":"user"|} 0 0))
   | _ -> ()
 
+let test_e2e_todo () =
+  let script =
+    {|tool write {"path":"later.ml","content":"(* TODO: follow up *)"}
+end-turn
+text first
+end-turn
+text second
+end-turn
+|}
+  in
+  with_integration ~script_text:script "todo" (fun t ->
+      write_file (Filename.concat t.proj "todo") "first task";
+      let result = agentctl t [ "--todo"; "--provider"; "mock" ] [] in
+      check int "todo exits" 0 (exit_code result);
+      check string "rescans and skips unchanged notes" "first\nsecond" (String.trim result.stdout))
+
 let test_e2e_tools () =
   let script =
     "tool write {\"path\": \"a.txt\", \"content\": \"one\\ntwo\\n\"}\n\
@@ -1114,6 +1130,7 @@ let test_e2e_daemon_idle_timeout () =
 
 let tests =
   [
+    test_case "todo rescans" `Quick test_e2e_todo;
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "sexp records" `Quick test_e2e_sexp;
     test_case "emacs front end" `Quick test_e2e_emacs_front_end;
