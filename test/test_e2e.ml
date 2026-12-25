@@ -870,38 +870,45 @@ let test_e2e_interrupt_group () =
       let io_dir = temp_dir "agentd-int-group-io" in
       let out_path = Filename.concat io_dir "stdout" in
       let err_path = Filename.concat io_dir "stderr" in
-      let pid =
-        spawn_proc ~new_session:true ~prog:t.agentctl
-          ~args:[ "do"; "--provider"; "mock"; "--json"; "first" ]
-          ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
-      in
-      Unix.sleepf 0.8;
-      (* A terminal Ctrl-C signals the whole foreground process group, client and any daemon
-         the client just spawned. The daemon must survive so the session stays live. *)
-      (try Unix.kill (-pid) Sys.sigint with Unix.Unix_error _ -> ());
-      let result = read_proc_result io_dir pid 10. in
-      check int "exit 130" 130 (exit_code result);
-      let records = json_lines result.stdout in
-      check bool "partial assistant saved" true
-        (List.exists (fun j -> Jsonu.get_string "kind" j = Some "assistant") records);
-      let session_id =
-        List.find_map
-          (fun j ->
-            if Jsonu.get_string "type" j = Some "session" then Jsonu.get_string "id" j
-            else None)
-          records
-      in
-      let follow =
-        match session_id with
-        | Some id ->
-            agentctl t
-              [ "do"; "--provider"; "mock"; "--resume"; id; "second" ]
-              []
-        | None -> fail "no session record in interrupt output"
-      in
-      check int "follow-up exit 0" 0 (exit_code follow);
-      (* A fresh daemon would reset the mock script cursor and replay turn one instead. *)
-      check string "same daemon answered follow-up" "second answer\n" follow.stdout)
+      let no_setsid = temp_dir "agentd-no-setsid" in
+      Fun.protect
+        ~finally:(fun () -> rm_rf no_setsid)
+        (fun () ->
+          let env =
+            List.remove_assoc "PATH" (env_of t []) @ [ ("PATH", no_setsid) ]
+          in
+          let pid =
+            spawn_proc ~new_session:true ~prog:t.agentctl
+              ~args:[ "do"; "--provider"; "mock"; "--json"; "first" ]
+              ~env ~cwd:t.proj ~out_path ~err_path ()
+          in
+            Unix.sleepf 0.8;
+            (* A terminal Ctrl-C signals the whole foreground process group, client and any daemon
+               the client just spawned. The daemon must survive so the session stays live. *)
+            (try Unix.kill (-pid) Sys.sigint with Unix.Unix_error _ -> ());
+            let result = read_proc_result io_dir pid 10. in
+            check int "exit 130" 130 (exit_code result);
+            let records = json_lines result.stdout in
+            check bool "partial assistant saved" true
+              (List.exists (fun j -> Jsonu.get_string "kind" j = Some "assistant") records);
+            let session_id =
+              List.find_map
+                (fun j ->
+                  if Jsonu.get_string "type" j = Some "session" then Jsonu.get_string "id" j
+                  else None)
+                records
+            in
+            let follow =
+              match session_id with
+              | Some id ->
+                  agentctl t
+                    [ "do"; "--provider"; "mock"; "--resume"; id; "second" ]
+                    []
+              | None -> fail "no session record in interrupt output"
+            in
+            check int "follow-up exit 0" 0 (exit_code follow);
+            (* A fresh daemon would reset the mock script cursor and replay turn one instead. *)
+            check string "same daemon answered follow-up" "second answer\n" follow.stdout))
 
 (* A stand-in for a daemon from another build: it claims the root with its own socket and
    registry entry, reports [protocol] from [hello] (absent when the daemon predates the field),
