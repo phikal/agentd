@@ -265,15 +265,18 @@ let test_e2e_sandbox () =
   | None -> ()
   | Some _ ->
       let agentctl_path, _ = find_binaries () in
+      (* The probe writes outside both the session directory and the writable /tmp, which the
+         sandbox always keeps writable. *)
+      let outside = "/agentd-sandbox-outside.txt" in
       let script =
         Printf.sprintf
-          "tool bash {\"command\": \"printf in > inside.txt; (printf out > ../outside.txt 2>/dev/null || echo write-denied); %s status >/dev/null 2>&1 && echo ipc-ok || echo ipc-failed\"}\n\
+          "tool bash {\"command\": \"printf in > inside.txt; (printf out > %s 2>/dev/null || echo write-denied); %s status >/dev/null 2>&1 && echo ipc-ok || echo ipc-failed\"}\n\
            end-turn\n\
            tool write {\"path\": \"../outside-native.txt\", \"content\": \"no\"}\n\
            end-turn\n\
            text done\n\
            end-turn\n"
-          agentctl_path
+          outside agentctl_path
       in
       with_integration ~script_text:script "sandbox" (fun t ->
           let result = agentctl t [ "do"; "--provider"; "mock"; "--json"; "hello" ] [] in
@@ -289,8 +292,7 @@ let test_e2e_sandbox () =
           in
           let combined = String.concat "\n" outputs in
           check bool "bash wrote inside cwd" true (Sys.file_exists (Filename.concat t.proj "inside.txt"));
-          check bool "bash write outside denied" false
-            (Sys.file_exists (Filename.concat t.root "outside.txt"));
+          check bool "bash write outside denied" false (Sys.file_exists outside);
           check bool "native write outside denied" false
             (Sys.file_exists (Filename.concat t.root "outside-native.txt"));
           check bool "outer write denied reported" true
