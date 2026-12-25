@@ -164,7 +164,30 @@ let test_paths () =
           Paths.write_file planted "planted";
           Paths.write_file_atomic path "safe\n";
           check string "old predictable temporary names are untouched" "planted"
-            (Option.value (Paths.read_file_opt planted) ~default:"")))
+            (Option.value (Paths.read_file_opt planted) ~default:"");
+          let private_dir = Filename.concat dir "new/private" in
+          check (result unit string) "a new private directory is accepted" (Ok ())
+            (Paths.ensure_private_dir private_dir);
+          check int "a new private directory has mode 0700" 0o700
+            (Unix.stat private_dir).st_perm;
+          check (result unit string) "an existing private directory is accepted" (Ok ())
+            (Paths.ensure_private_dir private_dir);
+          Unix.chmod private_dir 0o755;
+          (match Paths.ensure_private_dir private_dir with
+          | Ok () -> fail "a permissive runtime directory must be rejected"
+          | Error message ->
+              check bool "the error explains the required mode" true
+                (contains_substring ~sub:"has mode 0755; expected 0700" message));
+          check int "rejection does not chmod the directory" 0o755
+            (Unix.stat private_dir).st_perm;
+          Unix.chmod private_dir 0o700;
+          let link = Filename.concat dir "runtime-link" in
+          Unix.symlink private_dir link;
+          (match Paths.ensure_private_dir link with
+          | Ok () -> fail "a runtime directory symlink must be rejected"
+          | Error message ->
+              check bool "the error rejects a non-directory" true
+                (contains_substring ~sub:"is not a directory" message))))
 
 let test_text () =
   check bool "contains" true (Text.contains ~needle:"bc" "abcd");

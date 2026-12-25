@@ -700,8 +700,9 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
   if not (Sys.file_exists root && Sys.is_directory root) then
     Error (Printf.sprintf "%s is not a directory" root)
   else begin
-    Paths.mkdir_p (Paths.runtime_dir ());
-    (try Unix.chmod (Paths.runtime_dir ()) 0o700 with Unix.Unix_error _ -> ());
+    match Registry.ensure_runtime_dir () with
+    | Error message -> Error message
+    | Ok () ->
     let socket_path = Registry.socket_for_root root in
     let daemon_ref = ref None in
     let outcome =
@@ -816,6 +817,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
                 raise Shutdown
       with
       | Shutdown -> Ok ()
+      | Registry.Unsafe_runtime_dir message -> Error message
       | exn -> Error (Printexc.to_string exn)
     in
     (match !daemon_ref with

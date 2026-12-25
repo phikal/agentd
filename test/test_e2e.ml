@@ -1109,6 +1109,32 @@ let test_e2e_daemon_lifecycle () =
       check int "a second stop finds nothing" 1
         (exit_code (agentctl t [ "stop"; t.proj ] [])))
 
+let test_e2e_unsafe_runtime_dir () =
+  with_integration "unsafe-runtime" (fun t ->
+      let _agentctl, agentd = find_binaries () in
+      let runtime = Filename.concat t.runtime "agentd" in
+      Unix.mkdir runtime 0o755;
+      Unix.chmod runtime 0o755;
+      let result =
+        run_proc ~prog:agentd ~args:[ t.proj ] ~env:(env_of t []) ~cwd:t.proj ()
+      in
+      check int "an unsafe runtime directory prevents startup" 1 (exit_code result);
+      check bool "the startup error explains the required mode" true
+        (contains_substring ~sub:"has mode 0755; expected 0700" result.stderr);
+      check int "startup leaves the unsafe mode untouched" 0o755
+        (Unix.stat runtime).st_perm;
+      let started = agentctl t [ "start"; t.proj ] [] in
+      check int "agentctl start reports the unsafe directory" 1 (exit_code started);
+      check bool "agentctl start explains the required mode" true
+        (contains_substring ~sub:"has mode 0755; expected 0700" started.stderr);
+      let prompted = agentctl t [ "do"; "--provider"; "mock"; "hello" ] [] in
+      check int "automatic startup reports the unsafe directory" 1 (exit_code prompted);
+      check bool "automatic startup explains the required mode" true
+        (contains_substring ~sub:"has mode 0755; expected 0700" prompted.stderr);
+      check bool "no socket is created" false
+        (Sys.file_exists
+           (with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+                Registry.socket_for_root (Paths.canonical t.proj)))))
 
 let test_e2e_daemon_idle_timeout () =
   with_integration ~script_text:"text hi\nend-turn\n" "idle-timeout" (fun t ->
@@ -1149,6 +1175,7 @@ let tests =
     test_case "continue" `Quick test_e2e_continue;
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
+    test_case "unsafe runtime directory" `Quick test_e2e_unsafe_runtime_dir;
     test_case "daemon idle timeout" `Quick test_e2e_daemon_idle_timeout;
     test_case "cross daemon" `Quick test_e2e_cross_daemon;
     test_case "stale daemon" `Quick test_e2e_stale_daemon;

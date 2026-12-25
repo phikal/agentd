@@ -486,6 +486,11 @@ Holds the daemon registry and Unix sockets under
 .Pa agentd/ ;
 falls back to
 .Pa ~/.local/state/agentd/run/ .
+The
+.Pa agentd/
+directory must be owned by the current user and have mode 0700.
+Startup rejects an existing directory with any other owner or mode rather than
+changing its permissions.
 .It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME
 Locate configuration and sessions.
 .It Ev AGENTD_ Ns Ar SETTING
