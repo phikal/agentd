@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- `agentctl` gains `help [COMMAND]` and `version` subcommands. `agentctl help` prints the
+  top-level help, `agentctl do --help` (and `-h`) prints a short page for that subcommand
+  listing only the options it accepts, and an option given to a subcommand that does not
+  accept it is a usage error (exit 2) instead of being ignored. `agentctl sessions --json`,
+  `agentctl stop --json`, and `agentctl kill --json` write one JSON object per session or
+  per stopped daemon, in stop order.
+
 - `agentctl sessions [DIR]` lists the recorded sessions for a directory with their user turn
   count and a one-line preview of the first prompt, reading the session files directly without
   starting a daemon. `--resume`/`-r` no longer lists sessions when given no id; use

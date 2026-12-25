@@ -136,14 +136,16 @@ let stop_daemon ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) =
   ignore (call_daemon ~env daemon ~method_name:"shutdown");
   ignore (wait_gone ~env daemon ~tries:100)
 
-(* Gracefully stop [daemon] and its sub-daemons, children first, letting in-flight runs finish. *)
+(* Gracefully stop [daemon] and its sub-daemons, children first, letting in-flight runs finish.
+   Returns each daemon in the order it was stopped together with whether it left the registry. *)
 let stop_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
   let order = shutdown_order daemon in
   List.iter (fun d -> ignore (call_daemon ~env d ~method_name:"stop")) order;
-  List.for_all (fun d -> wait_gone ~env d ~tries:100) order
+  List.map (fun d -> (d, wait_gone ~env d ~tries:100)) order
 
 (* Forcefully stop [daemon] and its sub-daemons, children first, escalating to SIGKILL for any
-   daemon that has not exited after a short grace period. *)
+   daemon that has not exited after a short grace period. Returns the same per-daemon outcome
+   as [stop_tree]. *)
 let kill_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
   let order = shutdown_order daemon in
   List.iter (fun d -> ignore (call_daemon ~env d ~method_name:"kill")) order;
@@ -154,7 +156,7 @@ let kill_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
       | Some alive -> (try Unix.kill alive.pid Sys.sigkill with Unix.Unix_error _ -> ())
       | None -> ())
     order;
-  List.for_all (fun d -> wait_gone ~env d ~tries:100) order
+  List.map (fun d -> (d, wait_gone ~env d ~tries:100)) order
 
 (* Resolve the daemon for [cwd], starting one at the git root (or cwd) if none owns it. When
    [new_daemon] is true, instead start (or reuse) a daemon rooted at [cwd] itself, so work runs

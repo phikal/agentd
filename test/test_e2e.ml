@@ -1579,7 +1579,39 @@ let test_e2e_cli_usage () =
       let both = agentctl t [ "do"; "--json"; "--sexp"; "hi" ] [] in
       check int "--json --sexp exits 2" 2 (exit_code both);
       check bool "the conflict is explained" true
-        (contains_substring ~sub:"mutually exclusive" both.stderr))
+        (contains_substring ~sub:"mutually exclusive" both.stderr);
+      (* 'help' and 'version' are subcommands, and per-subcommand help lists only the options
+         that command accepts. *)
+      let helped = agentctl t [ "help" ] [] in
+      check int "help exits 0" 0 (exit_code helped);
+      check bool "help prints the top-level help" true
+        (contains_substring ~sub:"agentctl - line-oriented" helped.stdout);
+      let do_help = agentctl t [ "help"; "do" ] [] in
+      check int "help do exits 0" 0 (exit_code do_help);
+      check bool "help do names the subcommand" true
+        (contains_substring ~sub:"agentctl do - " do_help.stdout);
+      check bool "help do lists its options" true
+        (contains_substring ~sub:"--sexp" do_help.stdout);
+      let list_help = agentctl t [ "list"; "--help" ] [] in
+      check int "list --help exits 0" 0 (exit_code list_help);
+      check bool "list --help names the subcommand" true
+        (contains_substring ~sub:"agentctl list - " list_help.stdout);
+      check bool "list --help omits unrelated options" false
+        (contains_substring ~sub:"--sexp" list_help.stdout);
+      let version = agentctl t [ "version" ] [] in
+      check int "version exits 0" 0 (exit_code version);
+      check string "version prints the version" (Version.version ^ "\n") version.stdout;
+      let unknown_help = agentctl t [ "help"; "bogus" ] [] in
+      check int "help for an unknown command exits 2" 2 (exit_code unknown_help);
+      let unknown_command = agentctl t [ "bogus"; "--json" ] [] in
+      check int "unknown command with an option exits 2" 2 (exit_code unknown_command);
+      check bool "the unknown command is named" true
+        (contains_substring ~sub:"unknown command: bogus" unknown_command.stderr);
+      (* Options that do not apply to a subcommand are rejected instead of ignored. *)
+      let rejected = agentctl t [ "list"; "--verbose" ] [] in
+      check int "unsupported option exits 2" 2 (exit_code rejected);
+      check bool "the unsupported option is named" true
+        (contains_substring ~sub:"--verbose is not valid with 'agentctl list'" rejected.stderr))
 
 let test_e2e_unsafe_runtime_dir () =
   with_integration "unsafe-runtime" (fun t ->

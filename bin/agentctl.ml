@@ -721,11 +721,6 @@ let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection =
 (* ---- Daemon management commands ---- *)
 
 let list_command ~(opts : opts) rest =
-  if opts.sexp then begin
-    prerr_endline "agentctl: --sexp is only valid with 'agentctl do' and 'attach'";
-    2
-  end
-  else
   match rest with
   | [] ->
       let daemons = Registry.list () in
@@ -743,11 +738,6 @@ let list_command ~(opts : opts) rest =
       2
 
 let status_command ~(opts : opts) rest =
-  if opts.sexp then begin
-    prerr_endline "agentctl: --sexp is only valid with 'agentctl do' and 'attach'";
-    2
-  end
-  else
   match rest with
   | [] | [ _ ] ->
       let dir = match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d in
@@ -813,11 +803,6 @@ let status_command ~(opts : opts) rest =
 (* 'agentctl runs': list the runs the owning daemon knows about for a directory, so a run id
    can be found later for 'agentctl attach'. Never starts a daemon. *)
 let runs_command ~(opts : opts) rest =
-  if opts.sexp then begin
-    prerr_endline "agentctl: --sexp is only valid with 'agentctl do' and 'attach'";
-    2
-  end
-  else
   match rest with
   | [] | [ _ ] ->
       let dir = match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d in
@@ -906,11 +891,6 @@ let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
 (* 'agentctl sessions [DIR]': list recorded sessions for a directory, newest first. Reads the
    session files directly and never starts a daemon. *)
 let sessions_command ~(opts : opts) rest =
-  if opts.sexp then begin
-    prerr_endline "agentctl: --sexp is only valid with 'agentctl do' and 'attach'";
-    2
-  end
-  else
   match rest with
   | [] | [ _ ] ->
       let dir =
@@ -1080,11 +1060,7 @@ let do_main opts rest =
 
 (* 'agentctl shell' (the default with no subcommand): interactive REPL. *)
 let shell_main opts =
-  if opts.json || opts.sexp then begin
-    prerr_endline "agentctl: --json and --sexp are only valid with 'agentctl do' and 'attach'";
-    2
-  end
-  else begin
+  begin
     Mirage_crypto_rng_unix.use_default ();
     Eio_main.run @@ fun env ->
     let cfg = Config.load () in
@@ -1127,8 +1103,10 @@ let attach_main opts rest =
         prerr_endline "usage: agentctl attach [ID]";
         2
 
-(* 'agentctl stop': gracefully stop the closest daemon and its sub-daemons, children first. *)
-let stop_command rest =
+(* 'agentctl stop' / 'agentctl kill': stop the closest daemon and its sub-daemons, children
+   first. [action] is "stop" (graceful) or "kill" (forceful). With [--json], write one object
+   per daemon in stop order carrying its identity and whether it left the registry. *)
+let tree_stop_command ~(opts : opts) ~action rest =
   match rest with
   | [] | [ _ ] ->
       let dir =
@@ -1141,59 +1119,264 @@ let stop_command rest =
           prerr_plain_line (Printf.sprintf "no daemon owns %s" dir);
           1
       | Some daemon ->
-          if Client.stop_tree ~env ~daemon then begin
-            print_plain_line (Printf.sprintf "stopped daemon for %s" daemon.root);
-            0
-          end
+          let outcomes =
+            match action with
+            | "stop" -> Client.stop_tree ~env ~daemon
+            | _ -> Client.kill_tree ~env ~daemon
+          in
+          let all_stopped = List.for_all snd outcomes in
+          if opts.json then
+            List.iter
+              (fun ((d : Registry.daemon), stopped) ->
+                print_record ~mode:Json
+                  (Jsonu.obj
+                     [
+                       Jsonu.field "action" (`String action);
+                       Jsonu.field "id" (`String d.id);
+                       Jsonu.field "root" (`String d.root);
+                       Jsonu.field "pid" (`Int d.pid);
+                       Jsonu.field "socket" (`String d.socket);
+                       Jsonu.field "started" (`Float d.started);
+                       Jsonu.field "stopped" (`Bool stopped);
+                     ]))
+              outcomes
+          else if all_stopped then
+            print_plain_line
+              (Printf.sprintf "%s daemon for %s"
+                 (if action = "stop" then "stopped" else "killed")
+                 daemon.root);
+          if all_stopped then 0
           else begin
             prerr_plain_line (Printf.sprintf "agentctl: daemon for %s did not stop" dir);
             1
           end)
   | _ ->
-      prerr_endline "usage: agentctl stop [DIR]";
+      prerr_endline (Printf.sprintf "usage: agentctl %s [DIR]" action);
       2
 
-(* 'agentctl kill': forcefully stop the closest daemon and its sub-daemons, escalating to
-   SIGKILL when a daemon does not exit promptly. *)
-let kill_command rest =
+(* The subcommands, with a one-line description each, in the order 'agentctl help' lists them. *)
+let subcommands =
+  [
+    ("shell", "run the interactive read-eval-print loop (default)");
+    ("do", "run one prompt to completion and exit");
+    ("attach", "follow a run already executing in the daemon");
+    ("sessions", "list recorded sessions for a directory");
+    ("list", "list running daemons");
+    ("status", "show the daemon owning a directory");
+    ("runs", "list the runs a daemon knows about");
+    ("stop", "gracefully stop a daemon and its sub-daemons");
+    ("kill", "forcefully stop a daemon and its sub-daemons");
+    ("help", "show help for agentctl or one subcommand");
+    ("version", "print the version");
+  ]
+
+(* Which options each subcommand accepts. Anything else is a usage error rather than silently
+   ignored, so a typo or a flag meant for another command cannot change nothing unnoticed. *)
+let allowed_options = function
+  | "do" ->
+      [
+        "todo";
+        "json";
+        "sexp";
+        "verbose";
+        "new";
+        "continue";
+        "resume";
+        "provider";
+        "model";
+        "effort";
+      ]
+  | "shell" -> [ "verbose"; "new"; "continue"; "resume"; "provider"; "model"; "effort" ]
+  | "attach" -> [ "json"; "sexp"; "verbose" ]
+  | "sessions" | "list" | "status" | "runs" | "stop" | "kill" -> [ "json" ]
+  | "help" | "version" -> []
+  | _ -> []
+
+(* The options the user supplied, in a stable order, keyed by their long spelling. *)
+let supplied_options (opts : opts) =
+  List.filter_map
+    (fun (name, given) -> if given then Some name else None)
+    [
+      ("--todo", opts.todo);
+      ("--json", opts.json);
+      ("--sexp", opts.sexp);
+      ("--verbose", opts.verbose);
+      ("--new", opts.new_daemon);
+      ("--continue", opts.continue);
+      ("--resume", opts.resume <> None);
+      ("--provider", opts.provider <> None);
+      ("--model", opts.model <> None);
+      ("--effort", opts.effort <> None);
+    ]
+
+(* Reject options that do not apply to [command]. Returns [Ok ()] or the exit code to use after
+   reporting the problem on standard error. *)
+let validate_options ~command ~(opts : opts) =
+  let allowed = allowed_options command in
+  let rejected =
+    supplied_options opts
+    |> List.filter (fun name ->
+           let bare = String.sub name 2 (String.length name - 2) in
+           not (List.mem bare allowed))
+  in
+  match rejected with
+  | [] -> Ok ()
+  | [ one ] ->
+      prerr_endline
+        (Printf.sprintf "agentctl: %s is not valid with 'agentctl %s'" one command);
+      Error 2
+  | many ->
+      prerr_endline
+        (Printf.sprintf "agentctl: %s are not valid with 'agentctl %s'"
+           (String.concat ", " many) command);
+      Error 2
+
+(* Option documentation shared by cmdliner's top-level help and the per-subcommand help page.
+   The strings stay free of cmdliner markup so the same text reads cleanly in both renderings. *)
+let todo_doc =
+  "Process TODO files and comments with live output; wait for changes when idle. Ctrl-C pauses \
+   a run for correction, or stops an idle wait."
+
+let json_doc =
+  "Write JSON output: with 'agentctl do' and 'attach', a JSONL stream of conversation and result \
+   records; with 'list', 'status', 'runs', 'sessions', 'stop', and 'kill', one JSON object per \
+   line."
+
+let sexp_doc =
+  "Like --json, but write one s-expression per line: a keyword plist that an s-expression reader \
+   such as Emacs reads without a JSON parser."
+
+let verbose_doc =
+  "Show the diagnostics that are not part of the assistant's response on standard error."
+
+let new_doc =
+  "Start a sub-agent in the current directory instead of using the closest owning agent."
+
+let continue_doc = "Resume the most recent session for this directory."
+
+let resume_doc =
+  "Resume a session by ID or unique prefix, or 'latest' for the most recent session. Use \
+   'agentctl sessions' to list recorded sessions."
+
+let provider_doc = "Select the provider for this run."
+
+let model_doc =
+  "Select the model (default: AGENTD_MODEL). Use 'auto' to infer one from the provider's \
+   /models listing."
+
+let effort_doc = "Select reasoning effort for this run."
+
+(* A short help page for one subcommand, listing only the options it accepts. The top-level
+   help remains cmdliner's, which also covers the common --help and --version options. *)
+let print_command_help command =
+  let description =
+    match List.assoc_opt command subcommands with Some d -> d | None -> ""
+  in
+  print_plain_line (Printf.sprintf "agentctl %s - %s" command description);
+  print_plain_line "";
+  let synopsis =
+    match command with
+    | "shell" -> "agentctl [OPTIONS] shell"
+    | "do" -> "agentctl do [OPTIONS] [PROMPT...]"
+    | "attach" -> "agentctl attach [OPTIONS] [ID]"
+    | "sessions" | "status" | "runs" | "stop" | "kill" ->
+        Printf.sprintf "agentctl %s [OPTIONS] [DIR]" command
+    | "list" -> "agentctl list [OPTIONS]"
+    | "help" -> "agentctl help [COMMAND]"
+    | "version" -> "agentctl version"
+    | _ -> Printf.sprintf "agentctl %s" command
+  in
+  print_plain_line ("Usage: " ^ synopsis);
+  print_plain_line "";
+  (* Each entry is its key in [allowed_options], the spelling shown in the help, and the doc. *)
+  let option_docs =
+    [
+      ("todo", "--todo", todo_doc);
+      ("json", "--json", json_doc);
+      ("sexp", "--sexp", sexp_doc);
+      ("verbose", "-v, --verbose", verbose_doc);
+      ("new", "--new", new_doc);
+      ("continue", "-c, --continue", continue_doc);
+      ("resume", "-r, --resume=ID", resume_doc);
+      ("provider", "-p, --provider=NAME", provider_doc);
+      ("model", "-m, --model=ID", model_doc);
+      ("effort", "-e, --effort=LEVEL", effort_doc);
+    ]
+  in
+  let applicable =
+    List.filter (fun (key, _, _) -> List.mem key (allowed_options command)) option_docs
+  in
+  if applicable <> [] then begin
+    print_plain_line "Options:";
+    List.iter
+      (fun (_, label, doc) -> print_plain_line (Printf.sprintf "  %-22s %s" label doc))
+      applicable
+  end
+
+(* Print the top-level help; set after [cmd] is built so the help subcommand can reach it
+   without a recursive module cycle. *)
+let print_top_help = ref (fun () -> ())
+
+let help_command rest =
   match rest with
-  | [] | [ _ ] ->
-      let dir =
-        match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d
-      in
-      Mirage_crypto_rng_unix.use_default ();
-      Eio_main.run @@ fun env ->
-      (match Registry.owner_of dir with
-      | None ->
-          prerr_plain_line (Printf.sprintf "no daemon owns %s" dir);
-          1
-      | Some daemon ->
-          if Client.kill_tree ~env ~daemon then begin
-            print_plain_line (Printf.sprintf "killed daemon for %s" daemon.root);
-            0
-          end
-          else begin
-            prerr_plain_line (Printf.sprintf "agentctl: daemon for %s did not stop" dir);
-            1
-          end)
+  | [] ->
+      !print_top_help ();
+      0
+  | [ name ] when List.mem_assoc name subcommands ->
+      print_command_help name;
+      0
+  | [ name ] ->
+      prerr_endline
+        (Printf.sprintf "agentctl: unknown command: %s (try 'agentctl --help')" name);
+      2
   | _ ->
-      prerr_endline "usage: agentctl kill [DIR]";
+      prerr_endline "usage: agentctl help [COMMAND]";
+      2
+
+let version_command rest =
+  match rest with
+  | [] ->
+      print_plain_line Version.version;
+      0
+  | _ ->
+      prerr_endline "usage: agentctl version";
       2
 
 (* [cmdliner] only knows the long help option; accept [-h] as the documented short spelling
    wherever it appears as an option (not after [--], where the rest is positional prompt
-   text). *)
+   text). When a subcommand precedes the help option, print that subcommand's help instead of
+   the top-level one. *)
 let argv_with_short_help argv =
   let n = Array.length argv in
-  let rec rewrite i acc =
-    if i >= n then Array.of_list (List.rev acc)
-    else if argv.(i) = "--" then
-      Array.of_list (List.rev_append acc (Array.to_list (Array.sub argv i (n - i))))
+  let value_options = [ "-p"; "--provider"; "-m"; "--model"; "-r"; "--resume"; "-e"; "--effort" ] in
+  let known_subcommand name = List.mem_assoc name subcommands in
+  let rec scan i subcommand help_requested =
+    if i >= n || argv.(i) = "--" then (subcommand, help_requested)
+    else if argv.(i) = "-h" || argv.(i) = "--help" then scan (i + 1) subcommand true
+    else if argv.(i) = "--version" then scan (i + 1) subcommand help_requested
+    else if List.mem argv.(i) value_options then scan (i + 2) subcommand help_requested
+    else if String.length argv.(i) > 0 && argv.(i).[0] = '-' then
+      scan (i + 1) subcommand help_requested
     else
-      let arg = if argv.(i) = "-h" then "--help" else argv.(i) in
-      rewrite (i + 1) (arg :: acc)
+      let subcommand =
+        match subcommand with Some _ -> subcommand | None -> Some argv.(i)
+      in
+      scan (i + 1) subcommand help_requested
   in
-  rewrite 0 []
+  let subcommand, help_requested = scan 1 None false in
+  match (subcommand, help_requested) with
+  | Some name, true when known_subcommand name && name <> "help" ->
+      [| argv.(0); "help"; name |]
+  | _ ->
+      let rec rewrite i acc =
+        if i >= n then Array.of_list (List.rev acc)
+        else if argv.(i) = "--" then
+          Array.of_list (List.rev_append acc (Array.to_list (Array.sub argv i (n - i))))
+        else
+          let arg = if argv.(i) = "-h" then "--help" else argv.(i) in
+          rewrite (i + 1) (arg :: acc)
+      in
+      rewrite 0 []
 
 let run opts =
   if opts.json && opts.sexp then begin
@@ -1211,82 +1394,54 @@ let run opts =
       | first :: rest -> (first, rest)
       | [] -> ("shell", [])
   in
-  match subcommand with
-  | _ when opts.todo ->
-      if (opts.prompt_args = [] || opts.prompt_args = [ "do" ])
-         && opts.resume = None && not opts.continue then do_main opts []
-      else begin
-        prerr_endline "agentctl: use --todo alone or with do, without a prompt or resume option";
-        2
-      end
-  | "shell" when rest = [] -> shell_main opts
-  | "shell" ->
-      prerr_endline "agentctl: shell takes no arguments";
-      2
-  | "do" -> do_main opts rest
-  | "attach" -> attach_main opts rest
-  | "sessions" -> sessions_command ~opts rest
-  | "list" -> list_command ~opts rest
-  | "status" -> status_command ~opts rest
-  | "runs" -> runs_command ~opts rest
-  | "stop" -> stop_command rest
-  | "kill" -> kill_command rest
-  | other ->
-      prerr_endline
-        ("agentctl: unknown command: " ^ other ^ " (try 'agentctl --help')");
-      2
-
-let json_term =
-  let doc =
-    "Write JSON output: with 'agentctl do' and 'attach', a JSONL stream of conversation and \
-     result records; with 'list', 'status', and 'runs', one JSON object per line."
+  let command =
+    if opts.todo then "do" else subcommand
   in
-  Arg.(value & flag & info [ "json" ] ~doc)
+  if (not opts.todo) && not (List.mem_assoc command subcommands) then begin
+    prerr_endline
+      ("agentctl: unknown command: " ^ subcommand ^ " (try 'agentctl --help')");
+    2
+  end
+  else
+  match validate_options ~command ~opts with
+  | Error code -> code
+  | Ok () -> (
+      match subcommand with
+      | _ when opts.todo ->
+          if (opts.prompt_args = [] || opts.prompt_args = [ "do" ])
+             && opts.resume = None && not opts.continue then do_main opts []
+          else begin
+            prerr_endline "agentctl: use --todo alone or with do, without a prompt or resume option";
+            2
+          end
+      | "shell" when rest = [] -> shell_main opts
+      | "shell" ->
+          prerr_endline "agentctl: shell takes no arguments";
+          2
+      | "do" -> do_main opts rest
+      | "attach" -> attach_main opts rest
+      | "sessions" -> sessions_command ~opts rest
+      | "list" -> list_command ~opts rest
+      | "status" -> status_command ~opts rest
+      | "runs" -> runs_command ~opts rest
+      | "stop" -> tree_stop_command ~opts ~action:"stop" rest
+      | "kill" -> tree_stop_command ~opts ~action:"kill" rest
+      | "help" -> help_command rest
+      | "version" -> version_command rest
+      | other ->
+          prerr_endline
+            ("agentctl: unknown command: " ^ other ^ " (try 'agentctl --help')");
+          2)
 
-let sexp_term =
-  let doc =
-    "Like --json, but write one s-expression per line: a keyword plist that an s-expression \
-     reader such as Emacs reads without a JSON parser."
-  in
-  Arg.(value & flag & info [ "sexp" ] ~doc)
-
-let verbose_term =
-  let doc =
-    "Show the diagnostics that are not part of the assistant's response on standard error."
-  in
-  Arg.(value & flag & info [ "v"; "verbose" ] ~doc)
-
-let new_term =
-  let doc =
-    "Start a sub-agent in the current directory instead of using the closest owning agent."
-  in
-  Arg.(value & flag & info [ "new" ] ~doc)
-
-let continue_term =
-  let doc = "Resume the most recent session for this directory." in
-  Arg.(value & flag & info [ "c"; "continue" ] ~doc)
-
-let resume_term =
-  let doc =
-    "Resume a session by ID or unique prefix, or $(b,latest) for the most recent session. \
-     Use $(b,agentctl sessions) to list recorded sessions."
-  in
-  Arg.(value & opt (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc)
-
-let provider_term =
-  let doc = "Select the provider for this run." in
-  Arg.(value & opt (some string) None & info [ "p"; "provider" ] ~docv:"NAME" ~doc)
-
-let model_term =
-  let doc =
-    "Select the model (default: AGENTD_MODEL). Use $(b,auto) to infer one from the provider's \
-     $(b,/models) listing."
-  in
-  Arg.(value & opt (some string) None & info [ "m"; "model" ] ~docv:"ID" ~doc)
-
-let effort_term =
-  let doc = "Select reasoning effort for this run." in
-  Arg.(value & opt (some string) None & info [ "e"; "effort" ] ~docv:"LEVEL" ~doc)
+let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
+let sexp_term = Arg.(value & flag & info [ "sexp" ] ~doc:sexp_doc)
+let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)
+let new_term = Arg.(value & flag & info [ "new" ] ~doc:new_doc)
+let continue_term = Arg.(value & flag & info [ "c"; "continue" ] ~doc:continue_doc)
+let resume_term = Arg.(value & opt (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc:resume_doc)
+let provider_term = Arg.(value & opt (some string) None & info [ "p"; "provider" ] ~docv:"NAME" ~doc:provider_doc)
+let model_term = Arg.(value & opt (some string) None & info [ "m"; "model" ] ~docv:"ID" ~doc:model_doc)
+let effort_term = Arg.(value & opt (some string) None & info [ "e"; "effort" ] ~docv:"LEVEL" ~doc:effort_doc)
 
 let prompt_args_term =
   let doc =
@@ -1296,12 +1451,7 @@ let prompt_args_term =
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
-let todo_term =
-  let doc =
-    "Process TODO files and comments with live output; wait for changes when idle. Ctrl-C pauses \
-     a run for correction, or stops an idle wait."
-  in
-  Arg.(value & flag & info [ "todo" ] ~doc)
+let todo_term = Arg.(value & flag & info [ "todo" ] ~doc:todo_doc)
 
 let make_opts todo json sexp verbose new_daemon continue resume provider model effort prompt_args =
   {
@@ -1349,6 +1499,9 @@ let cmd =
         $ opts_term)
   in
   Cmd.v info term
+
+(* 'agentctl help' prints the same top-level help that 'agentctl --help' does. *)
+let () = print_top_help := (fun () -> ignore (Cmd.eval' ~argv:[| "agentctl"; "--help" |] cmd))
 
 let () =
   let code = Cmd.eval' ~argv:(argv_with_short_help Sys.argv) cmd in
