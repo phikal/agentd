@@ -1,11 +1,12 @@
-Agentd is a CLI coding assistant you run from the terminal:
+Agentd is a CLI coding assistant split into two parts:
 
-- a daemon `agentd` owns a directory tree
-- the `agentctl` client drives it from anywhere inside that tree.
-
-It talks to hosted or local models, executes tools, keeps plain-text
-sessions, and prints line-oriented output suitable for scripts, mail,
-and other automation.
+- a deaemon `agentd` that owns a sub-tree of the file system that
+  does the actual work on your system.  If possible, it will be
+  isolated to only write files in the directory it manages.
+- a client `agentctl` that communicates with the closes daemon.
+  The client can run in one-shot mode, in a shell-like session or
+  in the background while picking up on TODO notes you write in a
+  project.
 
 See https://phikal.github.io/agentd/ or the man pages agentctl(1) and
 agentd(1) for more information.
