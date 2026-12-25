@@ -7,38 +7,43 @@
 .Sh SYNOPSIS
 .Nm
 .Op Cm shell
+.Op Fl v , Fl -verbose
 .Op Fl -new
-.Op Fl -resume Op = Ns Ar id
+.Op Fl r , Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
-.Op Fl -model Ar id
-.Op Fl -effort Ar level
+.Op Fl m , Fl -model Ar id
+.Op Fl e , Fl -effort Ar level
 .Nm
 .Cm do
 .Op Fl -json
+.Op Fl v , Fl -verbose
 .Op Fl -new
-.Op Fl -resume Op = Ns Ar id
+.Op Fl r , Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
-.Op Fl -model Ar id
-.Op Fl -effort Ar level
+.Op Fl m , Fl -model Ar id
+.Op Fl e , Fl -effort Ar level
 .Op Ar prompt ...
 .Nm
 .Cm todo
 .Op Fl -json
+.Op Fl v , Fl -verbose
 .Op Fl -new
 .Op Fl p , Fl -provider Ar name
-.Op Fl -model Ar id
-.Op Fl -effort Ar level
+.Op Fl m , Fl -model Ar id
+.Op Fl e , Fl -effort Ar level
 .Nm
 .Cm continue
 .Op Fl -json
+.Op Fl v , Fl -verbose
 .Op Fl -new
 .Op Fl p , Fl -provider Ar name
-.Op Fl -model Ar id
-.Op Fl -effort Ar level
+.Op Fl m , Fl -model Ar id
+.Op Fl e , Fl -effort Ar level
 .Op Ar prompt ...
 .Nm
 .Cm attach
 .Op Fl -json
+.Op Fl v , Fl -verbose
 .Op Ar id
 .Nm
 .Cm sessions
@@ -219,6 +224,12 @@ error.
 .It Fl -new
 Start a sub-agent in the current directory instead of using the closest
 owning agent, even when a daemon already owns a parent directory.
+Valid with
+.Cm shell ,
+.Cm do ,
+.Cm todo ,
+and
+.Cm continue .
 .It Fl r , Fl -resume Op = Ns Ar id
 Resume a session by
 .Ar id
@@ -231,8 +242,18 @@ Use
 .Cm agentctl sessions
 to list the sessions recorded for this directory.
 Resuming without a prompt continues where the session stopped.
+Valid with
+.Cm shell
+and
+.Cm do .
 .It Fl p , Fl -provider Ar name
 Select the provider for this run.
+Valid with
+.Cm shell ,
+.Cm do ,
+.Cm todo ,
+and
+.Cm continue .
 .It Fl m , Fl -model Ar id
 Select the model for this run, overriding
 .Ev AGENTD_MODEL .
@@ -241,8 +262,20 @@ When no model is configured or the value is
 infer one from the provider's
 .Pa /models
 listing.
+Valid with
+.Cm shell ,
+.Cm do ,
+.Cm todo ,
+and
+.Cm continue .
 .It Fl e, Fl -effort Ar level
 Select reasoning effort for this run.
+Valid with
+.Cm shell ,
+.Cm do ,
+.Cm todo ,
+and
+.Cm continue .
 .It Fl v , Fl -verbose
 Show the diagnostics that are not part of the assistant's response on standard
 error, and include the file contents returned by a
@@ -250,6 +283,13 @@ error, and include the file contents returned by a
 tool call; by default those contents are omitted and only the
 .Cm [read] Ar path
 annotation is shown.
+Valid with
+.Cm shell ,
+.Cm do ,
+.Cm todo ,
+.Cm continue ,
+and
+.Cm attach .
 .It Fl h , Fl -help
 Show command help.
 .It Fl -version
