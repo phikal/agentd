@@ -110,6 +110,67 @@ let test_e2e_sexp () =
           check string "emacs reads every record back" "complete|hello from mock"
             checked.stdout))
 
+(* The Emacs front end in etc/emacs/: the minor mode reports the daemon that owns a
+   directory, a prompt is rendered into its conversation buffer, and a buffer visiting a file
+   the agent edits is read-only while the run lasts and reloaded and writable afterwards. *)
+let test_e2e_emacs_front_end () =
+  let candidates = [ "../etc/emacs/agentd.el"; "../../etc/emacs/agentd.el" ] in
+  match (Paths.which "emacs", List.find_opt Sys.file_exists candidates) with
+  | Some emacs, Some front_end ->
+      let front_end = Paths.canonical front_end in
+      let script =
+        "tool edit {\"path\": \"notes.txt\", \"old_string\": \"beta\", \"new_string\": \"gamma\"}\n\
+         end-turn\n\
+         text notes.txt now ends in gamma.\n\
+         end-turn\n"
+      in
+      with_integration ~script_text:script "emacs" (fun t ->
+          write_file (Filename.concat t.proj "notes.txt") "alpha\nbeta\n";
+          let programme =
+            Printf.sprintf
+              {|(progn
+                  (load-file %S)
+                  (require 'agentd)
+                  (setq agentd-program %S)
+                  (let* ((default-directory %S)
+                         (file-buffer (find-file-noselect "notes.txt"))
+                         (protected nil)
+                         (proc (agentd-prompt "change beta to gamma")))
+                    (while (process-live-p proc)
+                      (accept-process-output proc 0.05)
+                      (when (buffer-local-value 'buffer-read-only file-buffer)
+                        (setq protected t)))
+                    (accept-process-output proc 0.3)
+                    (princ (format "protected=%%s\n" protected))
+                    (princ (format "writable-after=%%s\n"
+                                   (not (buffer-local-value 'buffer-read-only file-buffer))))
+                    (princ (format "content=%%s\n"
+                                   (with-current-buffer file-buffer (buffer-string))))
+                    (princ (format "daemon=%%s\n" (and (agentd--owned-p default-directory) t)))
+                    (princ (format "conversation=%%s\n"
+                                   (with-current-buffer
+                                       (agentd--conversation-buffer default-directory)
+                                     (buffer-string))))))|}
+              front_end t.agentctl (t.proj ^ "/")
+          in
+          let checked =
+            run_proc ~prog:emacs
+              ~args:[ "--batch"; "--eval"; programme ]
+              ~env:(env_of t [ ("AGENTD_PROVIDER", "mock") ]) ~cwd:t.proj ()
+          in
+          let out = checked.stdout in
+          let has line = contains_substring ~sub:line out in
+          check int "emacs exits 0" 0 (exit_code checked);
+          check bool "the open file is read-only while the agent edits it" true
+            (has "protected=t");
+          check bool "the buffer is writable again afterwards" true
+            (has "writable-after=t");
+          check bool "the buffer is reloaded from disk" true (has "content=alpha\ngamma\n");
+          check bool "the agent's directory is known" true (has "daemon=t");
+          check bool "the conversation shows the answer" true
+            (has "notes.txt now ends in gamma."))
+  | _ -> ()
+
 let test_e2e_tools () =
   let script =
     "tool write {\"path\": \"a.txt\", \"content\": \"one\\ntwo\\n\"}\n\
@@ -943,6 +1004,7 @@ let tests =
   [
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "sexp records" `Quick test_e2e_sexp;
+    test_case "emacs front end" `Quick test_e2e_emacs_front_end;
     test_case "tool loop" `Quick test_e2e_tools;
     test_case "git identity" `Quick test_e2e_git_identity;
     test_case "model attribution" `Quick test_e2e_model_attribution;
