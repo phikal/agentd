@@ -200,7 +200,25 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                 emit_item item
               in
               append_item (Types.User { text = prompt_text; origin = prompt_origin });
-                  let system = Prompt.build ~cfg ~cwd:req.cwd ~model () in
+                  (* The model the provider reports having served a turn. A router such as
+                     OpenRouter answers with a model of its own choosing, so the model that did
+                     the work can differ from the one that was requested; attribution follows
+                     the served model once a turn names it, in the Environment section the model
+                     reads and in the Git author of commits it makes. *)
+                  let served_model = ref None in
+                  let attributed_model () =
+                    match !served_model with Some m when m <> model -> m | _ -> model
+                  in
+                  let prompt_cache = ref None in
+                  let system () =
+                    let label = attributed_model () in
+                    match !prompt_cache with
+                    | Some (cached, text) when cached = label -> text
+                    | _ ->
+                        let text = Prompt.build ~cfg ~cwd:req.cwd ~model:label () in
+                        prompt_cache := Some (label, text);
+                        text
+                  in
                   let tools =
                     List.map
                       (fun (tool : Tools.t) ->
@@ -223,7 +241,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                     context_tokens :=
                       Some
                         (Types.tokens_of_items (Types.context_window !items)
-                        + Types.text_token_estimate system);
+                        + Types.text_token_estimate (system ()));
                     ignore response_id;
                     ignore served_model;
                     ignore elapsed_ms;
@@ -246,7 +264,12 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                             provenance =
                               {
                                 Types.provider_label = None;
-                                model_label = None;
+                                (* A router's answer names the model that was actually served,
+                                   which is what the record should be attributed to. *)
+                                model_label =
+                                  (match served_model with
+                                  | Some m when m <> model -> Some m
+                                  | _ -> None);
                                 effort = resolved.effort;
                                 served_model;
                                 route = None;
@@ -271,7 +294,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                         cost = !total_cost;
                         context_tokens = !context_tokens;
                         provider = def.Config.id;
-                        model;
+                        model = attributed_model ();
                         effort = resolved.effort;
                       }
                     in
@@ -327,7 +350,9 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                     in
                     has_history
                     &&
-                    let tokens = Types.tokens_of_items window + Types.text_token_estimate system in
+                    let tokens =
+                      Types.tokens_of_items window + Types.text_token_estimate (system ())
+                    in
                     let limit = Config.context_limit cfg def in
                     let threshold = max 1 (Config.int cfg "compact.threshold") in
                     tokens * 100 >= limit * threshold
@@ -365,8 +390,11 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                                    http_status = r.http_status;
                                    message = r.message;
                                  })
-                        | Llm.Done { usage; response_id; served_model; _ } ->
-                            done_info := Some (usage, response_id, served_model);
+                        | Llm.Done { usage; response_id; served_model = served; _ } ->
+                            (match served with
+                            | Some m when String.trim m <> "" -> served_model := Some m
+                            | _ -> ());
+                            done_info := Some (usage, response_id, served);
                             Turn.consume turn event
                         | Llm.Error { message; usage; _ } ->
                             error_info := Some (message, usage);
@@ -375,7 +403,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                       let request : Llm.request =
                         {
                           cwd = req.cwd;
-                          system;
+                          system = system ();
                           items = Types.context_window !items;
                           tools;
                           effort = resolved.effort;
@@ -383,7 +411,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                           max_tokens = Config.max_tokens def;
                         }
                       in
-                      Diag.log_transcript cfg ~system ~tools request.Llm.items;
+                      Diag.log_transcript cfg ~system:(system ()) ~tools request.Llm.items;
                       let cancelled = ref false in
                       (try Provider.stream ~env ~cfg ~def ~cancel:req.cancel request ~model ~on_event:emit_llm
                        with Cancel.Cancelled -> cancelled := true);
@@ -476,7 +504,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                                           session_id = owner_id;
                                           tasks;
                                           cfg;
-                                          model;
+                                          model = attributed_model ();
                                           cancel = req.cancel;
                                           remote = req.remote;
                                         }
