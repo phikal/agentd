@@ -75,11 +75,18 @@ let load_existing ~cwd ~resume_id ~continue_session =
   | Some id, _ -> (
       match Session.find ~cwd id with
       | Some loaded -> Ok (Some loaded)
-      | None -> Error (Printf.sprintf "no session matching %s for this directory" id))
+      | None ->
+          Error
+            (Printf.sprintf
+               "no session matching %s for this directory; run 'agentctl sessions' to list \
+                recorded sessions"
+               id))
   | None, true -> (
       match Session.newest ~cwd with
       | Some loaded -> Ok (Some loaded)
-      | None -> Error "no session to continue for this directory")
+      | None ->
+          Error
+            "no session to continue for this directory; run 'agentctl do' to start a new one")
   | None, false -> Ok None
 
 type resolution = {
@@ -555,7 +562,12 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
 let compact_session ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
     ~(requested : Selection.t) ~cwd ~session_id ~focus ~(on_event : event -> unit) =
   match Session.find ~cwd session_id with
-  | None -> Error (Printf.sprintf "no session matching %s for this directory" session_id)
+  | None ->
+      Error
+        (Printf.sprintf
+           "no session matching %s for this directory; run 'agentctl sessions' to list recorded \
+            sessions"
+           session_id)
   | Some loaded -> (
       let selection =
         Selection.resolve ~cfg ~session:loaded.Session.last_selection ~requested

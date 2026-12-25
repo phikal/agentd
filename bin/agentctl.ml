@@ -401,7 +401,10 @@ let resolve_attach_run ~env conn ~cwd requested =
           | None -> (
               match List.find_opt (in_state "queued") runs with
               | Some run -> Ok run
-              | None -> Error "no active run for this directory")))
+              | None ->
+                  Error
+                    "no active run for this directory; use 'agentctl runs [DIR]' to find a run \
+                     id for 'agentctl attach ID'")))
 
 let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
   match resolve_attach_run ~env conn ~cwd attach with
@@ -936,7 +939,9 @@ let do_main ~todo ~continue opts rest =
     else None
   in
   if implicit_resume = None && not todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
-    prerr_endline "agentctl: no prompt provided";
+    prerr_endline
+      "agentctl: no prompt provided; try 'agentctl do \"your prompt\"', pipe text to \
+       'agentctl do', or run 'agentctl shell'";
     2
   end
   else
@@ -1028,7 +1033,9 @@ let do_main ~todo ~continue opts rest =
         else
           match (String.trim args_text, String.trim stdin_text) with
           | "", "" when not resuming && implicit_resume = None ->
-              prerr_endline "agentctl: no prompt provided";
+              prerr_endline
+                "agentctl: no prompt provided; try 'agentctl do \"your prompt\"', pipe text to \
+                 'agentctl do', or run 'agentctl shell'";
               2
           | a, "" -> submit a
           | "", s -> submit s

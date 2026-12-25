@@ -79,7 +79,11 @@ let resolve_provider ~cfg selection =
     | None -> (
         match Config.autoselect cfg with
         | Some def -> Ok def
-        | None -> Error (Printf.sprintf "no provider configured or available"))
+        | None ->
+            Error
+              (Printf.sprintf
+                 "no provider configured or available; export a provider API key (for example \
+                  OPENAI_API_KEY) or set AGENTD_PROVIDER"))
   in
   match provider_def with
   | Error e -> Error e

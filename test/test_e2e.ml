@@ -1132,6 +1132,28 @@ let test_e2e_closed_stdout () =
       check bool "no internal-error diagnostics" false
         (contains_substring ~sub:"internal error" result.stderr))
 
+(* Errors that name a missing input, provider, or run also point at the next command to try. *)
+let test_e2e_actionable_errors () =
+  with_integration ~script_text:"text hi\nend-turn\n" "actionable-errors" (fun t ->
+      let no_prompt = agentctl t [ "do" ] [] in
+      check int "a missing prompt exits 2" 2 (exit_code no_prompt);
+      check bool "the missing prompt names a way forward" true
+        (contains_substring ~sub:"no prompt provided" no_prompt.stderr
+        && contains_substring ~sub:"agentctl shell" no_prompt.stderr);
+      let no_provider = agentctl t [ "do"; "hi" ] [] in
+      check int "a missing provider exits 1" 1 (exit_code no_provider);
+      check bool "the missing provider names the variables" true
+        (contains_substring ~sub:"no provider configured or available" no_provider.stderr
+        && contains_substring ~sub:"OPENAI_API_KEY" no_provider.stderr
+        && contains_substring ~sub:"AGENTD_PROVIDER" no_provider.stderr);
+      let run = agentctl t [ "do"; "--provider"; "mock"; "hi" ] [] in
+      check int "the mock run starts a daemon" 0 (exit_code run);
+      let attach = agentctl t [ "attach" ] [] in
+      check int "attaching without an active run exits 1" 1 (exit_code attach);
+      check bool "the missing run points at 'agentctl runs'" true
+        (contains_substring ~sub:"no active run for this directory" attach.stderr
+        && contains_substring ~sub:"agentctl runs" attach.stderr))
+
 (* A provider error ends the run with outcome=error and a nonzero exit status. *)
 let test_e2e_error_outcome () =
   with_integration ~script_text:"error upstream is down\nend-turn\n" "error-outcome" (fun t ->
@@ -1575,6 +1597,7 @@ let tests =
     test_case "stdin prompt" `Quick test_e2e_stdin_prompt;
     test_case "stdin context" `Quick test_e2e_stdin_context;
     test_case "closed stdout" `Quick test_e2e_closed_stdout;
+    test_case "actionable errors" `Quick test_e2e_actionable_errors;
     test_case "error outcome" `Quick test_e2e_error_outcome;
     test_case "max_turns" `Quick test_e2e_max_turns;
     test_case "continue" `Quick test_e2e_continue;
