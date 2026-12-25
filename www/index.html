@@ -68,8 +68,8 @@ export OPENAI_API_KEY=...      # or ANTHROPIC_API_KEY, or a local server
 agentctl                       # interactive REPL
 agentctl do "list TODOs"       # one-shot answer on stdout
 printf "explain x" | agentctl do   # prompt from stdin
-agentctl -c                    # continue the latest session here
-agentctl daemon list           # inspect running daemons
+agentctl do -c "and then?"     # continue the latest session here
+agentctl list                  # inspect running daemons
 </pre>
 
 <h2>How it is put together</h2>

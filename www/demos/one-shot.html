@@ -40,7 +40,7 @@ session f5515eda-ca4c-40c3-b684-74bc3b08db3f
 Added NOTES.md with two TODOs; wc -l reports 3 lines.
 usage: in 1420 | cached 0 | out 61 | cost $0.0012 | turns 3 | 0.1s
 resume with: agentctl do --resume=f5515eda-ca4c-40c3-b684-74bc3b08db3f
-re-attach with: agentctl --attach=7cb17514-1b5e-4a62-b752-0e3d7e0999e8
+re-attach with: agentctl attach 7cb17514-1b5e-4a62-b752-0e3d7e0999e8
 </pre>
 
 <p>
@@ -100,25 +100,25 @@ session 591b910d-96f1-4145-b781-c331b3ea095f
 The failing test is test_config; it expects the new default.
 usage: in 520 | cached 0 | out 18 | cost $0.0002 | turns 1 | 0.0s
 resume with: agentctl do --resume=591b910d-96f1-4145-b781-c331b3ea095f
-re-attach with: agentctl --attach=33782154-48bc-4487-a328-1d26271752dd
+re-attach with: agentctl attach 33782154-48bc-4487-a328-1d26271752dd
 
-$ agentctl -c --provider mock "fix it"
+$ agentctl do -c --provider mock "fix it"
 agentctl: mock | mock (resumed)
 session 591b910d-96f1-4145-b781-c331b3ea095f
 Test_config passes now; I added the missing default to config.ml.
 usage: in 640 | cached 480 | out 21 | cost $0.0003 | turns 1 | 0.0s
 resume with: agentctl do --resume=591b910d-96f1-4145-b781-c331b3ea095f
-re-attach with: agentctl --attach=0c0fcbd2-bc6e-4590-945e-cdee93c1e3be
+re-attach with: agentctl attach 0c0fcbd2-bc6e-4590-945e-cdee93c1e3be
 
-$ agentctl daemon list
+$ agentctl list
 /home/me/project  pid 518983  /run/user/1000/agentd/d-f6e6705f58ef5eac.sock
 
-$ agentctl daemon status .
+$ agentctl status .
 root: /home/me/project
 pid: 518983
 socket: /run/user/1000/agentd/d-f6e6705f58ef5eac.sock
 version: 0.1.0
-protocol: 2
+protocol: 3
 children: 0
 tasks: 0
 </pre>
