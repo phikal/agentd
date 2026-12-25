@@ -220,7 +220,12 @@ detach, and re-attach without losing output.
 .Pp
 Runs for the same working directory execute one at a time in submission order.
 A prompt submitted while another run is active for that directory waits in the
-queue and reports its position on standard error.
+queue and reports its position on standard error. Unless
+.Fl -resume
+or
+.Fl -continue
+is explicitly given, a queued prompt inherits the session of the nearest predecessor that
+produced one, so overlapping prompts share a conversation.
 Cancelling a queued run removes it from the queue without executing it.
 The daemon never formats output for the user; every rendered byte is produced
 by

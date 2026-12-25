@@ -1083,6 +1083,11 @@ let test_runs () =
   let ahead_c, spawn_c = Runs.enqueue q c in
   check int "other directory is independent" 0 ahead_c;
   check bool "other directory spawns its own worker" true spawn_c;
+  Runs.set_started a ~session_id:(Some "session-a") ~provider:"mock" ~model:"mock";
+  check (option string) "queued run inherits its active predecessor" (Some "session-a")
+    (Runs.inherited_session_id b);
+  check (option string) "independent directory has no predecessor session" None
+    (Runs.inherited_session_id c);
   let queued_summary = Runs.summary q b in
   check bool "queued status" true (queued_summary.Runs.status = Runs.Queued);
   check (option int) "queue position behind queued head" (Some 2)
@@ -1103,7 +1108,22 @@ let test_runs () =
   let d = mk "d" "/one" in
   let ahead_d, spawn_d = Runs.enqueue q d in
   check int "idle directory starts fresh" 0 ahead_d;
-  check bool "fresh worker spawned" true spawn_d
+  check bool "fresh worker spawned" true spawn_d;
+  check (option string) "a fresh run has no inherited session" None (Runs.inherited_session_id d);
+  let inheritance = Runs.create_registry ~keep:4 in
+  let first = Runs.create inheritance ~id:"first" ~cwd:"/inherit" in
+  let cancelled = Runs.create inheritance ~id:"cancelled" ~cwd:"/inherit" in
+  let successor = Runs.create inheritance ~id:"successor" ~cwd:"/inherit" in
+  ignore (Runs.enqueue inheritance first);
+  ignore (Runs.enqueue inheritance cancelled);
+  ignore (Runs.enqueue inheritance successor);
+  Runs.set_started first ~session_id:(Some "session-a") ~provider:"mock" ~model:"mock";
+  check (option string) "a queued predecessor retains its session" (Some "session-a")
+    (Runs.inherited_session_id successor);
+  ignore (Runs.take_queued inheritance ~id:"cancelled");
+  Runs.finish cancelled [ Jsonu.field "outcome" (`String "interrupted") ];
+  check (option string) "a cancelled predecessor does not break inheritance" (Some "session-a")
+    (Runs.inherited_session_id successor)
 
 let test_git_author_env () =
   with_isolated_xdg (fun ~dir:_ ~config:_ ~state:_ ->

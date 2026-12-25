@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Prompts queued behind another run now inherit its session unless `--resume` or `--continue` is
+  explicitly given, so overlapping prompts share one conversation.
+
 - The agent's commit guidance now explains that small, focused commits with concise rationales
   complement the session output log when reviewing its background work.
 

@@ -223,19 +223,25 @@ let start_run (st : state) (run : Runs.run) ~cwd ~params =
     | Some fields -> ignore (Runs.append run fields)
     | None -> ()
   in
-  let req : Agent.run_request =
+  let explicit_resume =
+    Jsonu.get_string "resume_id" params <> None
+    || Option.value (Jsonu.get_bool "continue" params) ~default:false
+  in
+  let run_request inherited_session_id : Agent.run_request =
     {
       cwd;
       prompt = Option.value (Jsonu.get_string "prompt" params) ~default:"";
       selection = selection_of_params params;
       resume_id = Jsonu.get_string "resume_id" params;
       continue_session = Option.value (Jsonu.get_bool "continue" params) ~default:false;
+      inherited_session_id = (if explicit_resume then None else inherited_session_id);
       on_event;
       cancel = run.cancel;
       remote = (fun ~path ~tool ~args -> forward_tool st ~path ~tool ~args);
     }
   in
   let job () =
+    let req = run_request (Runs.inherited_session_id run) in
     try Agent.run ~env:st.env ~sw:st.sw ~cfg ~tasks:st.tasks req
     with exn ->
       {
@@ -300,7 +306,7 @@ let handle_resolve (st : state) conn ~id ~params =
       in
       (match
          Agent.resolve ~preflight:true ~env:st.env ~cfg ~requested ~cwd ~resume_id
-           ~continue_session
+           ~continue_session ~inherited_session_id:None
        with
       | Error message -> Protocol.send conn (Protocol.error ~id message)
       | Ok resolved ->
