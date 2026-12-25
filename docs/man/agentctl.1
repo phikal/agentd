@@ -148,6 +148,9 @@ Errors and warnings go to standard error in both modes.
 .It Fl -json
 Write a JSONL stream to standard output: a session record, conversation records
 as they are written, and a closing result record.
+Mutually exclusive with
+.Fl -sexp ;
+giving both is a usage error.
 Valid with
 .Cm do
 and
@@ -287,7 +290,11 @@ with
 .Fl -verbose .
 With no positional prompt, standard input is read when piped or redirected.
 Options may be placed before or after
-.Cm do .
+.Cm do ;
+write
+.Sq --
+before a prompt that begins with a dash, as in
+.Ql agentctl do -- "-x is broken" .
 .It Cm attach Op Ar id
 Follow a run already executing in the daemon instead of starting a new one.
 With an id, attach to that run, including a finished one; without one, attach
