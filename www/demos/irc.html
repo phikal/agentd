@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd demos: the IRC front end</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="home" href="../index.html">
+<link rel="up" href="index.html">
+<link rel="prev" href="web.html">
+</head>
+<body>
+
+<header>
+<nav>
+<a href="../index.html">agentd</a> |
+<a href="index.html">demos</a>: <strong>IRC front end</strong> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</nav>
+</header>
+
+<hr>
+
+<main>
+
+<p>
+<code>etc/irc/agentd-ircd</code> is a small localhost IRC server whose channels are agentd
+sessions. Any IRC client can connect to <code>127.0.0.1:6667</code>; join a channel and every
+message sent there becomes a prompt, answered in the channel by the <code>agentd</code>
+nickname. Each channel is its own session and workspace, and follow-up messages resume the
+channel's session, so the model still sees what it did earlier. Private messages to the
+server nickname use separate per-sender sessions.
+</p>
+
+<p>
+This is an irssi session in <code>#room</code>, logged with the scripted <code>mock</code>
+provider. The client nick is <code>phi</code>, the responding server nick is
+<code>agentd</code>, and the <code>* agentd</code> line is the CTCP ACTION the server sends
+while a run is in progress:
+</p>
+
+<pre><samp>#room: &lt; <var>phi</var>&gt; <kbd>write and run a hello world script</kbd>
+#room:  * <var>agentd</var> thinking with agentd
+#room: &lt; <var>agentd</var>&gt; Wrote hello.py; it prints hello, world.
+#room: &lt; <var>phi</var>&gt; <kbd>what does hello.py print?</kbd>
+#room:  * <var>agentd</var> thinking with agentd
+#room: &lt; <var>agentd</var>&gt; hello.py prints hello, world.</samp></pre>
+
+<p>
+The second answer came from a run resuming the first message's session, so the model saw the
+file it had written and its earlier answer. The channel's workspace under
+<code>AGENTD_IRC_DIR</code> holds the created <code>hello.py</code>.
+</p>
+
+<h2>Setup</h2>
+
+<pre>
+    make
+    install -Dm755 etc/irc/agentd-ircd ~/.local/bin/agentd-ircd
+    agentd-ircd
+</pre>
+
+<p>
+It listens on <code>127.0.0.1:6667</code> by default without encryption. Connect with any IRC
+client and join a channel, for example in irssi:
+<code>/connect 127.0.0.1 6667</code> and <code>/join #room</code>. Provider credentials and
+selection are agentd's usual configuration: <code>AGENTD_PROVIDER</code>,
+<code>AGENTD_MODEL</code>, the provider credential variables, and
+<code>$XDG_CONFIG_HOME/agentd/config.sh</code> are inherited by each <code>agentctl</code>
+run. Nothing in the core is IRC-aware: the server drives
+<code>agentctl do --json</code> and <code>--resume</code>.
+</p>
+
+<h2>Configuration</h2>
+
+<p>
+The optional settings use the <code>AGENTD_IRC_</code> prefix; the defaults and the full
+table are in
+<a href="https://github.com/phikal/agentd/blob/master/etc/irc/README.md">etc/irc/README.md</a>:
+</p>
+
+<ul>
+<li><code>AGENTD_IRC_NICK</code> -- responding nickname, <code>agentd</code> by default.</li>
+<li><code>AGENTD_IRC_ALLOW</code> -- comma-separated sender nick patterns; <code>*</code>
+    accepts everyone and logs a warning.</li>
+<li><code>AGENTD_IRC_DIR</code> -- root for the per-channel workspaces,
+    <code>~/agentd-irc</code> by default.</li>
+<li><code>AGENTD_IRC_AGENTCTL</code> -- the client executable to run (default
+    <code>agentctl</code>).</li>
+<li><code>AGENTD_IRC_TIMEOUT</code> -- seconds allowed for one agent run (default
+    <code>120</code>).</li>
+<li><code>AGENTD_IRC_STATE_FILE</code> -- channel-to-session mappings, in
+    <code>$XDG_STATE_HOME/agentd/irc/sessions.json</code> by default.</li>
+</ul>
+
+<h2>Security</h2>
+
+<p>
+IRC nicknames are not authenticated identities, and the server has no authentication and no
+encryption. It is meant only for loopback use: set <code>AGENTD_IRC_ALLOW</code> to trusted
+nicknames, point <code>AGENTD_IRC_DIR</code> at a dedicated or disposable directory rather
+than one containing secrets, and do not expose the port to an untrusted network. The agent's
+sandbox setting still applies when <code>bwrap</code> is available; set
+<code>AGENTD_MAX_TURNS</code> to bound unattended runs.
+</p>
+
+<h2>The end-to-end test</h2>
+
+<p>
+<code>python3 etc/irc/test_irc.py</code> runs the server against the real
+<code>agentctl</code> and the scripted mock provider with an isolated XDG environment and
+checks channel and private-message routing, separate sessions, resume behavior, sender
+filtering, automatic channel sessions, and basic IRC client commands. It prints:
+</p>
+
+<pre>
+ok: a new private session starts at the first scripted turn
+ok: a resumed session advances to the second scripted turn
+ok: channel and private sessions are separate
+ok: conversations use different sessions
+ok: disallowed sender gets no answer
+ok: a newly joined channel gets its own session
+all IRC server checks passed
+</pre>
+
+</main>
+
+<hr>
+
+<footer>
+<p>
+<a href="web.html">previous: the web front end</a>
+</p>
+</footer>
+
+</body>
+</html>
