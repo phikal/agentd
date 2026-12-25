@@ -1020,7 +1020,7 @@ let test_prompt_commit_guidance () =
                   with_env_var "AGENTD_NO_SKILLS" "1" (fun () ->
                       let cfg = Config.load () in
                       check bool "default prompt asks for frequent commits" true
-                        (contains_substring ~sub:"Commit aggressively"
+                        (contains_substring ~sub:"commit each small feature or fix separately"
                            Prompt.default_system_prompt
                         && contains_substring ~sub:"Co-authored-by"
                              Prompt.default_system_prompt);
