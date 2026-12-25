@@ -564,7 +564,19 @@ let test_session () =
             | None -> false);
           check string "newest" header.id (Option.get (Session.newest ~cwd)).header.id;
           let _, cost = Session.total_usage loaded.items in
-          check (option (float 0.0001)) "cost total" (Some 0.5) cost))
+          check (option (float 0.0001)) "cost total" (Some 0.5) cost;
+          (* A record appended after a crash left a partial line starts on a fresh line, so it
+             is not glued onto the fragment and lost. *)
+          let partial_path = Filename.concat cwd "partial.jsonl" in
+          let open_out = open_out_gen [ Open_append; Open_creat; Open_binary ] 0o600 partial_path in
+          output_string open_out (Jsonu.to_string (Session.header_to_json header) ^ "\n{\"kind\":");
+          close_out open_out;
+          Session.append_record partial_path (Session.Item (Types.user_text "after crash"));
+          let repaired = Option.get (Session.parse_file partial_path) in
+          check (list string) "record after a partial line survived" [ "after crash" ]
+            (List.filter_map
+               (function Types.User { text; _ } -> Some text | _ -> None)
+               repaired.items)))
 
 let test_turn () =
   let turn = Turn.init () in

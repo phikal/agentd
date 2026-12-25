@@ -129,12 +129,33 @@ let parse_file path =
           { path; header; records; items; last_selection })
         !header
 
+(* Whether [path] ends with a newline. A daemon that dies mid-write can leave a partial line, and
+   a record appended after it would be glued onto the fragment and lost, so [append_line] starts a
+   fresh line first. A missing or unreadable file counts as newline-terminated. *)
+let ends_with_newline path =
+  match (try Some (Unix.openfile path [ Unix.O_RDONLY ] 0) with Unix.Unix_error _ -> None) with
+  | None -> true
+  | Some fd ->
+      Fun.protect
+        ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
+        (fun () ->
+          try
+            let size = (Unix.fstat fd).Unix.st_size in
+            if size = 0 then true
+            else begin
+              ignore (Unix.lseek fd (size - 1) Unix.SEEK_SET);
+              let byte = Bytes.create 1 in
+              Unix.read fd byte 0 1 = 1 && Bytes.get byte 0 = '\n'
+            end
+          with Unix.Unix_error _ -> true)
+
 let append_line path json =
   let line = Jsonu.to_string json ^ "\n" in
   let oc = open_out_gen [ Open_append; Open_creat; Open_binary ] 0o600 path in
   Fun.protect
     ~finally:(fun () -> close_out_noerr oc)
     (fun () ->
+      if not (ends_with_newline path) then output_char oc '\n';
       output_string oc line;
       flush oc)
 
