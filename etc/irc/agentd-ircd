@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A small IRC server for the agentd IRC example.
+
+It intentionally implements only the commands needed by a local demo: registration,
+channels, private messages, invites, capability negotiation, and typing tags. It binds
+to loopback by default and has no authentication unless AGENTD_IRCD_PASSWORD is set.
+"""
+
+import argparse
+import os
+import socketserver
+import sys
+import threading
+
+
+SERVER_NAME = "localhost"
+
+
+def casemap(name):
+    """Use the RFC 1459 case folding for channel and nickname comparisons."""
+    return name.lower().translate(str.maketrans("[]\\^", "{}|~"))
+
+
+def parse_line(line):
+    tags = {}
+    if line.startswith("@"):
+        raw_tags, line = line.split(" ", 1)
+        for item in raw_tags[1:].split(";"):
+            key, separator, value = item.partition("=")
+            tags[key] = value if separator else ""
+    prefix = None
+    if line.startswith(":"):
+        prefix, line = line[1:].split(" ", 1)
+    if " :" in line:
+        head, trailing = line.split(" :", 1)
+        params = head.split()
+        params.append(trailing)
+    else:
+        params = line.split()
+    if not params:
+        return tags, prefix, "", []
+    return tags, prefix, params.pop(0).upper(), params
+
+
+def tag_text(tags):
+    if not tags:
+        return ""
+    return "@" + ";".join(f"{key}={value}" for key, value in tags.items()) + " "
+
+
+class Client:
+    def __init__(self, handler):
+        self.handler = handler
+        self.nick = None
+        self.user = None
+        self.registered = False
+        self.cap_negotiating = False
+        self.channels = set()
+        self.caps = set()
+        self.write_lock = threading.Lock()
+
+    @property
+    def prefix(self):
+        user = self.user or "unknown"
+        return f"{self.nick}!{user}@localhost"
+
+    def send(self, line):
+        data = (line + "\r\n").encode("utf-8", "replace")
+        with self.write_lock:
+            self.handler.wfile.write(data)
+            self.handler.wfile.flush()
+
+
+class IrcServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address, handler, password=None):
+        super().__init__(address, handler)
+        self.password = password
+        self.clients = set()
+        self.lock = threading.Lock()
+
+    def add(self, client):
+        with self.lock:
+            self.clients.add(client)
+
+    def remove(self, client):
+        with self.lock:
+            self.clients.discard(client)
+            clients = list(self.clients)
+        for other in clients:
+            for channel in client.channels:
+                if channel in other.channels:
+                    other.send(f":{client.prefix} QUIT :Client disconnected")
+
+    def find(self, nick):
+        wanted = casemap(nick)
+        with self.lock:
+            return next((c for c in self.clients if c.nick and casemap(c.nick) == wanted), None)
+
+    def members(self, channel):
+        wanted = casemap(channel)
+        with self.lock:
+            return [c for c in self.clients if any(casemap(c) == wanted for c in c.channels)]
+
+    def broadcast(self, channel, line, exclude=None):
+        for client in self.members(channel):
+            if client is not exclude:
+                try:
+                    client.send(line)
+                except (OSError, ValueError):
+                    pass
+
+    def register(self, client):
+        if client.registered or client.cap_negotiating or not client.nick or not client.user:
+            return
+        client.registered = True
+        nick = client.nick
+        client.send(f":{SERVER_NAME} 001 {nick} :Welcome to the local IRC demo, {nick}")
+        client.send(f":{SERVER_NAME} 002 {nick} :Your host is {SERVER_NAME}")
+        client.send(f":{SERVER_NAME} 003 {nick} :This server was created just now")
+        client.send(f":{SERVER_NAME} 004 {nick} {SERVER_NAME} agentd-ircd 1.0")
+        client.send(f":{SERVER_NAME} 375 {nick} :- {SERVER_NAME} Message of the day -")
+        client.send(f":{SERVER_NAME} 372 {nick} :- Local agentd IRC demo")
+        client.send(f":{SERVER_NAME} 376 {nick} :End of /MOTD command")
+
+    def names(self, client, channel):
+        nicks = [c.nick for c in self.members(channel) if c.nick]
+        client.send(f":{SERVER_NAME} 353 {client.nick} = {channel} :{' '.join(nicks)}")
+        client.send(f":{SERVER_NAME} 366 {client.nick} {channel} :End of /NAMES list")
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def setup(self):
+        super().setup()
+        self.client = Client(self)
+        self.server.add(self.client)
+
+    def finish(self):
+        self.server.remove(self.client)
+        super().finish()
+
+    def handle(self):
+        while True:
+            try:
+                raw = self.rfile.readline(8192)
+            except ConnectionResetError:
+                # A client disappearing without QUIT is a normal disconnect.
+                return
+            if not raw:
+                return
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            if not line:
+                continue
+            try:
+                if not self.dispatch(line):
+                    return
+            except (OSError, ValueError) as err:
+                self.client.send(f":{SERVER_NAME} ERROR :{err}")
+                return
+
+    def dispatch(self, line):
+        tags, _prefix, command, params = parse_line(line)
+        client = self.client
+        if command == "CAP":
+            self.capability(params)
+            return True
+        if command == "PASS":
+            supplied = params[0] if params else ""
+            if self.server.password and supplied != self.server.password:
+                client.send(f":{SERVER_NAME} ERROR :Password incorrect")
+                return False
+            return True
+        if command == "NICK":
+            self.nick(params)
+        elif command == "USER":
+            client.user = params[0] if params else "unknown"
+        elif command == "PING":
+            token = params[0] if params else ""
+            client.send(f":{SERVER_NAME} PONG {SERVER_NAME} :{token}")
+            return True
+        elif not client.registered:
+            return True
+        elif command == "JOIN":
+            self.join(params)
+        elif command == "PART":
+            self.part(params)
+        elif command in ("PRIVMSG", "NOTICE", "TAGMSG"):
+            self.message(command, tags, params)
+        elif command == "INVITE":
+            self.invite(params)
+        elif command == "AWAY":
+            self.away(params)
+        elif command == "QUIT":
+            return False
+        else:
+            client.send(f":{SERVER_NAME} 421 {client.nick or '*'} {command} :Unknown command")
+        self.server.register(client)
+        return True
+
+    def capability(self, params):
+        client = self.client
+        if params and params[0].upper() not in ("LS", "REQ", "END"):
+            params = params[1:]
+        if not params:
+            return
+        subcommand = params[0].upper()
+        if subcommand in ("LS", "REQ"):
+            client.cap_negotiating = True
+        if subcommand == "LS":
+            client.send(f":{SERVER_NAME} CAP * LS :away-notify message-tags")
+        elif subcommand == "REQ":
+            requested = params[1].split() if len(params) > 1 else []
+            supported = {"away-notify", "message-tags"}
+            acknowledged = [cap for cap in requested if cap in supported]
+            rejected = [cap for cap in requested if cap not in supported]
+            if acknowledged:
+                client.caps.update(acknowledged)
+                client.send(f":{SERVER_NAME} CAP {client.nick or '*'} ACK :{' '.join(acknowledged)}")
+            if rejected:
+                client.send(f":{SERVER_NAME} CAP {client.nick or '*'} NAK :{' '.join(rejected)}")
+        elif subcommand == "END":
+            client.cap_negotiating = False
+            self.server.register(client)
+
+    def nick(self, params):
+        client = self.client
+        if not params:
+            return
+        new_nick = params[0]
+        if client.nick is None:
+            if self.server.find(new_nick) is not None:
+                client.send(f":{SERVER_NAME} 433 * {new_nick} :Nickname is already in use")
+                return
+            client.nick = new_nick
+        elif casemap(client.nick) != casemap(new_nick):
+            if self.server.find(new_nick) is not None:
+                client.send(f":{SERVER_NAME} 433 {client.nick} {new_nick} :Nickname is already in use")
+                return
+            old_prefix = client.prefix
+            old_nick = client.nick
+            client.nick = new_nick
+            for channel in client.channels:
+                self.server.broadcast(channel, f":{old_prefix} NICK :{new_nick}")
+            client.send(f":{old_prefix} NICK :{new_nick}")
+            if old_nick != new_nick:
+                client.caps = set(client.caps)
+        self.server.register(client)
+
+    def join(self, params):
+        client = self.client
+        if not params:
+            return
+        for channel in params[0].split(","):
+            if not channel or channel[0] not in "#&":
+                continue
+            client.channels.add(channel)
+            self.server.broadcast(channel, f":{client.prefix} JOIN :{channel}")
+            self.server.names(client, channel)
+
+    def part(self, params):
+        client = self.client
+        if not params:
+            return
+        reason = params[1] if len(params) > 1 else client.nick
+        for channel in params[0].split(","):
+            if channel not in client.channels:
+                continue
+            self.server.broadcast(channel, f":{client.prefix} PART {channel} :{reason}")
+            client.channels.discard(channel)
+
+    def message(self, command, tags, params):
+        client = self.client
+        if len(params) < 2:
+            return
+        target, text = params[0], params[1]
+        line = f"{tag_text(tags)}:{client.prefix} {command} {target} :{text}"
+        if target.startswith(("#", "&")):
+            self.server.broadcast(target, line, exclude=client)
+        else:
+            recipient = self.server.find(target)
+            if recipient is not None:
+                try:
+                    recipient.send(line)
+                except (OSError, ValueError):
+                    pass
+
+    def invite(self, params):
+        client = self.client
+        if len(params) < 2:
+            return
+        invitee, channel = params[0], params[1]
+        recipient = self.server.find(invitee)
+        if recipient is not None:
+            recipient.send(f":{client.prefix} INVITE {invitee} :{channel}")
+
+    def away(self, params):
+        client = self.client
+        text = params[0] if params else ""
+        suffix = f" :{text}" if text else ""
+        with self.server.lock:
+            clients = list(self.server.clients)
+        for other in clients:
+            if other is client:
+                continue
+            if any(casemap(c) == casemap(channel) for c in other.channels for channel in client.channels):
+                other.send(f":{client.prefix} AWAY{suffix}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Host a small local IRC server for agentd")
+    parser.add_argument("--host", default="127.0.0.1", help="listen address (default: loopback)")
+    parser.add_argument("--port", type=int, default=6667, help="listen port (default: 6667)")
+    args = parser.parse_args(argv)
+    password = os.environ.get("AGENTD_IRCD_PASSWORD") or None
+    try:
+        server = IrcServer((args.host, args.port), Handler, password=password)
+    except OSError as err:
+        print(f"agentd-ircd: {err}", file=sys.stderr)
+        return 1
+    host, port = server.server_address[:2]
+    print(f"agentd-ircd: listening on {host}:{port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
