@@ -17,6 +17,7 @@ let status_text = function Queued -> "queued" | Running -> "running" | Finished 
 type run = {
   id : string;
   cwd : string;
+  mutable predecessor : run option;
   started : float;
   cancel : Cancel.t;
   mutex : Eio.Mutex.t;
@@ -92,6 +93,7 @@ let create registry ~id ~cwd =
         {
           id;
           cwd;
+          predecessor = None;
           started = Unix.gettimeofday ();
           cancel = Cancel.create ();
           mutex = Eio.Mutex.create ();
@@ -110,11 +112,21 @@ let create registry ~id ~cwd =
       run)
 
 (* Place [run] at the end of the queue for its directory. Returns the number of runs already
-   ahead of it and whether the caller must start a worker fiber for that directory. *)
+   ahead of it and whether the caller must start a worker fiber for that directory. The
+   predecessor is retained so an unrequested follow-up can inherit the session it ran in. *)
 let enqueue registry (run : run) =
   Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
       let waiting = Option.value (Hashtbl.find_opt registry.queues run.cwd) ~default:[] in
       let ahead = List.length waiting + (if Hashtbl.mem registry.active run.cwd then 1 else 0) in
+      let predecessor =
+        match Hashtbl.find_opt registry.active run.cwd with
+        | Some id -> Hashtbl.find_opt registry.runs id
+        | None -> (
+            match List.rev waiting with
+            | id :: _ -> Hashtbl.find_opt registry.runs id
+            | [] -> None)
+      in
+      run.predecessor <- predecessor;
       Hashtbl.replace registry.queues run.cwd (waiting @ [ run.id ]);
       Eio.Mutex.use_rw ~protect:false run.mutex (fun () -> run.status <- Queued);
       let spawn = not (Hashtbl.mem registry.workers run.cwd) in
@@ -203,6 +215,18 @@ let events_after (run : run) after =
       take [] run.events_rev)
 
 let result_of (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.result)
+
+let session_id (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.session_id)
+
+(* Find the nearest session produced by a predecessor. Cancelled or failed runs may not have
+   started, so they do not break inheritance for the runs behind them. *)
+let rec inherited_session_id (run : run) =
+  match run.predecessor with
+  | None -> None
+  | Some previous -> (
+      match session_id previous with
+      | Some id -> Some id
+      | None -> inherited_session_id previous)
 
 let last_seq (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.next_seq - 1)
 

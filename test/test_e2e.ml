@@ -554,10 +554,10 @@ let test_e2e_queue () =
       let io1, _out1, _err1, pid1 = spawn "one" [] "one" in
       check bool "first run creates a session" true (wait_for_session t);
       Unix.sleepf 0.2;
-      let io2, _out2, err2, pid2 = spawn "two" [ "--continue"; "--verbose" ] "two" in
+      let io2, _out2, err2, pid2 = spawn "two" [ "--verbose" ] "two" in
       check bool "second run reports queued" true
         (wait_for_contents err2 "queued" (Unix.gettimeofday () +. 5.));
-      let io3, _out3, err3, pid3 = spawn "three" [ "--continue"; "--verbose" ] "three" in
+      let io3, _out3, err3, pid3 = spawn "three" [ "--verbose" ] "three" in
       check bool "third run reports queued" true
         (wait_for_contents err3 "queued" (Unix.gettimeofday () +. 5.));
       Unix.kill pid3 Sys.sigint;
@@ -581,7 +581,17 @@ let test_e2e_queue () =
         (Option.bind (result_record result2.stdout) (fun j -> Jsonu.get_string "text" j));
       check (option string) "cancelled queued outcome" (Some "interrupted")
         (outcome_of result3.stdout);
-      (* Both executed prompts continued the same session in order; the cancelled request
+      let session_ids =
+        List.map
+          (fun result ->
+            Option.bind (result_record result.stdout) (fun j -> Jsonu.get_string "session_id" j))
+          [ result1; result2 ]
+      in
+      (match session_ids with
+      | [ Some first_id; Some second_id ] ->
+          check string "overlapping prompts share one session" first_id second_id
+      | _ -> fail "both runs must report a session");
+      (* Both executed prompts inherited the same session in order; the cancelled request
          never started and left no trace. *)
       with_env_var "XDG_STATE_HOME" t.state (fun () ->
           let loaded = Option.get (Session.newest ~cwd:t.proj) in
@@ -590,7 +600,8 @@ let test_e2e_queue () =
               (function Types.User { text; origin = None } -> Some text | _ -> None)
               loaded.items
           in
-          check (list string) "queued prompts ran in order" [ "one"; "two" ] user_texts))
+          check (list string) "queued prompts ran in order" [ "one"; "two" ] user_texts;
+          check int "one session holds both prompts" 1 (List.length (Session.session_files ~cwd:t.proj))))
 
 let test_e2e_attach_follow () =
   let script = "text first\ndelay 2000\ntext second\nend-turn\n" in

@@ -44,6 +44,7 @@ type run_request = {
   selection : Selection.t;
   resume_id : string option;
   continue_session : bool;
+  inherited_session_id : string option;
   on_event : event -> unit;
   cancel : Cancel.t;
   remote : path:string -> tool:string -> args:string -> string option;
@@ -93,8 +94,14 @@ type resolution = {
 (* Fully resolve provider and model for a request, running model inference when needed. Shared
    by the run loop and the [resolve] protocol method so clients can fail before a prompt. *)
 let resolve ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
-    ~resume_id ~continue_session =
-  match load_existing ~cwd ~resume_id ~continue_session with
+    ~resume_id ~continue_session ~inherited_session_id =
+  match
+    match (resume_id, continue_session, inherited_session_id) with
+    | Some id, _, _ -> load_existing ~cwd ~resume_id:(Some id) ~continue_session
+    | _, true, _ -> load_existing ~cwd ~resume_id ~continue_session
+    | None, false, Some id -> load_existing ~cwd ~resume_id:(Some id) ~continue_session:false
+    | None, false, None -> Ok None
+  with
   | Error message -> Error message
   | Ok existing ->
       let session_selection =
@@ -131,7 +138,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
   in
   match
     resolve ~preflight:false ~env ~cfg ~requested:req.selection ~cwd:req.cwd ~resume_id:req.resume_id
-      ~continue_session:req.continue_session
+      ~continue_session:req.continue_session ~inherited_session_id:req.inherited_session_id
   with
   | Error message -> fail message
   | Ok resolved -> (
