@@ -7,7 +7,6 @@
 .Sh SYNOPSIS
 .Nm
 .Op Cm shell
-.Op Fl c
 .Op Fl -new
 .Op Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
@@ -15,11 +14,24 @@
 .Op Fl -effort Ar level
 .Nm
 .Cm do
-.Op Fl -todo
 .Op Fl -json
-.Op Fl c
 .Op Fl -new
 .Op Fl -resume Op = Ns Ar id
+.Op Fl p , Fl -provider Ar name
+.Op Fl -model Ar id
+.Op Fl -effort Ar level
+.Op Ar prompt ...
+.Nm
+.Cm todo
+.Op Fl -json
+.Op Fl -new
+.Op Fl p , Fl -provider Ar name
+.Op Fl -model Ar id
+.Op Fl -effort Ar level
+.Nm
+.Cm continue
+.Op Fl -json
+.Op Fl -new
 .Op Fl p , Fl -provider Ar name
 .Op Fl -model Ar id
 .Op Fl -effort Ar level
@@ -71,6 +83,10 @@ The first positional argument selects a subcommand; with no subcommand (or with
 runs an interactive, line-oriented read-eval-print loop.
 .Cm agentctl do
 runs a single prompt to completion and exits.
+.Cm agentctl todo
+works through TODO notes and waits for changes,
+.Cm agentctl continue
+resumes the most recent session for the directory, and
 .Cm agentctl attach
 follows a run already executing in the daemon.
 .Cm agentctl sessions
@@ -170,7 +186,9 @@ Errors and warnings go to standard error in both modes.
 .Bl -tag -width Ds
 .It Fl -json
 With
-.Cm do
+.Cm do ,
+.Cm todo ,
+.Cm continue ,
 and
 .Cm attach ,
 write a JSONL stream to standard output: a session record, conversation records
@@ -186,6 +204,8 @@ and
 write one JSON object per line instead of the human-readable listing.
 Valid with
 .Cm do ,
+.Cm todo ,
+.Cm continue ,
 .Cm attach ,
 .Cm sessions ,
 .Cm list ,
@@ -196,30 +216,6 @@ and
 .Cm kill .
 Any other option used with a subcommand that does not accept it is a usage
 error.
-.It Fl c , Fl -continue
-Resume the most recent session for the current directory.
-.It Fl -todo
-Run without a prompt or standard input, with or without the
-.Cm do
-subcommand.
-Look for TODO files (including names such as
-.Pa TODO.md )
-and TODO comments under the current directory.
-In Git, scan tracked and non-ignored untracked files.
-Skip symlinks, binary files and files larger than 4 MiB.
-After each successful run, submit new or changed notes in the same session
-until no new work remains.
-Unchanged notes are not retried.
-While idle, wait for file changes and rescan; the first time it has nothing to do it says
-so on standard error and names the directory it is watching.
-Tool calls and assistant output are shown as they arrive.
-Press Ctrl-C while idle to stop TODO mode normally.
-During a run, press Ctrl-C to interrupt the current run and pause for a
-correction.
-Enter a correction to continue in the same session, press Enter to retry
-the TODO prompt, or press Ctrl-C again to stop; end-of-file also stops.
-Use only in trusted trees: the agent can edit files, run commands and
-commit changes without confirmation.
 .It Fl -new
 Start a sub-agent in the current directory instead of using the closest
 owning agent, even when a daemon already owns a parent directory.
@@ -269,9 +265,9 @@ Runs for the same working directory execute one at a time in submission order.
 A prompt submitted while another run is active for that directory waits in the
 queue and reports its position on standard error. Unless
 .Fl -resume
-or
-.Fl -continue
-is explicitly given, a queued prompt inherits the session of the nearest predecessor that
+is explicitly given or the prompt comes from
+.Cm agentctl continue ,
+a queued prompt inherits the session of the nearest predecessor that
 produced one, so overlapping prompts share a conversation.
 Cancelling a queued run removes it from the queue without executing it.
 The daemon never formats output for the user; every rendered byte is produced
@@ -322,6 +318,35 @@ write
 .Sq --
 before a prompt that begins with a dash, as in
 .Ql agentctl do -- "-x is broken" .
+.It Cm todo
+Run without a prompt or standard input.
+Look for TODO files (including names such as
+.Pa TODO.md )
+and TODO comments under the current directory.
+In Git, scan tracked and non-ignored untracked files.
+Skip symlinks, binary files and files larger than 4 MiB.
+After each successful run, submit new or changed notes in the same session
+until no new work remains.
+Unchanged notes are not retried.
+While idle, wait for file changes and rescan; the first time it has nothing to do it says
+so on standard error and names the directory it is watching.
+Tool calls and assistant output are shown as they arrive.
+Press Ctrl-C while idle to stop TODO mode normally.
+During a run, press Ctrl-C to interrupt the current run and pause for a
+correction.
+Enter a correction to continue in the same session, press Enter to retry
+the TODO prompt, or press Ctrl-C again to stop; end-of-file also stops.
+Use only in trusted trees: the agent can edit files, run commands and
+commit changes without confirmation.
+.It Cm continue Op Ar prompt ...
+Resume the most recent session for the current directory and run the given
+prompt to completion, exactly as
+.Cm do
+does.
+With no positional prompt or standard input, continue the session without a
+new prompt.
+Options may be placed before or after
+.Cm continue .
 .It Cm attach Op Ar id
 Follow a run already executing in the daemon instead of starting a new one.
 With an id, attach to that run, including a finished one; without one, attach
@@ -647,7 +672,7 @@ printf "explain x" | agentctl do --json |
 Queue a second prompt behind the active run for this directory:
 .Bd -literal -offset indent
 agentctl do "run the test suite"
-agentctl do -c "then update the changelog"
+agentctl continue "then update the changelog"
 .Ed
 .Sh SEE ALSO
 .Xr agentd 1

@@ -7,7 +7,7 @@ Agentd is a CLI coding assistant split into two parts:
   The client can run in one-shot mode (`agentctl do`), in an
   interactive line-oriented REPL (`agentctl shell`) or in the
   background while picking up on TODO notes you write in a project
-  (`agentctl --todo`).
+  (`agentctl todo`).
 
 See https://phikal.github.io/agentd/ or the man pages agentctl(1) and
 agentd(1) for more information.
@@ -21,7 +21,7 @@ Export the API key for your provider (for example `OPENAI_API_KEY` or
 ```sh
 agentctl do "fix the failing test"   # one prompt, then exit
 agentctl shell                       # interactive REPL; !cmd runs a shell command
-agentctl --todo                      # work through TODO notes and watch for more
+agentctl todo                        # work through TODO notes and watch for more
 ```
 
 The client starts the daemon that owns the directory on demand; `agentctl list`,

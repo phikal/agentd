@@ -215,7 +215,7 @@ end-turn
       let out_path = Filename.concat io_dir "stdout" in
       let err_path = Filename.concat io_dir "stderr" in
       let pid =
-        spawn_proc ~prog:t.agentctl ~args:[ "--todo"; "--provider"; "mock" ]
+        spawn_proc ~prog:t.agentctl ~args:[ "todo"; "--provider"; "mock" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
       in
       Fun.protect
@@ -247,7 +247,7 @@ let test_e2e_todo_does_not_restart_daemon () =
       let out_path = Filename.concat io_dir "stdout" in
       let err_path = Filename.concat io_dir "stderr" in
       let pid =
-        spawn_proc ~prog:t.agentctl ~args:[ "--todo"; "--provider"; "mock" ]
+        spawn_proc ~prog:t.agentctl ~args:[ "todo"; "--provider"; "mock" ]
           ~env:(env_of t [ ("AGENTD_DAEMON_IDLE_TIMEOUT", "300ms") ]) ~cwd:t.proj
           ~out_path ~err_path ()
       in
@@ -283,7 +283,7 @@ let test_e2e_todo_interrupt () =
       let err_path = Filename.concat io_dir "stderr" in
       let pid =
         spawn_proc ~prog:t.agentctl ~stdin_path:correction
-          ~args:[ "--todo"; "--provider"; "mock" ]
+          ~args:[ "todo"; "--provider"; "mock" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
       in
       Unix.sleepf 0.8;
@@ -1171,7 +1171,7 @@ let test_e2e_max_turns () =
       check bool "the tool call ran before the stop" true
         (List.exists (fun j -> Jsonu.get_string "kind" j = Some "tool_result") records))
 
-(* -c resumes the same session with the selection it recorded. *)
+(* 'agentctl continue' resumes the same session with the selection it recorded. *)
 let test_e2e_continue () =
   with_integration
     ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\ntext continued answer\nend-turn\n" "continue"
@@ -1184,12 +1184,12 @@ let test_e2e_continue () =
       check (option string) "model recorded" (Some "fast-model")
         (Jsonu.get_string "model" first_session);
       let session_id = Option.get (Jsonu.get_string "id" first_session) in
-      let second = agentctl t [ "do"; "-c"; "--json"; "again" ] [] in
+      let second = agentctl t [ "continue"; "--json"; "again" ] [] in
       check int "continue exit 0" 0 (exit_code second);
       let second_session =
         List.find (fun j -> Jsonu.get_string "type" j = Some "session") (json_lines second.stdout)
       in
-      check (option string) "-c continues the same session" (Some session_id)
+      check (option string) "continue uses the same session" (Some session_id)
         (Jsonu.get_string "id" second_session);
       check (option string) "the resumed selection is kept" (Some "fast-model")
         (Jsonu.get_string "model" second_session);
@@ -1202,7 +1202,7 @@ let test_e2e_continue () =
          Empty redirected input takes the same path. *)
       let empty_input = Filename.concat t.root "empty-input" in
       write_file empty_input "";
-      let continued = agentctl ~stdin_path:empty_input t [ "do"; "--json" ] [] in
+      let continued = agentctl ~stdin_path:empty_input t [ "continue"; "--json" ] [] in
       check int "promptless continue exit 0" 0 (exit_code continued);
       let continued_records = json_lines continued.stdout in
       let continued_session =
@@ -1220,7 +1220,20 @@ let test_e2e_continue () =
         List.find (fun j -> Jsonu.get_string "type" j = Some "result") continued_records
       in
       check (option string) "promptless continuation answers" (Some "continued answer")
-        (Jsonu.get_string "text" third_result))
+        (Jsonu.get_string "text" third_result);
+      (* The former flags are gone: --todo and -c/--continue are now subcommands. *)
+      let old_todo = agentctl t [ "do"; "--todo"; "--provider"; "mock" ] [] in
+      check int "--todo is no longer an option" 2 (exit_code old_todo);
+      let old_continue = agentctl t [ "do"; "-c"; "--json"; "again" ] [] in
+      check int "-c is no longer an option" 2 (exit_code old_continue);
+      let todo_help = agentctl t [ "help"; "todo" ] [] in
+      check int "help todo exits 0" 0 (exit_code todo_help);
+      check bool "help todo names the subcommand" true
+        (contains_substring ~sub:"agentctl todo - " todo_help.stdout);
+      let continue_help = agentctl t [ "help"; "continue" ] [] in
+      check int "help continue exits 0" 0 (exit_code continue_help);
+      check bool "help continue names the subcommand" true
+        (contains_substring ~sub:"agentctl continue - " continue_help.stdout))
 
 (* Piped REPL input produces no prompt text on stdout, and escape sequences in a line are
    removed before the line becomes a prompt. *)
@@ -1482,7 +1495,7 @@ let test_e2e_cli_usage () =
       check bool "list --help names the subcommand" true
         (contains_substring ~sub:"agentctl list - " list_help.stdout);
       check bool "list --help omits unrelated options" false
-        (contains_substring ~sub:"--todo" list_help.stdout);
+        (contains_substring ~sub:"--resume" list_help.stdout);
       let version = agentctl t [ "version" ] [] in
       check int "version exits 0" 0 (exit_code version);
       check string "version prints the version" (Version.version ^ "\n") version.stdout;
