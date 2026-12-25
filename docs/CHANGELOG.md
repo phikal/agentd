@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- The agent now commits aggressively by default: the system prompt asks for many small, focused
+  commits with good messages, each authored by the model and crediting the user as
+  `Co-authored-by:` from Git configuration. The Environment section names both identities.
+
 - The `--bare`, `--preset`, `--raw`, `--no-session`, and `--review` flags are gone, along with
   presets (`AGENTD_PRESET`, `AGENTD_PRESETS_<NAME>_<FIELD>`), the `no_session` setting, and the
   protocol fields for them: every conversation is recorded, the system prompt and project

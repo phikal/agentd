@@ -576,6 +576,21 @@ let expand_prompt_value value =
     | None -> Error (Printf.sprintf "couldn't read prompt file %s" path)
   else Ok value
 
+(* Author identity for Git commits the agent makes: the model that ran the command, with
+   [git.author_name] and [git.author_email] overriding it when set. *)
+let git_commit_author ~model cfg =
+  let name =
+    match String.trim (string cfg "git.author_name") with
+    | "" -> String.trim model
+    | name -> name
+  in
+  let email =
+    match String.trim (string cfg "git.author_email") with
+    | "" -> if name = "" then "" else name ^ "@localhost"
+    | email -> email
+  in
+  if name = "" || email = "" then None else Some (name, email)
+
 let resolved_selection cfg =
   let pick key = match string_opt cfg key with Some v -> Some v | None -> None in
   let provider = pick "provider" in

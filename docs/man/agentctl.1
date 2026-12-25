@@ -399,6 +399,11 @@ and
 .Cm git.author_email
 overriding the author when set; the repository's configured Git user remains
 the committer.
+The base prompt tells the model to commit aggressively, landing each small
+change as its own commit, and the Environment section names the model's commit
+author plus the user's Git identity as a
+.Cm Co-authored-by:
+trailer for the model to add to every commit message.
 .Pp
 There are no permission prompts:
 .Xr agentd 1
