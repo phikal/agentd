@@ -36,9 +36,9 @@ else
 $(error MODE must be native or byte, got '$(MODE)')
 endif
 
-EXES := agentd agentctl agent_do agent_shell agent_todo
-PUBLIC_EXES := agentd agentctl agent-do agent-shell agent-todo
-MAN_PAGES := agentctl.1 agentd.1 agent-do.1 agent-shell.1 agent-todo.1
+EXES := agentd agentctl agentd_do agentd_shell agentd_todo
+PUBLIC_EXES := agentd agentctl agentd-do agentd-shell agentd-todo
+MAN_PAGES := agentctl.1 agentd.1 agentd-do.1 agentd-shell.1 agentd-todo.1
 BUILD_TARGETS := $(foreach exe,$(EXES),bin/$(exe)$(BIN_SUFFIX))
 
 # Strip installed executables to save space (their symbol tables and debug info are

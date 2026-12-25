@@ -1,8 +1,8 @@
 .Dd December 25, 2026
-.Dt AGENT-SHELL 1
+.Dt AGENTD-SHELL 1
 .Os
 .Sh NAME
-.Nm agent-shell
+.Nm agentd-shell
 .Nd interactive line-oriented interface for agentd
 .Sh SYNOPSIS
 .Nm
@@ -38,9 +38,9 @@ resumed session with which
 was started.
 There are no slash commands that change it.
 Use
-.Xr agent-do 1
+.Xr agentd-do 1
 for one-shot prompts and
-.Xr agent-todo 1
+.Xr agentd-todo 1
 for unattended TODO processing.
 .Pp
 Output is strictly line-oriented.
@@ -132,7 +132,7 @@ rendered as they arrive.
 Their bracketed annotations are described in the
 .Sy OUTPUT ANNOTATIONS
 section of
-.Xr agent-do 1 .
+.Xr agentd-do 1 .
 The same project context, tools, background tasks, sessions, and daemon queueing
 rules apply as for one-shot runs.
 .Pp
@@ -147,7 +147,7 @@ to find its run id and
 to replay or follow its journal.
 .Sh ENVIRONMENT
 In addition to the configuration, credential, and XDG variables documented in
-.Xr agent-do 1
+.Xr agentd-do 1
 and
 .Xr agentd 1 ,
 the interactive display uses:
@@ -171,20 +171,20 @@ Cancelling an individual run does not by itself exit the REPL.
 .Sh EXAMPLES
 Start an interactive session:
 .Bd -literal -offset indent
-agent-shell
+agentd-shell
 .Ed
 .Pp
 Resume the newest session with an explicit provider and model:
 .Bd -literal -offset indent
-agent-shell --resume=latest --provider mock --model mock
+agentd-shell --resume=latest --provider mock --model mock
 .Ed
 .Pp
 Process a file of prompts and shell escapes without printing prompt markers:
 .Bd -literal -offset indent
-agent-shell --provider mock < prompts.txt
+agentd-shell --provider mock < prompts.txt
 .Ed
 .Sh SEE ALSO
-.Xr agent-do 1 ,
-.Xr agent-todo 1 ,
+.Xr agentd-do 1 ,
+.Xr agentd-todo 1 ,
 .Xr agentctl 1 ,
 .Xr agentd 1

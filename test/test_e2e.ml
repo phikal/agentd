@@ -15,9 +15,9 @@ type integration = {
   runtime : string;
   script : string;
   agentctl : string;
-  agent_do : string;
-  agent_shell : string;
-  agent_todo : string;
+  agentd_do : string;
+  agentd_shell : string;
+  agentd_todo : string;
 }
 
 let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n") name =
@@ -30,7 +30,7 @@ let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n")
   let script = Filename.concat root "script.txt" in
   List.iter (fun d -> Unix.mkdir d 0o755) [ proj; home; config; state; runtime ];
   write_file script script_text;
-  let agentctl, _agentd, agent_do, agent_shell, agent_todo = find_binaries () in
+  let agentctl, _agentd, agentd_do, agentd_shell, agentd_todo = find_binaries () in
   {
     root;
     proj;
@@ -40,9 +40,9 @@ let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n")
     runtime;
     script;
     agentctl;
-    agent_do;
-    agent_shell;
-    agent_todo;
+    agentd_do;
+    agentd_shell;
+    agentd_todo;
   }
 
 let env_of t extra =
@@ -52,17 +52,17 @@ let env_of t extra =
 let agentctl ?stdin_path ?closed_stdout t args extra =
   run_proc ?stdin_path ?closed_stdout ~prog:t.agentctl ~args ~env:(env_of t extra) ~cwd:t.proj ()
 
-let agent_do ?stdin_path ?closed_stdout t args extra =
-  run_proc ?stdin_path ?closed_stdout ~prog:t.agent_do ~args ~env:(env_of t extra) ~cwd:t.proj ()
+let agentd_do ?stdin_path ?closed_stdout t args extra =
+  run_proc ?stdin_path ?closed_stdout ~prog:t.agentd_do ~args ~env:(env_of t extra) ~cwd:t.proj ()
 
-let agent_shell ?stdin_path ?closed_stdout t args extra =
-  run_proc ?stdin_path ?closed_stdout ~prog:t.agent_shell ~args ~env:(env_of t extra) ~cwd:t.proj ()
+let agentd_shell ?stdin_path ?closed_stdout t args extra =
+  run_proc ?stdin_path ?closed_stdout ~prog:t.agentd_shell ~args ~env:(env_of t extra) ~cwd:t.proj ()
 
-let agent_todo ?stdin_path ?closed_stdout t args extra =
-  run_proc ?stdin_path ?closed_stdout ~prog:t.agent_todo ~args ~env:(env_of t extra) ~cwd:t.proj ()
+let agentd_todo ?stdin_path ?closed_stdout t args extra =
+  run_proc ?stdin_path ?closed_stdout ~prog:t.agentd_todo ~args ~env:(env_of t extra) ~cwd:t.proj ()
 
 let agent_continue ?stdin_path ?closed_stdout t args extra =
-  agent_do ?stdin_path ?closed_stdout t ("--resume=latest" :: args) extra
+  agentd_do ?stdin_path ?closed_stdout t ("--resume=latest" :: args) extra
 
 let stop_daemons t =
   ignore (agentctl t [ "stop"; t.proj ] []);
@@ -79,7 +79,7 @@ let with_integration ?script_text name f =
 let test_e2e_oneshot () =
   with_integration ~script_text:"text hello from mock\nusage in=7 out=3\nend-turn\n" "oneshot"
     (fun t ->
-      let result = agent_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
+      let result = agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
       check int "exit 0" 0 (exit_code result);
       let records = json_lines result.stdout in
       check bool "has session record" true
@@ -89,29 +89,29 @@ let test_e2e_oneshot () =
       check (option string) "text" (Some "hello from mock") (Jsonu.get_string "text" result_record);
       check bool "session id present" true (Jsonu.get_string "session_id" result_record <> None);
       (* -p is the short form of --provider. *)
-      let short = agent_do t [ "-p"; "mock"; "--json"; "hello" ] [] in
+      let short = agentd_do t [ "-p"; "mock"; "--json"; "hello" ] [] in
       check int "-p exits 0" 0 (exit_code short);
       check bool "the session names the provider selected with -p" true
         (List.exists
            (fun j ->
              Jsonu.get_string "type" j = Some "session" && Jsonu.get_string "provider" j = Some "mock")
            (json_lines short.stdout));
-      let changed = agent_do t [ "--provider"; "mock"; "--json"; "again" ]
+      let changed = agentd_do t [ "--provider"; "mock"; "--json"; "again" ]
           [ ("AGENTD_MODEL", "changed") ] in
       check bool "client model reaches running daemon" true
         (List.exists (fun j -> Jsonu.get_string "model" j = Some "changed") (json_lines changed.stdout));
       (* Plain one-shot prints only the final answer on stdout; diagnostics are hidden
          unless --verbose is given, in which case they go to stderr. *)
-      let plain = agent_do t [ "--provider"; "mock"; "plain" ] [] in
+      let plain = agentd_do t [ "--provider"; "mock"; "plain" ] [] in
       check int "plain exit 0" 0 (exit_code plain);
       check string "plain stdout" "hello from mock\n" plain.stdout;
       check bool "plain stderr has no diagnostics by default" true
-        (not (String.starts_with ~prefix:"agent-do: mock | mock" plain.stderr));
-      let verbose = agent_do t [ "--provider"; "mock"; "--verbose"; "plain" ] [] in
+        (not (String.starts_with ~prefix:"agentd-do: mock | mock" plain.stderr));
+      let verbose = agentd_do t [ "--provider"; "mock"; "--verbose"; "plain" ] [] in
       check int "verbose exit 0" 0 (exit_code verbose);
       check string "verbose stdout" "hello from mock\n" verbose.stdout;
       check bool "verbose stderr banner" true
-        (String.starts_with ~prefix:"agent-do: mock | mock" verbose.stderr))
+        (String.starts_with ~prefix:"agentd-do: mock | mock" verbose.stderr))
 
 (* The TUI front end in etc/tui/: prompts typed while a run is still going are queued and
    sent afterwards, each resuming the session the first one started. Driven through a pty
@@ -129,11 +129,11 @@ let test_e2e_tui_front_end () =
           let harness = Filename.concat t.root "drive.py" in
           write_file harness
             {|import fcntl, os, pty, re, select, struct, sys, termios, time
-tui, agentctl, agent_do, cwd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+tui, agentctl, agentd_do, cwd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 os.chdir(cwd)
 os.environ["TERM"] = "xterm"
 os.environ["AGENTD_TUI_AGENTCTL"] = agentctl
-os.environ["AGENTD_TUI_AGENT_DO"] = agent_do
+os.environ["AGENTD_TUI_AGENTD_DO"] = agentd_do
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp("python3", ["python3", tui])
@@ -193,7 +193,7 @@ print("dropped-notice=%s" % ("dropped:" in text))
 |};
           let result =
             run_proc ~timeout:40. ~prog:python
-              ~args:[ harness; tui; t.agentctl; t.agent_do; t.proj ]
+              ~args:[ harness; tui; t.agentctl; t.agentd_do; t.proj ]
               ~env:(env_of t [ ("AGENTD_PROVIDER", "mock") ]) ~cwd:t.proj ()
           in
           let out = result.stdout in
@@ -257,7 +257,7 @@ end-turn
       let out_path = Filename.concat io_dir "stdout" in
       let err_path = Filename.concat io_dir "stderr" in
       let pid =
-        spawn_proc ~prog:t.agent_todo ~args:[ "--provider"; "mock" ]
+        spawn_proc ~prog:t.agentd_todo ~args:[ "--provider"; "mock" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
       in
       Fun.protect
@@ -289,7 +289,7 @@ let test_e2e_todo_does_not_restart_daemon () =
       let out_path = Filename.concat io_dir "stdout" in
       let err_path = Filename.concat io_dir "stderr" in
       let pid =
-        spawn_proc ~prog:t.agent_todo ~args:[ "--provider"; "mock" ]
+        spawn_proc ~prog:t.agentd_todo ~args:[ "--provider"; "mock" ]
           ~env:(env_of t [ ("AGENTD_DAEMON_IDLE_TIMEOUT", "300ms") ]) ~cwd:t.proj
           ~out_path ~err_path ()
       in
@@ -324,7 +324,7 @@ let test_e2e_todo_interrupt () =
       let out_path = Filename.concat io_dir "stdout" in
       let err_path = Filename.concat io_dir "stderr" in
       let pid =
-        spawn_proc ~prog:t.agent_todo ~stdin_path:correction
+        spawn_proc ~prog:t.agentd_todo ~stdin_path:correction
           ~args:[ "--provider"; "mock" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
       in
@@ -366,7 +366,7 @@ let test_e2e_tools () =
      end-turn\n"
   in
   with_integration ~script_text:script "tools" (fun t ->
-      let result = agent_do t [ "--provider"; "mock"; "--json"; "do it" ] [] in
+      let result = agentd_do t [ "--provider"; "mock"; "--json"; "do it" ] [] in
       check int "exit 0" 0 (exit_code result);
       let file = Filename.concat t.proj "a.txt" in
       check string "file content" "one\nTWO\n" (Option.get (Paths.read_file_opt file));
@@ -390,7 +390,7 @@ let test_e2e_plain_tool_annotations () =
           path f
       in
       write_file t.script (turn "text done" ^ turn "text done again");
-      let plain = agent_do t [ "--provider"; "mock"; "go" ] [] in
+      let plain = agentd_do t [ "--provider"; "mock"; "go" ] [] in
       check int "plain exit 0" 0 (exit_code plain);
       check bool "read annotation shown" true
         (contains_substring ~sub:("[read] " ^ path) plain.stdout);
@@ -399,7 +399,7 @@ let test_e2e_plain_tool_annotations () =
       check bool "bash annotation shown" true
         (contains_substring ~sub:"[bash] printf out" plain.stdout);
       check bool "final answer shown" true (contains_substring ~sub:"done\n" plain.stdout);
-      let verbose = agent_do t [ "--verbose"; "--provider"; "mock"; "go again" ] [] in
+      let verbose = agentd_do t [ "--verbose"; "--provider"; "mock"; "go again" ] [] in
       check bool "verbose includes read contents" true
         (contains_substring ~sub:"file-body" verbose.stdout))
 
@@ -413,7 +413,7 @@ let test_e2e_git_identity () =
      end-turn\n"
   in
   with_integration ~script_text:script "git-identity" (fun t ->
-      let result = agent_do t [ "--provider"; "mock"; "--json"; "commit" ] [] in
+      let result = agentd_do t [ "--provider"; "mock"; "--json"; "commit" ] [] in
       check int "commit run exit 0" 0 (exit_code result);
       let records = json_lines result.stdout in
       let outputs =
@@ -447,7 +447,7 @@ let test_e2e_model_attribution () =
   in
   with_integration ~script_text:script "attribution" (fun t ->
       let result =
-        agent_do t [ "--provider"; "mock"; "--model"; "requested"; "--json"; "go" ] []
+        agentd_do t [ "--provider"; "mock"; "--model"; "requested"; "--json"; "go" ] []
       in
       check int "run exit 0" 0 (exit_code result);
       let records = json_lines result.stdout in
@@ -501,7 +501,7 @@ let detached_run t script_name =
   let out_path = Filename.concat io_dir "stdout" in
   let err_path = Filename.concat io_dir "stderr" in
   let pid =
-    spawn_proc ~prog:t.agent_do
+    spawn_proc ~prog:t.agentd_do
       ~args:[ "--provider"; "mock"; "--json"; "hello" ]
       ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
   in
@@ -524,7 +524,7 @@ let test_e2e_queue () =
         let out_path = Filename.concat io_dir "stdout" in
         let err_path = Filename.concat io_dir "stderr" in
         let pid =
-          spawn_proc ~prog:t.agent_do
+          spawn_proc ~prog:t.agentd_do
             ~args:([ "--provider"; "mock"; "--json" ] @ extra @ [ prompt ])
             ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
         in
@@ -657,7 +657,7 @@ let test_e2e_client_stops_reading () =
         let result = agentctl t [ "status"; t.proj ] [] in
         (exit_code result, field "pid: " result.stdout, field "socket: " result.stdout)
       in
-      let started = agent_do t [ "--provider"; "mock"; "start" ] [] in
+      let started = agentd_do t [ "--provider"; "mock"; "start" ] [] in
       check int "daemon started by a prompt" 0 (exit_code started);
       let code, pid, socket = status () in
       check int "status exit 0" 0 code;
@@ -689,7 +689,7 @@ let test_e2e_client_stops_reading () =
       let code, pid_after, _ = status () in
       check int "the daemon still answers status" 0 code;
       check (option string) "the same daemon is still running" (Some pid) pid_after;
-      let result = agent_do t [ "--provider"; "mock"; "--json"; "second" ] [] in
+      let result = agentd_do t [ "--provider"; "mock"; "--json"; "second" ] [] in
       check int "a following prompt still succeeds" 0 (exit_code result);
       let result_record =
         json_lines result.stdout
@@ -719,7 +719,7 @@ let test_e2e_sandbox () =
           outside agentctl_path
       in
       with_integration ~script_text:script "sandbox" (fun t ->
-          let result = agent_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
+          let result = agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
           check int "sandbox run exit 0" 0 (exit_code result);
           let records = json_lines result.stdout in
           let outputs =
@@ -751,7 +751,7 @@ let test_e2e_sandbox () =
       with_integration ~script_text:disabled_script "sandbox-off" (fun t ->
           write_file (Filename.concat t.config "agentd/config.sh")
             "export AGENTD_SANDBOX=off\n";
-          let result = agent_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
+          let result = agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
           check int "sandbox disabled exit 0" 0 (exit_code result);
           check bool "bash writes outside when disabled" true
             (Sys.file_exists (Filename.concat t.root "escape.txt")))
@@ -764,13 +764,13 @@ let test_e2e_resume () =
      text fourth answer\nusage in=7 out=4\nend-turn\n"
   in
   with_integration ~script_text:script "resume" (fun t ->
-      let first = agent_do t [ "--provider"; "mock"; "--json"; "one" ] [] in
+      let first = agentd_do t [ "--provider"; "mock"; "--json"; "one" ] [] in
       check int "first exit 0" 0 (exit_code first);
       let records = json_lines first.stdout in
       let result_record = List.find (fun j -> Jsonu.get_string "type" j = Some "result") records in
       let sid = Option.get (Jsonu.get_string "session_id" result_record) in
       let second =
-        agent_do t [ "--provider"; "mock"; "--json"; "--resume"; sid; "two" ] []
+        agentd_do t [ "--provider"; "mock"; "--json"; "--resume"; sid; "two" ] []
       in
       check int "second exit 0" 0 (exit_code second);
       let second_records = json_lines second.stdout in
@@ -788,12 +788,12 @@ let test_e2e_resume () =
       check bool "listing shows the session" true (contains_substring ~sub:sid listed.stdout);
       check bool "listing shows the first prompt" true
         (contains_substring ~sub:"one" listed.stdout);
-      let bare = agent_shell t [ "--resume" ] [] in
+      let bare = agentd_shell t [ "--resume" ] [] in
       check int "bare --resume is a usage error" 2 (exit_code bare);
       (* --resume=latest resumes the newest session even with a prompt, and -r=ID accepts
          the equals form. *)
       let latest =
-        agent_do t [ "--provider"; "mock"; "--json"; "--resume=latest"; "three" ] []
+        agentd_do t [ "--provider"; "mock"; "--json"; "--resume=latest"; "three" ] []
       in
       check int "latest resume exit 0" 0 (exit_code latest);
       let latest_session =
@@ -808,7 +808,7 @@ let test_e2e_resume () =
              Jsonu.get_string "kind" j = Some "user" && Jsonu.get_string "text" j = Some "three")
            (json_lines latest.stdout));
       let short =
-        agent_do t [ "--provider"; "mock"; "--json"; "-r=" ^ sid; "four" ] []
+        agentd_do t [ "--provider"; "mock"; "--json"; "-r=" ^ sid; "four" ] []
       in
       check int "-r=ID exit 0" 0 (exit_code short);
       check bool "-r=ID keeps the session" true
@@ -836,9 +836,9 @@ let test_e2e_parent_daemon () =
       write_file (Filename.concat t.root ".git") "";
       write_file (Filename.concat nested ".git") "";
       let run prog cwd args = run_proc ~prog ~args ~env:(env_of t []) ~cwd () in
-      let started = run t.agent_do t.root [ "--provider"; "mock"; "first" ] in
+      let started = run t.agentd_do t.root [ "--provider"; "mock"; "first" ] in
       check int "parent daemon starts" 0 (exit_code started);
-      let follow_up = run t.agent_do nested [ "--provider"; "mock"; "second" ] in
+      let follow_up = run t.agentd_do nested [ "--provider"; "mock"; "second" ] in
       check int "nested prompt exits" 0 (exit_code follow_up);
       check string "nested prompt answers" "parent one\n" follow_up.stdout;
       let listed = run t.agentctl nested [ "list" ] in
@@ -868,7 +868,7 @@ let test_e2e_cross_daemon () =
      end-turn\n\
      text parent ok\n\
      end-turn\n";
-  let agentctl, _, agent_do, _, _ = find_binaries () in
+  let agentctl, _, agentd_do, _, _ = find_binaries () in
   let base_env extra =
     integration_env ~home ~config ~state ~runtime extra
   in
@@ -881,10 +881,10 @@ let test_e2e_cross_daemon () =
       ignore (run_in sub child_script [ "stop"; sub ]);
       rm_rf root)
     (fun () ->
-      let child = run_in ~prog:agent_do sub child_script [ "--provider"; "mock"; "child" ] in
+      let child = run_in ~prog:agentd_do sub child_script [ "--provider"; "mock"; "child" ] in
       check int "child exit" 0 (exit_code child);
       let parent_run =
-        run_in ~prog:agent_do parent parent_script [ "--provider"; "mock"; "parent" ]
+        run_in ~prog:agentd_do parent parent_script [ "--provider"; "mock"; "parent" ]
       in
       check int "parent exit" 0 (exit_code parent_run);
       check string "forwarded write" "forwarded\n"
@@ -904,7 +904,7 @@ let test_e2e_interrupt () =
       let out_path = Filename.concat io_dir "stdout" in
       let err_path = Filename.concat io_dir "stderr" in
       let pid =
-        spawn_proc ~prog:t.agent_do
+        spawn_proc ~prog:t.agentd_do
           ~args:[ "--provider"; "mock"; "--json"; "hello" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
       in
@@ -937,7 +937,7 @@ let test_e2e_interrupt_group () =
             List.remove_assoc "PATH" (env_of t []) @ [ ("PATH", no_setsid) ]
           in
           let pid =
-            spawn_proc ~new_session:true ~prog:t.agent_do
+            spawn_proc ~new_session:true ~prog:t.agentd_do
               ~args:[ "--provider"; "mock"; "--json"; "first" ]
               ~env ~cwd:t.proj ~out_path ~err_path ()
           in
@@ -960,7 +960,7 @@ let test_e2e_interrupt_group () =
             let follow =
               match session_id with
               | Some id ->
-                  agent_do t [ "--provider"; "mock"; "--resume"; id; "second" ]
+                  agentd_do t [ "--provider"; "mock"; "--resume"; id; "second" ]
                     []
               | None -> fail "no session record in interrupt output"
             in
@@ -1076,7 +1076,7 @@ let test_e2e_stale_daemon () =
                 (try ignore (Unix.waitpid [] stale_pid) with Unix.Unix_error _ -> ())
               end)
             (fun () ->
-              let result = agent_do t [ "--provider"; "mock"; "hello" ] [] in
+              let result = agentd_do t [ "--provider"; "mock"; "hello" ] [] in
               check int "exit 0 against a replaced daemon" 0 (exit_code result);
               check string "fresh daemon answered" "served by fresh daemon\n" result.stdout;
               let rec wait_exit n =
@@ -1106,7 +1106,7 @@ let test_e2e_newer_daemon () =
               (try Unix.kill newer_pid Sys.sigkill with Unix.Unix_error _ -> ());
               (try ignore (Unix.waitpid [] newer_pid) with Unix.Unix_error _ -> ()))
             (fun () ->
-              let result = agent_do t [ "--provider"; "mock"; "hello" ] [] in
+              let result = agentd_do t [ "--provider"; "mock"; "hello" ] [] in
               check int "a newer daemon is refused" 1 (exit_code result);
               check bool "the error names both protocols" true
                 (contains_substring ~sub:"speaks protocol 99" result.stderr
@@ -1125,7 +1125,7 @@ let test_e2e_stdin_prompt () =
   with_integration ~script_text:"text stdin answer\nend-turn\n" "stdin" (fun t ->
       let prompt_file = Filename.concat t.root "prompt.txt" in
       write_file prompt_file "explain this\n";
-      let piped = agent_do ~stdin_path:prompt_file t [ "--provider"; "mock"; "--json" ] [] in
+      let piped = agentd_do ~stdin_path:prompt_file t [ "--provider"; "mock"; "--json" ] [] in
       check int "stdin run exit 0" 0 (exit_code piped);
       let records = json_lines piped.stdout in
       let user_record =
@@ -1150,7 +1150,7 @@ let test_e2e_stdin_context () =
       let input = Filename.concat t.root "diff.txt" in
       write_file input "diff --git a/x b/x\n+changed\n";
       let result =
-        agent_do ~stdin_path:input t [ "--provider"; "mock"; "--json"; "review these changes" ] []
+        agentd_do ~stdin_path:input t [ "--provider"; "mock"; "--json"; "review these changes" ] []
       in
       check int "argument and stdin exit 0" 0 (exit_code result);
       let user_record =
@@ -1160,12 +1160,12 @@ let test_e2e_stdin_context () =
         (Some "review these changes\n\ndiff --git a/x b/x\n+changed")
         (Option.bind user_record (fun j -> Jsonu.get_string "text" j)))
 
-(* A consumer that exits early closes the pipe: agent-do stops quietly instead of dumping an
+(* A consumer that exits early closes the pipe: agentd-do stops quietly instead of dumping an
    uncaught Broken pipe exception and exiting 125. *)
 let test_e2e_closed_stdout () =
   with_integration ~script_text:"text hello\nend-turn\n" "closed-stdout" (fun t ->
       let result =
-        agent_do ~closed_stdout:true t [ "--provider"; "mock"; "--json"; "hi" ] []
+        agentd_do ~closed_stdout:true t [ "--provider"; "mock"; "--json"; "hi" ] []
       in
       check int "a closed pipe exits cleanly" 0 (exit_code result);
       check bool "no broken-pipe diagnostics" false
@@ -1176,18 +1176,18 @@ let test_e2e_closed_stdout () =
 (* Errors that name a missing input, provider, or run also point at the next command to try. *)
 let test_e2e_actionable_errors () =
   with_integration ~script_text:"text hi\nend-turn\n" "actionable-errors" (fun t ->
-      let no_prompt = agent_do t [] [] in
+      let no_prompt = agentd_do t [] [] in
       check int "a missing prompt exits 2" 2 (exit_code no_prompt);
       check bool "the missing prompt names a way forward" true
         (contains_substring ~sub:"no prompt provided" no_prompt.stderr
-        && contains_substring ~sub:"agent-shell" no_prompt.stderr);
-      let no_provider = agent_do t [ "hi" ] [] in
+        && contains_substring ~sub:"agentd-shell" no_prompt.stderr);
+      let no_provider = agentd_do t [ "hi" ] [] in
       check int "a missing provider exits 1" 1 (exit_code no_provider);
       check bool "the missing provider names the variables" true
         (contains_substring ~sub:"no provider configured or available" no_provider.stderr
         && contains_substring ~sub:"OPENAI_API_KEY" no_provider.stderr
         && contains_substring ~sub:"AGENTD_PROVIDER" no_provider.stderr);
-      let run = agent_do t [ "--provider"; "mock"; "hi" ] [] in
+      let run = agentd_do t [ "--provider"; "mock"; "hi" ] [] in
       check int "the mock run starts a daemon" 0 (exit_code run);
       let attach = agentctl t [ "attach" ] [] in
       check int "attaching without an active run exits 1" 1 (exit_code attach);
@@ -1198,7 +1198,7 @@ let test_e2e_actionable_errors () =
 (* A provider error ends the run with outcome=error and a nonzero exit status. *)
 let test_e2e_error_outcome () =
   with_integration ~script_text:"error upstream is down\nend-turn\n" "error-outcome" (fun t ->
-      let result = agent_do t [ "--provider"; "mock"; "--json"; "hi" ] [] in
+      let result = agentd_do t [ "--provider"; "mock"; "--json"; "hi" ] [] in
       check int "a provider error exits 1" 1 (exit_code result);
       let records = json_lines result.stdout in
       let result_record =
@@ -1209,11 +1209,11 @@ let test_e2e_error_outcome () =
       check (option string) "the error message is reported" (Some "upstream is down")
         (Jsonu.get_string "error" result_record);
       (* Without --json the failure is reported on stderr. *)
-      let plain = agent_do t [ "--provider"; "mock"; "hi" ] [] in
+      let plain = agentd_do t [ "--provider"; "mock"; "hi" ] [] in
       check int "a plain error run exits 1" 1 (exit_code plain);
       check string "a failed plain run prints nothing on stdout" "" plain.stdout;
       check bool "stderr names the error" true
-        (contains_substring ~sub:"agent-do: upstream is down" plain.stderr))
+        (contains_substring ~sub:"agentd-do: upstream is down" plain.stderr))
 
 (* max_turns stops an unattended run: the outcome is max_turns and the exit status is 1. *)
 let test_e2e_max_turns () =
@@ -1222,7 +1222,7 @@ let test_e2e_max_turns () =
     "max-turns" (fun t ->
       write_file (Filename.concat t.config "agentd/config.sh")
         "export AGENTD_MAX_TURNS=1\n";
-      let result = agent_do t [ "--provider"; "mock"; "--json"; "loop" ] [] in
+      let result = agentd_do t [ "--provider"; "mock"; "--json"; "loop" ] [] in
       check int "max_turns exits 1" 1 (exit_code result);
       let records = json_lines result.stdout in
       let result_record =
@@ -1234,12 +1234,12 @@ let test_e2e_max_turns () =
       check bool "the tool call ran before the stop" true
         (List.exists (fun j -> Jsonu.get_string "kind" j = Some "tool_result") records))
 
-(* agent-do --resume=latest resumes the same session with its recorded selection. *)
+(* agentd-do --resume=latest resumes the same session with its recorded selection. *)
 let test_e2e_continue () =
   with_integration
     ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\ntext continued answer\nend-turn\n" "continue"
     (fun t ->
-      let first = agent_do t [ "--provider"; "mock"; "-m"; "fast-model"; "--json"; "hi" ] [] in
+      let first = agentd_do t [ "--provider"; "mock"; "-m"; "fast-model"; "--json"; "hi" ] [] in
       check int "first run exit 0" 0 (exit_code first);
       let first_session =
         List.find (fun j -> Jsonu.get_string "type" j = Some "session") (json_lines first.stdout)
@@ -1285,17 +1285,17 @@ let test_e2e_continue () =
       check (option string) "promptless continuation answers" (Some "continued answer")
         (Jsonu.get_string "text" third_result);
       (* The former behavioral flags remain invalid; each interface has its own executable. *)
-      let old_todo = agent_do t [ "--todo"; "--provider"; "mock" ] [] in
+      let old_todo = agentd_do t [ "--todo"; "--provider"; "mock" ] [] in
       check int "--todo is no longer an option" 2 (exit_code old_todo);
-      let old_continue = agent_do t [ "-c"; "--json"; "again" ] [] in
+      let old_continue = agentd_do t [ "-c"; "--json"; "again" ] [] in
       check int "-c is no longer an option" 2 (exit_code old_continue);
-      let todo_help = agent_todo t [ "--help" ] [] in
-      check int "agent-todo help exits 0" 0 (exit_code todo_help);
-      check bool "agent-todo help names the executable" true
-        (contains_substring ~sub:"agent-todo - " todo_help.stdout);
-      let do_help = agent_do t [ "--help" ] [] in
-      check int "agent-do help exits 0" 0 (exit_code do_help);
-      check bool "agent-do help documents latest resume" true
+      let todo_help = agentd_todo t [ "--help" ] [] in
+      check int "agentd-todo help exits 0" 0 (exit_code todo_help);
+      check bool "agentd-todo help names the executable" true
+        (contains_substring ~sub:"agentd-todo - " todo_help.stdout);
+      let do_help = agentd_do t [ "--help" ] [] in
+      check int "agentd-do help exits 0" 0 (exit_code do_help);
+      check bool "agentd-do help documents latest resume" true
         (contains_substring ~sub:"latest" do_help.stdout))
 
 (* Piped REPL input produces no prompt text on stdout, and escape sequences in a line are
@@ -1304,7 +1304,7 @@ let test_e2e_repl_piped_input () =
   with_integration ~script_text:"text answer\nend-turn\n" "repl-piped" (fun t ->
       let input = Filename.concat t.root "repl-input.txt" in
       write_file input "hello\027[A world\n";
-      let result = agent_shell ~stdin_path:input t [ "--provider"; "mock" ] [] in
+      let result = agentd_shell ~stdin_path:input t [ "--provider"; "mock" ] [] in
       check int "shell exit 0" 0 (exit_code result);
       check string "no prompt text on stdout" "answer\n" result.stdout;
       with_env_var "XDG_STATE_HOME" t.state (fun () ->
@@ -1326,7 +1326,7 @@ let test_e2e_repl_shell_escapes () =
       write_file input
         "!printf kept-output; pwd\nquestion one\n!!printf unkept-output\nquestion two\n";
       let result =
-        agent_shell ~stdin_path:input t [ "--provider"; "mock" ] []
+        agentd_shell ~stdin_path:input t [ "--provider"; "mock" ] []
       in
       check int "shell exit 0" 0 (exit_code result);
       check bool "kept shell output is printed" true
@@ -1364,7 +1364,7 @@ let test_e2e_daemon_lifecycle () =
       check int "status without a daemon exits 1" 1
         (exit_code (agentctl t [ "status"; t.proj ] []));
       check int "the run starts a daemon" 0
-        (exit_code (agent_do t [ "--provider"; "mock"; "hi" ] []));
+        (exit_code (agentd_do t [ "--provider"; "mock"; "hi" ] []));
       let status = agentctl t [ "status"; t.proj ] [] in
       check int "status exit 0" 0 (exit_code status);
       check bool "status reports the root" true (contains_substring ~sub:("root: " ^ root) status.stdout);
@@ -1413,7 +1413,7 @@ let test_e2e_inspect_json () =
       let out1 = Filename.concat io1 "stdout" in
       let err1 = Filename.concat io1 "stderr" in
       let pid1 =
-        spawn_proc ~prog:t.agent_do
+        spawn_proc ~prog:t.agentd_do
           ~args:[ "--provider"; "mock"; "--json"; "one" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path:out1 ~err_path:err1 ()
       in
@@ -1423,7 +1423,7 @@ let test_e2e_inspect_json () =
       let out2 = Filename.concat io2 "stdout" in
       let err2 = Filename.concat io2 "stderr" in
       let pid2 =
-        spawn_proc ~prog:t.agent_do
+        spawn_proc ~prog:t.agentd_do
           ~args:[ "--provider"; "mock"; "--json"; "two" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path:out2 ~err_path:err2 ()
       in
@@ -1540,7 +1540,7 @@ let test_e2e_cli_usage () =
       check int "-h exits 0" 0 (exit_code short);
       check bool "-h prints help" true
         (contains_substring ~sub:"agentctl - administer" short.stdout);
-      let bogus = agent_do t [ "--bogus"; "hi" ] [] in
+      let bogus = agentd_do t [ "--bogus"; "hi" ] [] in
       check int "unknown option exits 2" 2 (exit_code bogus);
       (* 'help' and 'version' are subcommands, and per-subcommand help lists only the options
          that command accepts. *)
@@ -1548,11 +1548,11 @@ let test_e2e_cli_usage () =
       check int "help exits 0" 0 (exit_code helped);
       check bool "help prints the top-level help" true
         (contains_substring ~sub:"agentctl - administer" helped.stdout);
-      let do_help = agent_do t [ "--help" ] [] in
-      check int "agent-do help exits 0" 0 (exit_code do_help);
-      check bool "agent-do help names the executable" true
-        (contains_substring ~sub:"agent-do - " do_help.stdout);
-      check bool "agent-do help lists its options" true
+      let do_help = agentd_do t [ "--help" ] [] in
+      check int "agentd-do help exits 0" 0 (exit_code do_help);
+      check bool "agentd-do help names the executable" true
+        (contains_substring ~sub:"agentd-do - " do_help.stdout);
+      check bool "agentd-do help lists its options" true
         (contains_substring ~sub:"--json" do_help.stdout);
       let list_help = agentctl t [ "list"; "--help" ] [] in
       check int "list --help exits 0" 0 (exit_code list_help);
@@ -1585,10 +1585,10 @@ let test_e2e_cli_usage () =
           check bool (command ^ " help names its replacement") true
             (contains_substring ~sub:("moved to " ^ replacement) helped.stderr))
         [
-          ("shell", "agent-shell");
-          ("do", "agent-do");
-          ("todo", "agent-todo");
-          ("continue", "agent-do --resume=latest");
+          ("shell", "agentd-shell");
+          ("do", "agentd-do");
+          ("todo", "agentd-todo");
+          ("continue", "agentd-do --resume=latest");
         ])
 
 let test_e2e_unsafe_runtime_dir () =
@@ -1609,7 +1609,7 @@ let test_e2e_unsafe_runtime_dir () =
       check int "agentctl start is removed" 2 (exit_code removed);
       check bool "removed command is reported as unknown" true
         (contains_substring ~sub:"unknown command: start" removed.stderr);
-      let prompted = agent_do t [ "--provider"; "mock"; "hello" ] [] in
+      let prompted = agentd_do t [ "--provider"; "mock"; "hello" ] [] in
       check int "automatic startup reports the unsafe directory" 1 (exit_code prompted);
       check bool "automatic startup explains the required mode" true
         (contains_substring ~sub:"has mode 0755; expected 0700" prompted.stderr);
@@ -1620,7 +1620,7 @@ let test_e2e_unsafe_runtime_dir () =
 
 let test_e2e_daemon_idle_timeout () =
   with_integration ~script_text:"text hi\nend-turn\n" "idle-timeout" (fun t ->
-      let run env = agent_do t [ "--provider"; "mock"; "hi" ] env in
+      let run env = agentd_do t [ "--provider"; "mock"; "hi" ] env in
       check int "run starts a daemon" 0 (exit_code (run [ ("AGENTD_DAEMON_IDLE_TIMEOUT", "700ms") ]));
       check int "the daemon answers status" 0
         (exit_code (agentctl t [ "status"; t.proj ] []));

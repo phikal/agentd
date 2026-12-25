@@ -1,8 +1,8 @@
 .Dd December 25, 2026
-.Dt AGENT-TODO 1
+.Dt AGENTD-TODO 1
 .Os
 .Sh NAME
-.Nm agent-todo
+.Nm agentd-todo
 .Nd process TODO notes and watch for changes
 .Sh SYNOPSIS
 .Nm
@@ -33,15 +33,15 @@ Tool calls and assistant output are shown as they arrive.
 Use only in trusted trees: the agent can edit files, run commands, and commit
 changes without confirmation.
 Use
-.Xr agent-do 1
+.Xr agentd-do 1
 for a single prompt and
-.Xr agent-shell 1
+.Xr agentd-shell 1
 for an interactive conversation.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl -json
 Write the JSONL conversation and result record stream described in
-.Xr agent-do 1
+.Xr agentd-do 1
 instead of plain text.
 .It Fl -new
 Start a sub-agent in the current directory instead of using the closest
@@ -88,7 +88,7 @@ to inspect daemon and run state.
 Plain output uses the annotations described in the
 .Sy OUTPUT ANNOTATIONS
 section of
-.Xr agent-do 1 .
+.Xr agentd-do 1 .
 Queue and retry notices, idle notifications, correction prompts, and errors go
 to standard error.
 In
@@ -99,7 +99,7 @@ run stream on standard output.
 .Sh ENVIRONMENT
 The configuration, provider credential, sandbox, and XDG variables are the same
 as for
-.Xr agent-do 1
+.Xr agentd-do 1
 and
 .Xr agentd 1 .
 In particular,
@@ -115,12 +115,12 @@ command-line usage errors.
 .Sh EXAMPLES
 Process existing notes and watch for more:
 .Bd -literal -offset indent
-agent-todo
+agentd-todo
 .Ed
 .Pp
 Use an explicit provider and emit JSONL records:
 .Bd -literal -offset indent
-agent-todo --provider mock --json
+agentd-todo --provider mock --json
 .Ed
 .Pp
 Stop the owning daemon and its sub-daemons after TODO mode exits:
@@ -128,7 +128,7 @@ Stop the owning daemon and its sub-daemons after TODO mode exits:
 agentctl stop
 .Ed
 .Sh SEE ALSO
-.Xr agent-do 1 ,
-.Xr agent-shell 1 ,
+.Xr agentd-do 1 ,
+.Xr agentd-shell 1 ,
 .Xr agentctl 1 ,
 .Xr agentd 1

@@ -5,7 +5,7 @@ open Agentd_client
 open Cmdliner
 
 (* Agentctl is deliberately limited to inspecting and administering existing state. Prompting
-   lives in agent-do, agent-shell, and agent-todo. *)
+   lives in agentd-do, agentd-shell, and agentd-todo. *)
 
 let subcommands =
   [
@@ -98,10 +98,10 @@ let print_command_help command =
   end
 
 let replacement_command = function
-  | "shell" -> Some "agent-shell"
-  | "do" -> Some "agent-do"
-  | "todo" -> Some "agent-todo"
-  | "continue" -> Some "agent-do --resume=latest"
+  | "shell" -> Some "agentd-shell"
+  | "do" -> Some "agentd-do"
+  | "todo" -> Some "agentd-todo"
+  | "continue" -> Some "agentd-do --resume=latest"
   | _ -> None
 
 let unknown_command name =
@@ -196,8 +196,8 @@ let make_opts json verbose prompt_args =
 let prompt_args_term =
   let doc =
     "An administration command (attach, sessions, list, status, runs, stop, kill, help, or \
-     version) followed by its arguments. Prompting is provided by agent-do, agent-shell, and \
-     agent-todo."
+     version) followed by its arguments. Prompting is provided by agentd-do, agentd-shell, and \
+     agentd-todo."
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
@@ -211,10 +211,10 @@ let cmd =
             "Inspects and controls the closest agentd daemon and its recorded state. 'agentctl \
              attach [ID]' follows a run, 'agentctl sessions [DIR]' lists sessions, and 'agentctl \
              list' / 'status [DIR]' / 'runs [DIR]' inspect daemons and runs. 'agentctl stop' and \
-             'kill' shut down a daemon tree. Use agent-do, agent-shell, or agent-todo to submit \
+             'kill' shut down a daemon tree. Use agentd-do, agentd-shell, or agentd-todo to submit \
              work.";
           `S Manpage.s_see_also;
-          `P "agent-do(1), agent-shell(1), agent-todo(1), agentd(1)";
+          `P "agentd-do(1), agentd-shell(1), agentd-todo(1), agentd(1)";
         ]
   in
   let opts_term =

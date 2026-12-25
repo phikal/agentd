@@ -3,8 +3,8 @@
 """A localhost IRC server whose channels are agentd sessions.
 
 Any IRC client can connect to 127.0.0.1:6667 and join a channel.  The server
-runs ``agent-do --json`` for each channel, resuming its saved session on
-subsequent messages.  Provider and model selection are left to agent-do, so its
+runs ``agentd-do --json`` for each channel, resuming its saved session on
+subsequent messages.  Provider and model selection are left to agentd-do, so its
 environment variables, provider configuration, and config.sh work unchanged.
 """
 
@@ -98,7 +98,7 @@ class Config:
         )
         allow = setting("AGENTD_IRC_ALLOW", "*")
         self.allow = [p.strip() for p in allow.split(",") if p.strip()] or ["*"]
-        self.agent_do = setting("AGENTD_IRC_AGENT_DO", "agent-do")
+        self.agentd_do = setting("AGENTD_IRC_AGENTD_DO", "agentd-do")
         self.timeout = int_setting("AGENTD_IRC_TIMEOUT", 120)
         state_home = setting("XDG_STATE_HOME", os.path.expanduser("~/.local/state"))
         self.state_file = os.path.abspath(
@@ -576,9 +576,9 @@ class IrcServer(socketserver.ThreadingTCPServer):
                     self.bot_message(target, line)
 
     def run_agent(self, prompt, session_id, directory):
-        # Do not add provider/model flags: agent-do applies its normal selection
+        # Do not add provider/model flags: agentd-do applies its normal selection
         # and inference rules, including config.sh and resumed-session settings.
-        cmd = [self.cfg.agent_do, "--json"]
+        cmd = [self.cfg.agentd_do, "--json"]
         if session_id:
             cmd.append("--resume=" + session_id)
         if self.cfg.verbose:
@@ -813,7 +813,7 @@ def install_signal_handlers():
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Serve agentd sessions over local IRC")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="listen port (default: 6667)")
-    parser.add_argument("--verbose", "-v", action="store_true", help="log IRC and agent-do activity")
+    parser.add_argument("--verbose", "-v", action="store_true", help="log IRC and agentd-do activity")
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")

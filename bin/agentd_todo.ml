@@ -9,7 +9,7 @@ let make_opts json verbose new_daemon provider model effort =
 
 let cmd =
   let info =
-    Cmd.info "agent-todo" ~version:Version.version
+    Cmd.info "agentd-todo" ~version:Version.version
       ~doc:"process TODO notes and watch for changes"
       ~man:
         [
@@ -19,7 +19,7 @@ let cmd =
              changed notes in one session, and waits for file changes while idle. Use only \
              in trusted trees: the agent can edit files, run commands, and commit changes.";
           `S Manpage.s_see_also;
-          `P "agent-do(1), agent-shell(1), agentctl(1), agentd(1)";
+          `P "agentd-do(1), agentd-shell(1), agentctl(1), agentd(1)";
         ]
   in
   let opts_term =

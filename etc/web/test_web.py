@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """End-to-end checks for etc/web/agentd-web.
 
-Runs the local web server with the real `agent-do` binary and the scripted
+Runs the local web server with the real `agentd-do` binary and the scripted
 mock provider, drives its JSON API, and checks queueing, dropping, history,
 resume, and interruption.
 
@@ -23,7 +23,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SCRIPT = os.path.join(HERE, "agentd-web")
-AGENT_DO = os.path.join(ROOT, "_build", "default", "bin", "agent_do.exe")
+AGENTD_DO = os.path.join(ROOT, "_build", "default", "bin", "agentd_do.exe")
 AGENTCTL = os.path.join(ROOT, "_build", "default", "bin", "agentctl.exe")
 
 
@@ -89,7 +89,7 @@ def has_text(state, text):
 
 
 def main():
-    for binary in (AGENT_DO, AGENTCTL):
+    for binary in (AGENTD_DO, AGENTCTL):
         if not os.path.exists(binary):
             raise SystemExit(f"missing {binary}; run `make` first")
     temp = tempfile.mkdtemp(prefix="agentd-web-test-")
@@ -135,7 +135,7 @@ def main():
         "XDG_STATE_HOME": state,
         "XDG_RUNTIME_DIR": run,
         "AGENTD_MOCK_SCRIPT": mock_script,
-        "AGENTD_WEB_AGENT_DO": AGENT_DO,
+        "AGENTD_WEB_AGENTD_DO": AGENTD_DO,
     }
     server = None
     try:

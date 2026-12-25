@@ -12,9 +12,9 @@ let program_name =
   in
   match name with
   | "" -> "agentctl"
-  | "agent_do" -> "agent-do"
-  | "agent_shell" -> "agent-shell"
-  | "agent_todo" -> "agent-todo"
+  | "agentd_do" -> "agentd-do"
+  | "agentd_shell" -> "agentd-shell"
+  | "agentd_todo" -> "agentd-todo"
   | name -> name
 
 let error_prefix = program_name ^ ": "
@@ -305,7 +305,7 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result 
     if verbose then begin
       print_stats result;
       (match Jsonu.get_string "session_id" result with
-      | Some id -> prerr_plain_line (Printf.sprintf "resume with: agent-do --resume=%s" id)
+      | Some id -> prerr_plain_line (Printf.sprintf "resume with: agentd-do --resume=%s" id)
       | None -> ());
       prerr_plain_line (Printf.sprintf "re-attach with: agentctl attach %s" run_id)
     end;
@@ -841,15 +841,15 @@ let runs_command ~(opts : opts) rest =
 (* ---- Selection and session resolution ---- *)
 
 (* argv[0] may be a symlink named after a configured provider, for example a
-   ~/.local/bin/deepseek link to agent-do. Use that name as a selection hint, resolved
+   ~/.local/bin/deepseek link to agentd-do. Use that name as a selection hint, resolved
    dynamically against the configuration rather than from a hard-coded table. *)
 let own_names =
   [
-    "agent-do"; "agent-do.exe"; "agent-do.bc.exe"; "agent_do"; "agent_do.exe";
-    "agent_do.bc.exe"; "agent-shell"; "agent-shell.exe"; "agent-shell.bc.exe";
-    "agent_shell"; "agent_shell.exe"; "agent_shell.bc.exe"; "agent-todo";
-    "agent-todo.exe"; "agent-todo.bc.exe"; "agent_todo"; "agent_todo.exe";
-    "agent_todo.bc.exe";
+    "agentd-do"; "agentd-do.exe"; "agentd-do.bc.exe"; "agentd_do"; "agentd_do.exe";
+    "agentd_do.bc.exe"; "agentd-shell"; "agentd-shell.exe"; "agentd-shell.bc.exe";
+    "agentd_shell"; "agentd_shell.exe"; "agentd_shell.bc.exe"; "agentd-todo";
+    "agentd-todo.exe"; "agentd-todo.bc.exe"; "agentd_todo"; "agentd_todo.exe";
+    "agentd_todo.bc.exe";
   ]
 
 let argv0_selection cfg =
@@ -957,7 +957,7 @@ let do_main ~todo ~continue opts rest =
   if implicit_resume = None && not todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
     prerr_endline
       (Printf.sprintf
-         "%sno prompt provided; try '%s \"your prompt\"', pipe text to %s, or run agent-shell"
+         "%sno prompt provided; try '%s \"your prompt\"', pipe text to %s, or run agentd-shell"
          error_prefix program_name program_name);
     2
   end
@@ -1054,7 +1054,7 @@ let do_main ~todo ~continue opts rest =
               prerr_endline
                 (Printf.sprintf
                    "%sno prompt provided; try '%s \"your prompt\"', pipe text to %s, or run \
-                    agent-shell"
+                    agentd-shell"
                    error_prefix program_name program_name);
               2
           | a, "" -> submit a
