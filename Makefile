@@ -39,6 +39,10 @@ endif
 EXES := agentd agentctl
 BUILD_TARGETS := $(foreach exe,$(EXES),bin/$(exe)$(BIN_SUFFIX))
 
+# Strip installed executables to save space (their symbol tables and debug info are
+# large). Set STRIP= to install them unstripped.
+STRIP ?= strip
+
 .PHONY: all build test tests install uninstall clean switch deps site website
 
 all: build
@@ -79,7 +83,8 @@ build: deps
 test tests: deps
 	$(DUNE) runtest
 
-# Only the binaries of the selected compiler are installed; the man pages, documentation, and package metadata are copied alongside them
+# Only the binaries of the selected compiler are installed, stripped unless STRIP= is
+# given; the man pages, documentation, and package metadata are copied alongside them
 # (dune's own install would rebuild the native binaries for a byte-code build).
 install: build
 	@echo "installing $(MODE) binaries to $(PREFIX)/bin (override with PREFIX=...)"
@@ -87,6 +92,9 @@ install: build
 	@set -e; for exe in $(EXES); do \
 	  dest="$(PREFIX)/bin/$$exe"; \
 	  install -m 755 "_build/default/bin/$$exe$(BIN_SUFFIX)" "$$dest"; \
+	  if [ -n "$(STRIP)" ] && command -v "$(STRIP)" >/dev/null 2>&1; then \
+	    $(STRIP) "$$dest"; \
+	  fi; \
 	done
 	install -m 644 docs/man/agentctl.1 docs/man/agentd.1 "$(PREFIX)/man/man1"
 	install -m 644 README.md LICENSE "$(PREFIX)/doc/agentd"
