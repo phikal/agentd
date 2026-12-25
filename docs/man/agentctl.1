@@ -190,10 +190,14 @@ commit changes without confirmation.
 .It Fl -new
 Start a sub-agent in the current directory instead of using the closest
 owning agent, even when a daemon already owns a parent directory.
-.It Fl -resume Op = Ns Ar id
+.It Fl r , Fl -resume Op = Ns Ar id
 Resume a session by
 .Ar id
-or unique prefix.
+or unique prefix, or
+.Cm latest
+for the most recent session for this directory.
+A short option takes its value with an equals sign
+.Pq Fl r Ns = Ns Ar id .
 Without an id, list the sessions recorded for this directory.
 Resuming without a prompt continues where the session stopped.
 .It Fl p , Fl -provider Ar name

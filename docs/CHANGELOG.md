@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `--resume` no longer swallows a following prompt: `--resume=latest` resumes the newest session
+  and sends the prompt, `-r=ID` is accepted as the short spelling of `--resume=ID`, and a bare
+  `--resume`/`-r` lists sessions as documented.
+
 - `agentctl attach` now replays the run's journal from the beginning, including the session
   header in structured output, so output produced before attaching is no longer lost; the
   usage and resume/re-attach hints follow `--verbose` as with `do`.
