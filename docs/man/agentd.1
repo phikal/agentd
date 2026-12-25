@@ -355,7 +355,8 @@ and
 Custom endpoints that require
 .Cm base_url
 and name their credential variable with
-.Cm api_key_env ;
+.Cm api_key_env
+.Pq default Ev AGENTD_API_KEY ;
 they also read
 .Ev AGENTD_OPENAI_BASE_URL
 and
@@ -499,8 +500,10 @@ Explicit environment variables override
 .Pa config.sh .
 Point the XDG variables at scratch directories to keep test sessions and
 daemons out of your own state.
-.It Ev OPENAI_API_KEY , Ev ANTHROPIC_API_KEY , ...
-Provider credentials.
+.It Ev OPENAI_API_KEY , Ev ANTHROPIC_API_KEY , Ev OPENROUTER_API_KEY , Ev OPENCODE_API_KEY , Ev DEEPSEEK_API_KEY
+Provider credentials; see
+.Sx Providers
+for the key used by each provider.
 The daemon inherits its environment when started, so export credentials before
 the daemon for a directory is first started or start it explicitly with
 .Cm agentctl start .
