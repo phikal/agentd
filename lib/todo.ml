@@ -212,11 +212,11 @@ let run ?(on_idle = fun () -> ()) ~idle ~cwd ~submit () =
   in
   try loop Notes.empty with
   | Unix.Unix_error (error, _, _) ->
-      prerr_endline ("agentctl: --todo: " ^ Unix.error_message error);
+      prerr_endline ("agentctl: todo: " ^ Unix.error_message error);
       1
   | Failure message ->
-      prerr_endline ("agentctl: --todo: " ^ message);
+      prerr_endline ("agentctl: todo: " ^ message);
       1
   | Sys_error message ->
-      prerr_endline ("agentctl: --todo: " ^ message);
+      prerr_endline ("agentctl: todo: " ^ message);
       1

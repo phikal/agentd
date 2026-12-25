@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- `agentctl todo` and `agentctl continue` are now subcommands instead of the
+  `--todo` and `-c`/`--continue` options, which were behavioral switches rather than
+  flags: `agentctl todo [OPTIONS]` processes TODO notes and watches for changes, and
+  `agentctl continue [OPTIONS] [PROMPT...]` resumes the most recent session for the
+  directory and runs the prompt like `do`. `todo` and `continue` accept the same
+  selection, `--new`, `--json`, and `--verbose` options as `do` (`continue` also does not
+  take `--resume`), and passing either former flag is now a usage error (exit 2).
+
 - The Emacs front end (`etc/emacs/agentd.el`) is gone, with `agentctl do --sexp` and
   `agentctl attach --sexp`, the mutually exclusive `--json`/`--sexp` check, and `lib/sexp.ml`
   that serialized records for it. The JSON record stream, `lib/paths.ml`'s editor lock and

@@ -6,11 +6,9 @@ open Cmdliner
 (* ---- CLI options ---- *)
 
 type opts = {
-  todo : bool;
   json : bool;
   verbose : bool;
   new_daemon : bool;
-  continue : bool;
   resume : string option;
   provider : string option;
   model : string option;
@@ -322,13 +320,14 @@ let emit_event_record ~mode ~cwd event =
     true
   end
 
-let run_once ~on_interrupt ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
+let run_once ~on_interrupt ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opts ~selection
+    ~prompt =
   let mode = output_mode opts in
   let run_id = Ids.uuid () in
   let params =
-    prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id:!session ~continue:opts.continue
+    prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id:!session ~continue
   in
-  (* Plain output streams the same annotations as the REPL and --todo, so tool calls and
+  (* Plain output streams the same annotations as the REPL and 'todo', so tool calls and
      background task reports are visible as they happen; structured record modes stream
      records instead. *)
   let render, flush_line =
@@ -353,7 +352,7 @@ let run_once ~on_interrupt ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~pr
   in
   let result, was_interrupted =
     Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
-        Client.follow_run ~auto_spawn:(not opts.todo) ~env ~cwd ~run_id ~on_event
+        Client.follow_run ~auto_spawn:(not todo) ~env ~cwd ~run_id ~on_event
           ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
@@ -644,7 +643,7 @@ let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection =
     }
   in
   match
-    resolve_selection ~env conn ~cwd ~selection ~resume_id:opts.resume ~continue:opts.continue
+    resolve_selection ~env conn ~cwd ~selection ~resume_id:opts.resume ~continue:false
   with
   | Error message ->
       prerr_plain_line ("agentctl: " ^ message);
@@ -848,7 +847,7 @@ let aliased_binary () =
   let prog = Filename.basename Sys.argv.(0) in
   prog <> "" && not (List.mem prog own_names)
 
-let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
+let selection_from_opts ~(cfg : Config.t) ~(opts : opts) ~continue =
   let provider =
     match opts.provider with
     | Some _ -> opts.provider
@@ -858,7 +857,7 @@ let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
     {
       provider;
       model = (match opts.model with
-        | None when opts.resume = None && not opts.continue -> Config.string_opt cfg "model"
+        | None when opts.resume = None && not continue -> Config.string_opt cfg "model"
         | model -> model);
       effort = opts.effort;
     }
@@ -914,27 +913,29 @@ let resolved_resume_id ~cwd ~resume_id =
       | None -> Error "no session to resume for this directory; run 'agentctl sessions'")
   | other -> Ok other
 
-(* 'agentctl do': run one prompt to completion and exit. *)
-let do_main opts rest =
+(* 'agentctl do' (and 'agentctl todo', 'agentctl continue'): run prompts in the daemon.
+   [todo] processes TODO notes and waits for changes instead of taking a prompt; [continue]
+   resumes the most recent session for the directory. *)
+let do_main ~todo ~continue opts rest =
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
   let cfg = Config.load () in
   let cwd = Paths.canonical (Sys.getcwd ()) in
-  let selection = selection_from_opts ~cfg ~opts in
+  let selection = selection_from_opts ~cfg ~opts ~continue in
   let args_text = String.concat " " rest in
   let resume_opt = normalize_resume_id opts.resume in
-  let resuming = resume_opt <> None || opts.continue in
+  let resuming = resume_opt <> None || continue in
   let stdin_text =
-    if opts.todo then ""
+    if todo then ""
     else if Unix.isatty Unix.stdin then ""
     else read_all_stdin ()
   in
   let implicit_resume =
-    if not opts.todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then
+    if not todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then
       Option.map (fun (loaded : Session.loaded) -> loaded.header.id) (Session.newest ~cwd)
     else None
   in
-  if implicit_resume = None && not opts.todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
+  if implicit_resume = None && not todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
     prerr_endline "agentctl: no prompt provided";
     2
   end
@@ -954,7 +955,7 @@ let do_main opts rest =
        left to the daemon below. *)
     let local =
       Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume_id
-        ~continue_session:opts.continue ~inherited_session_id:None
+        ~continue_session:continue ~inherited_session_id:None
     in
     (match local with
     | Error e ->
@@ -964,7 +965,7 @@ let do_main opts rest =
     let resolved =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
-            resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue:opts.continue)
+            resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue)
       with
       | Error e -> Error e
       | Ok result -> result
@@ -983,10 +984,10 @@ let do_main opts rest =
         let session = ref resume_id in
         let run_prompt ?on_interrupt prompt =
           match
-            Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:(not opts.todo) ~env ~cwd
+            Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:(not todo) ~env ~cwd
               (fun conn daemon ->
                 run_once ~on_interrupt:(Option.value on_interrupt ~default:(fun () -> ()))
-                  ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt)
+                  ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt)
           with
           | Ok code -> code
           | Error e ->
@@ -1002,7 +1003,7 @@ let do_main opts rest =
           if not !interrupted then code
           else begin
             prerr_endline
-              "agentctl: --todo: interrupted; enter a correction, press Enter to retry the \
+              "agentctl: todo: interrupted; enter a correction, press Enter to retry the \
                TODO prompt, or Ctrl-C again to stop.";
             prerr_string "> ";
             flush stderr;
@@ -1017,12 +1018,12 @@ let do_main opts rest =
             | None -> 130
           end
         in
-        if opts.todo then
+        if todo then
           Todo.with_watcher ~env ~cwd (fun wait ->
               Todo.run
                 ~on_idle:(fun () ->
                   prerr_plain_line
-                    (Printf.sprintf "agentctl: --todo: no pending notes; watching %s" cwd))
+                    (Printf.sprintf "agentctl: todo: no pending notes; watching %s" cwd))
                 ~idle:wait ~cwd ~submit:submit_todo ())
         else
           match (String.trim args_text, String.trim stdin_text) with
@@ -1040,7 +1041,7 @@ let shell_main opts =
     Eio_main.run @@ fun env ->
     let cfg = Config.load () in
     let cwd = Paths.canonical (Sys.getcwd ()) in
-    let selection = selection_from_opts ~cfg ~opts in
+    let selection = selection_from_opts ~cfg ~opts ~continue:false in
     let resume_opt = normalize_resume_id opts.resume in
     (match resolved_resume_id ~cwd ~resume_id:resume_opt with
       | Error e ->
@@ -1134,6 +1135,9 @@ let subcommands =
   [
     ("shell", "run the interactive read-eval-print loop (default)");
     ("do", "run one prompt to completion and exit");
+    ("todo",
+     "process TODO notes with live output and wait for changes when idle");
+    ("continue", "resume the most recent session for this directory");
     ("attach", "follow a run already executing in the daemon");
     ("sessions", "list recorded sessions for a directory");
     ("list", "list running daemons");
@@ -1150,17 +1154,16 @@ let subcommands =
 let allowed_options = function
   | "do" ->
       [
-        "todo";
         "json";
         "verbose";
         "new";
-        "continue";
         "resume";
         "provider";
         "model";
         "effort";
       ]
-  | "shell" -> [ "verbose"; "new"; "continue"; "resume"; "provider"; "model"; "effort" ]
+  | "continue" | "todo" -> [ "json"; "verbose"; "new"; "provider"; "model"; "effort" ]
+  | "shell" -> [ "verbose"; "new"; "resume"; "provider"; "model"; "effort" ]
   | "attach" -> [ "json"; "verbose" ]
   | "sessions" | "list" | "status" | "runs" | "stop" | "kill" -> [ "json" ]
   | "help" | "version" -> []
@@ -1171,11 +1174,9 @@ let supplied_options (opts : opts) =
   List.filter_map
     (fun (name, given) -> if given then Some name else None)
     [
-      ("--todo", opts.todo);
       ("--json", opts.json);
       ("--verbose", opts.verbose);
       ("--new", opts.new_daemon);
-      ("--continue", opts.continue);
       ("--resume", opts.resume <> None);
       ("--provider", opts.provider <> None);
       ("--model", opts.model <> None);
@@ -1206,22 +1207,16 @@ let validate_options ~command ~(opts : opts) =
 
 (* Option documentation shared by cmdliner's top-level help and the per-subcommand help page.
    The strings stay free of cmdliner markup so the same text reads cleanly in both renderings. *)
-let todo_doc =
-  "Process TODO files and comments with live output; wait for changes when idle. Ctrl-C pauses \
-   a run for correction, or stops an idle wait."
-
 let json_doc =
-  "Write JSON output: with 'agentctl do' and 'attach', a JSONL stream of conversation and result \
-   records; with 'list', 'status', 'runs', 'sessions', 'stop', and 'kill', one JSON object per \
-   line."
+  "Write JSON output: with 'do', 'todo', 'continue', and 'attach', a JSONL stream of \
+   conversation and result records; with 'list', 'status', 'runs', 'sessions', 'stop', and \
+   'kill', one JSON object per line."
 
 let verbose_doc =
   "Show the diagnostics that are not part of the assistant's response on standard error."
 
 let new_doc =
   "Start a sub-agent in the current directory instead of using the closest owning agent."
-
-let continue_doc = "Resume the most recent session for this directory."
 
 let resume_doc =
   "Resume a session by ID or unique prefix, or 'latest' for the most recent session. Use \
@@ -1247,6 +1242,8 @@ let print_command_help command =
     match command with
     | "shell" -> "agentctl [OPTIONS] shell"
     | "do" -> "agentctl do [OPTIONS] [PROMPT...]"
+    | "continue" -> "agentctl continue [OPTIONS] [PROMPT...]"
+    | "todo" -> "agentctl todo [OPTIONS]"
     | "attach" -> "agentctl attach [OPTIONS] [ID]"
     | "sessions" | "status" | "runs" | "stop" | "kill" ->
         Printf.sprintf "agentctl %s [OPTIONS] [DIR]" command
@@ -1260,11 +1257,9 @@ let print_command_help command =
   (* Each entry is its key in [allowed_options], the spelling shown in the help, and the doc. *)
   let option_docs =
     [
-      ("todo", "--todo", todo_doc);
       ("json", "--json", json_doc);
       ("verbose", "-v, --verbose", verbose_doc);
       ("new", "--new", new_doc);
-      ("continue", "-c, --continue", continue_doc);
       ("resume", "-r, --resume=ID", resume_doc);
       ("provider", "-p, --provider=NAME", provider_doc);
       ("model", "-m, --model=ID", model_doc);
@@ -1357,10 +1352,8 @@ let run opts =
       | first :: rest -> (first, rest)
       | [] -> ("shell", [])
   in
-  let command =
-    if opts.todo then "do" else subcommand
-  in
-  if (not opts.todo) && not (List.mem_assoc command subcommands) then begin
+  let command = subcommand in
+  if not (List.mem_assoc command subcommands) then begin
     prerr_endline
       ("agentctl: unknown command: " ^ subcommand ^ " (try 'agentctl --help')");
     2
@@ -1370,18 +1363,16 @@ let run opts =
   | Error code -> code
   | Ok () -> (
       match subcommand with
-      | _ when opts.todo ->
-          if (opts.prompt_args = [] || opts.prompt_args = [ "do" ])
-             && opts.resume = None && not opts.continue then do_main opts []
-          else begin
-            prerr_endline "agentctl: use --todo alone or with do, without a prompt or resume option";
-            2
-          end
       | "shell" when rest = [] -> shell_main opts
       | "shell" ->
           prerr_endline "agentctl: shell takes no arguments";
           2
-      | "do" -> do_main opts rest
+      | "do" -> do_main ~todo:false ~continue:false opts rest
+      | "todo" when rest = [] -> do_main ~todo:true ~continue:false opts []
+      | "todo" ->
+          prerr_endline "agentctl: todo takes no arguments";
+          2
+      | "continue" -> do_main ~todo:false ~continue:true opts rest
       | "attach" -> attach_main opts rest
       | "sessions" -> sessions_command ~opts rest
       | "list" -> list_command ~opts rest
@@ -1399,7 +1390,6 @@ let run opts =
 let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
 let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)
 let new_term = Arg.(value & flag & info [ "new" ] ~doc:new_doc)
-let continue_term = Arg.(value & flag & info [ "c"; "continue" ] ~doc:continue_doc)
 let resume_term = Arg.(value & opt (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc:resume_doc)
 let provider_term = Arg.(value & opt (some string) None & info [ "p"; "provider" ] ~docv:"NAME" ~doc:provider_doc)
 let model_term = Arg.(value & opt (some string) None & info [ "m"; "model" ] ~docv:"ID" ~doc:model_doc)
@@ -1407,21 +1397,17 @@ let effort_term = Arg.(value & opt (some string) None & info [ "e"; "effort" ] ~
 
 let prompt_args_term =
   let doc =
-    "A subcommand (shell, do, attach, sessions, list, status, runs, stop, kill) followed by its \
-     arguments. With no subcommand, 'shell' is used. The 'do' subcommand takes the prompt text \
-     as its arguments (or on standard input)."
+    "A subcommand (shell, do, todo, continue, attach, sessions, list, status, runs, stop, kill, \
+     help, version) followed by its arguments. With no subcommand, 'shell' is used. 'do' and \
+     'continue' take the prompt text as their arguments (or on standard input)."
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
-let todo_term = Arg.(value & flag & info [ "todo" ] ~doc:todo_doc)
-
-let make_opts todo json verbose new_daemon continue resume provider model effort prompt_args =
+let make_opts json verbose new_daemon resume provider model effort prompt_args =
   {
-    todo;
     json;
     verbose;
     new_daemon;
-    continue;
     resume;
     provider;
     model;
@@ -1441,6 +1427,8 @@ let cmd =
              needed; '--new' instead starts a sub-agent rooted at the current directory. With no \
              subcommand (or with 'shell') it runs an interactive line-oriented \
              REPL. 'agentctl do <prompt...>' runs a single prompt to completion and exits, \
+             'agentctl todo' works through TODO notes and watches for more, 'agentctl continue \
+             [<prompt...>]' resumes the most recent session for the directory, \
              'agentctl attach [ID]' follows a run already executing in the daemon, 'agentctl \
              list' / 'agentctl status [DIR]' / 'agentctl runs [DIR]' inspect daemons and their \
              runs, and \
@@ -1450,7 +1438,7 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ todo_term $ json_term $ verbose_term $ new_term $ continue_term $ resume_term
+      const make_opts $ json_term $ verbose_term $ new_term $ resume_term
       $ provider_term $ model_term $ effort_term $ prompt_args_term)
   in
   let term =
