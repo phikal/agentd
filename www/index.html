@@ -73,6 +73,41 @@ agentctl do -c "and then?"     # continue the latest session here
 agentctl list                  # inspect running daemons
 </pre>
 
+<h2>A session</h2>
+
+<p>
+Here is a real exchange, replayed with the scripted <code>mock</code> provider so it works
+without a key, like the <a href="demos/">demo transcripts</a>. Values that differ from run to
+run, such as ids and timings, are marked <var>like this</var>. The model wrote
+<code>square()</code> into an existing <code>geometry.py</code>, ran the new function with
+the <code>bash</code> tool, and answered:
+</p>
+
+<pre><kbd>agentctl do --provider mock "add a square function to geometry.py and show me it works"</kbd>
+<samp>Added <code>square()</code> to <code>geometry.py</code>; <code>square(7)</code> prints 49.</samp></pre>
+
+<p>
+The answer is the only thing on stdout, so the command composes. Adding <code>--verbose</code>
+puts the provider, the session id, the usage of the run, and the two ways to come back to it
+on stderr:
+</p>
+
+<pre><kbd>agentctl do --provider mock --verbose "add a square function to geometry.py and show me it works"</kbd>
+<samp>agentctl: mock | mock
+session <var>22f6d607-0d6c-4c79-8e68-23eb6a372212</var>
+Added <code>square()</code> to <code>geometry.py</code>; <code>square(7)</code> prints 49.
+usage: in <var>1420</var> | out <var>61</var> | cost <var>$0.0012</var> | turns <var>3</var> | <var>0.1</var>s
+resume with: agentctl do --resume=<var>22f6d607-0d6c-4c79-8e68-23eb6a372212</var>
+re-attach with: agentctl attach <var>a677e8a1-f7e6-4690-a47a-13e0650687c3</var></samp></pre>
+
+<p>
+The next prompt continues that session, so the model still has the file it wrote, the
+command it ran, and its own answer in front of it:
+</p>
+
+<pre><kbd>agentctl do -c --provider mock "and now a cube function"</kbd>
+<samp>Added <code>cube()</code> to <code>geometry.py</code>; <code>cube(3)</code> prints 27.</samp></pre>
+
 <h2>How it is put together</h2>
 
 <svg viewBox="0 0 640 350" width="640" height="350" role="img" aria-label="agentctl talks to the per-tree agentd daemon over a Unix socket using JSONL; the daemon talks to the provider over HTTPS, runs tools and background tasks, and stores sessions in XDG_STATE_HOME.">
