@@ -61,6 +61,14 @@ let test_e2e_oneshot () =
       check (option string) "outcome" (Some "complete") (Jsonu.get_string "outcome" result_record);
       check (option string) "text" (Some "hello from mock") (Jsonu.get_string "text" result_record);
       check bool "session id present" true (Jsonu.get_string "session_id" result_record <> None);
+      (* -p is the short form of --provider. *)
+      let short = agentctl t [ "do"; "-p"; "mock"; "--json"; "hello" ] [] in
+      check int "-p exits 0" 0 (exit_code short);
+      check bool "the session names the provider selected with -p" true
+        (List.exists
+           (fun j ->
+             Jsonu.get_string "type" j = Some "session" && Jsonu.get_string "provider" j = Some "mock")
+           (json_lines short.stdout));
       let changed = agentctl t [ "do"; "--provider"; "mock"; "--json"; "again" ]
           [ ("AGENTD_MODEL", "changed") ] in
       check bool "client model reaches running daemon" true

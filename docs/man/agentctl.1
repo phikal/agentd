@@ -10,7 +10,7 @@
 .Op Fl c
 .Op Fl -new
 .Op Fl -resume Op = Ns Ar id
-.Op Fl -provider Ar name
+.Op Fl p , Fl -provider Ar name
 .Op Fl -model Ar id
 .Op Fl -effort Ar level
 .Nm
@@ -20,7 +20,7 @@
 .Op Fl c
 .Op Fl -new
 .Op Fl -resume Op = Ns Ar id
-.Op Fl -provider Ar name
+.Op Fl p , Fl -provider Ar name
 .Op Fl -model Ar id
 .Op Fl -effort Ar level
 .Op Ar prompt ...
@@ -184,7 +184,7 @@ Resume a session by
 or unique prefix.
 Without an id, list the sessions recorded for this directory.
 Resuming without a prompt continues where the session stopped.
-.It Fl -provider Ar name
+.It Fl p , Fl -provider Ar name
 Select the provider for this run.
 .It Fl m , Fl -model Ar id
 Select the model for this run, overriding

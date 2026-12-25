@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `--provider` gains the short flag `-p`, alongside the existing `-m` for `--model`.
+
 - The redundant `agentctl start` subcommand is removed; prompts start the required daemon
   automatically, and `--new` selects a daemon rooted at the current directory.
 
