@@ -439,7 +439,7 @@ let resolve_attach_run ~env conn ~cwd requested =
               | Some run -> Ok run
               | None ->
                   Error
-                    "no active run for this directory; use 'agentctl runs [DIR]' to find a run \
+                    "no active run for this directory; use 'agentctl queue [DIR]' to find a run \
                      id for 'agentctl attach ID'")))
 
 let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
@@ -817,7 +817,7 @@ let status_command ~(opts : opts) rest =
       prerr_endline "usage: agentctl status [DIR]";
       2
 
-(* 'agentctl runs': list the runs the owning daemon knows about for a directory, so a run id
+(* 'agentctl queue': list the runs the owning daemon knows about for a directory, so a run id
    can be found later for 'agentctl attach'. Never starts a daemon. *)
 let runs_command ~(opts : opts) rest =
   match rest with
@@ -858,7 +858,7 @@ let runs_command ~(opts : opts) rest =
               runs;
           0)
   | _ ->
-      prerr_endline "usage: agentctl runs [DIR]";
+      prerr_endline "usage: agentctl queue [DIR]";
       2
 
 (* ---- Selection and session resolution ---- *)

@@ -141,7 +141,7 @@ A prompt submitted while another run is active waits in the daemon's queue and
 normally inherits the nearest predecessor's session.
 The run continues in the daemon if the client disconnects.
 Use
-.Cm agentctl runs
+.Cm agentctl queue
 to find its run id and
 .Cm agentctl attach Ar id
 to replay or follow its journal.

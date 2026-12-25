@@ -22,7 +22,7 @@
 .Op Fl -json
 .Op Ar directory
 .Nm
-.Cm runs
+.Cm queue
 .Op Fl -json
 .Op Ar directory
 .Nm
@@ -66,7 +66,7 @@ lists recorded sessions for a directory.
 .Cm agentctl list ,
 .Cm agentctl status ,
 and
-.Cm agentctl runs
+.Cm agentctl queue
 inspect daemons and their runs.
 .Cm agentctl stop
 and
@@ -94,7 +94,7 @@ With
 .Cm sessions ,
 .Cm list ,
 .Cm status ,
-.Cm runs ,
+.Cm queue ,
 .Cm stop ,
 and
 .Cm kill ,
@@ -162,7 +162,7 @@ write the daemon's status response as one JSON object with
 and
 .Cm tasks
 fields.
-.It Cm runs Op Ar directory
+.It Cm queue Op Ar directory
 List the runs the daemon owning
 .Ar directory
 (default: current directory) knows about, newest first, with each run's id,
@@ -181,7 +181,7 @@ write one JSON object per run carrying
 and
 .Cm queue_position
 when queued.
-.Cm agentctl runs
+.Cm agentctl queue
 never starts a daemon and exits 1 when none owns
 .Ar directory .
 .It Cm stop Op Ar directory
@@ -225,7 +225,7 @@ are kept in a daemon-side journal.
 .Pp
 Runs for the same working directory execute one at a time in submission order.
 Use
-.Cm agentctl runs
+.Cm agentctl queue
 to inspect queued, active, and recent finished runs, then
 .Cm agentctl attach Ar id
 to replay or follow one.
@@ -265,7 +265,7 @@ not accept and the removed prompting subcommands.
 Inspect the current directory's daemon and its runs:
 .Bd -literal -offset indent
 agentctl status
-agentctl runs
+agentctl queue
 .Ed
 .Pp
 List recorded sessions and follow a detached run:

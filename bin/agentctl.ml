@@ -13,7 +13,7 @@ let subcommands =
     ("sessions", "list recorded sessions for a directory");
     ("list", "list running daemons");
     ("status", "show the daemon owning a directory");
-    ("runs", "list the runs a daemon knows about");
+    ("queue", "list the runs a daemon knows about");
     ("stop", "gracefully stop a daemon and its sub-daemons");
     ("kill", "forcefully stop a daemon and its sub-daemons");
     ("help", "show help for agentctl or one subcommand");
@@ -22,7 +22,7 @@ let subcommands =
 
 let allowed_options = function
   | "attach" -> [ "json"; "verbose" ]
-  | "sessions" | "list" | "status" | "runs" | "stop" | "kill" -> [ "json" ]
+  | "sessions" | "list" | "status" | "queue" | "stop" | "kill" -> [ "json" ]
   | "help" | "version" -> []
   | _ -> []
 
@@ -52,7 +52,7 @@ let validate_options ~command ~(opts : Client_ui.opts) =
 
 let json_doc =
   "With 'attach', write a JSONL stream of conversation and result records; with 'sessions', \
-   'list', 'status', 'runs', 'stop', and 'kill', write one JSON object per line."
+   'list', 'status', 'queue', 'stop', and 'kill', write one JSON object per line."
 
 let verbose_doc =
   "Show the provider and model on separate lines, along with other diagnostics, on standard error."
@@ -69,7 +69,7 @@ let print_command_help command =
   let synopsis =
     match command with
     | "attach" -> "agentctl attach [OPTIONS] [ID]"
-    | "sessions" | "status" | "runs" | "stop" | "kill" ->
+    | "sessions" | "status" | "queue" | "stop" | "kill" ->
         Printf.sprintf "agentctl %s [OPTIONS] [DIR]" command
     | "list" -> "agentctl list [OPTIONS]"
     | "help" -> "agentctl help [COMMAND]"
@@ -181,7 +181,7 @@ let run (opts : Client_ui.opts) =
             | "sessions" -> Client_ui.sessions_command ~opts rest
             | "list" -> Client_ui.list_command ~opts rest
             | "status" -> Client_ui.status_command ~opts rest
-            | "runs" -> Client_ui.runs_command ~opts rest
+            | "queue" -> Client_ui.runs_command ~opts rest
             | "stop" -> Client_ui.tree_stop_command ~opts ~action:"stop" rest
             | "kill" -> Client_ui.tree_stop_command ~opts ~action:"kill" rest
             | "help" -> help_command rest
@@ -195,7 +195,7 @@ let make_opts json verbose prompt_args =
 
 let prompt_args_term =
   let doc =
-    "An administration command (attach, sessions, list, status, runs, stop, kill, help, or \
+    "An administration command (attach, sessions, list, status, queue, stop, kill, help, or \
      version) followed by its arguments. Prompting is provided by agentd-do, agentd-shell, and \
      agentd-todo."
   in
@@ -210,7 +210,7 @@ let cmd =
           `P
             "Inspects and controls the closest agentd daemon and its recorded state. 'agentctl \
              attach [ID]' follows a run, 'agentctl sessions [DIR]' lists sessions, and 'agentctl \
-             list' / 'status [DIR]' / 'runs [DIR]' inspect daemons and runs. 'agentctl stop' and \
+             list' / 'status [DIR]' / 'queue [DIR]' inspect daemons and runs. 'agentctl stop' and \
              'kill' shut down a daemon tree. Use agentd-do, agentd-shell, or agentd-todo to submit \
              work.";
           `S Manpage.s_see_also;

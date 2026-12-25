@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `agentctl runs [DIR]` is now `agentctl queue [DIR]`. It lists the same queued, running, and
+  recent finished runs, and the missing-run error from `agentctl attach` points at the new
+  spelling.
+
 - `agentd-shell -v` prints the resolved provider and model at startup, one per line on
   standard error. `agentd-do -v`, `agentd-todo -v`, and `agentctl attach` use the same
   format instead of a pipe-separated banner.

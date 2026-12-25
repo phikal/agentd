@@ -5,7 +5,7 @@ It shows the transcript of a conversation above an input line and a status bar, 
 prompts: anything typed while the agent is still working on the previous prompt is sent after it,
 resuming the same session. Nothing in the core is TUI-aware: each prompt is one `agentd-do`
 process, and its records are rendered as they arrive. `agentctl attach` replays the run journal
-and `agentctl runs` locates new runs.
+and `agentctl queue` locates new runs.
 
 The script is Python 3 with the standard library only (`curses`, `json`, `subprocess`); agentd
 itself and its dependencies are unchanged.
@@ -50,6 +50,6 @@ The demo page on the website shows the full screen captured from this session.
 ## Environment
 
 `AGENTD_TUI_AGENTD_DO` overrides the prompt executable (default `agentd-do` on `PATH`), and
-`AGENTD_TUI_AGENTCTL` overrides the administration executable used for `attach` and `runs`
+`AGENTD_TUI_AGENTCTL` overrides the administration executable used for `attach` and `queue`
 (default `agentctl`). Session, configuration, and daemon state are the user's usual XDG
 directories, so the daemon it starts is shared with the other clients for that directory.
