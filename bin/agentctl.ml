@@ -160,8 +160,10 @@ let queued_line event =
    [Render], retry notices on stderr. When [style] enables color (interactive REPL only) the
    assistant text is bold cyan, tool lines are dimmed, and task reports are yellow. Returns the
    printer and a finisher that closes a dangling line before anything else is printed. *)
-let stream_renderer ?(style = Style.disabled) () =
+let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
   let needs_newline = ref false in
+  (* Remember the tool behind each call_id so a result can be tied back to its call. *)
+  let tool_names = Hashtbl.create 8 in
   let on_event event =
     match Jsonu.get_string "kind" event with
     | Some "text_delta" -> (
@@ -174,7 +176,23 @@ let stream_renderer ?(style = Style.disabled) () =
     | Some "item" -> (
         match Jsonu.get_obj "record" event with
         | Some record -> (
-            match Render.render_item record with
+            (match
+               ( Jsonu.get_string "kind" record,
+                 Jsonu.get_string "call_id" record,
+                 Jsonu.get_string "tool_name" record )
+             with
+            | Some "tool_call", Some call_id, Some name ->
+                Hashtbl.replace tool_names call_id name
+            | _ -> ());
+            let rendered =
+              match Jsonu.get_string "kind" record with
+              | Some "tool_result" when not verbose -> (
+                  match Jsonu.get_string "call_id" record with
+                  | Some call_id when Hashtbl.find_opt tool_names call_id = Some "read" -> None
+                  | _ -> Render.render_item record)
+              | _ -> Render.render_item record
+            in
+            match rendered with
             | Some rendered ->
                 if !needs_newline then begin
                   print_char '\n';
@@ -344,7 +362,7 @@ let run_attach ~env ~sw ~conn ~daemon ~cwd ~attach ~(opts : opts) =
         else Option.value (Jsonu.get_int "last_seq" run) ~default:0
       in
       let json_mode = opts.json in
-      let render, flush_line = stream_renderer () in
+      let render, flush_line = stream_renderer ~verbose:opts.verbose () in
       let on_event event =
         match Jsonu.get_string "kind" event with
         | Some "started" ->
@@ -416,7 +434,7 @@ let session_selection (session : Jsonu.t) : Selection.t =
       preset = nonempty (Jsonu.get_string "preset" session);
     }
 
-let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~text =
+let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
   state.pending_context <- [];
   let run_id = Ids.uuid () in
@@ -424,7 +442,7 @@ let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~te
     prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~raw:state.raw
       ~bare:state.bare ~no_session:state.no_session ~resume_id:state.session_id ~continue:false
   in
-  let on_event, flush_line = stream_renderer ~style () in
+  let on_event, flush_line = stream_renderer ~style ~verbose () in
   let result, _ =
     Client.with_cancel_signal ~env ~sw ~socket:daemon.Registry.socket ~run_id (fun () ->
         Client.follow_run ~env ~cwd ~run_id ~on_event ~first:(fun ~on_event ->
@@ -647,7 +665,8 @@ let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
                   handle_shell_escape ~env ~cwd ~cfg ~state escape;
                   loop ()
               | None ->
-                  run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~state ~style ~text:trimmed;
+                  run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~state ~style ~verbose:opts.verbose
+                    ~text:trimmed;
                   loop ()
       in
       loop ()

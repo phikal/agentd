@@ -190,7 +190,11 @@ this is the first argument after
 .Cm do .
 .It Fl v , Fl -verbose
 Show the diagnostics that are not part of the assistant's response on standard
-error.
+error, and include the file contents returned by a
+.Cm read
+tool call; by default those contents are omitted and only the
+.Cm [read] Ar path
+annotation is shown.
 .It Fl h , Fl -help
 Show command help.
 .It Fl -version
@@ -310,6 +314,10 @@ A
 tool call, with the command it runs.
 .It Cm [read] Ar path , Cm [write] Ar path , Cm [edit] Ar path
 A file tool call, with the path it addresses.
+The contents a
+.Cm read
+returns are shown only with
+.Fl -verbose .
 .It Cm [task_wait] Ar id
 A
 .Cm task_wait
