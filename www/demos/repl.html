@@ -29,37 +29,31 @@
 <p>
 <code>agentctl</code> with no arguments reads complete lines with a plain <code>&gt;</code> prompt
 and never enters raw mode. Two prompts were asked here: the first made the model write
-<code>hello.py</code> and run it, the second was a follow-up in the same conversation, and then
-<code>/session</code> and <code>/tasks</code> were run before <code>/quit</code>. (Input is not echoed in
-this recording, because it was piped in; the lines typed are listed below.)
+<code>hello.py</code> and run it, a <code>!python3 hello.py</code> shell escape ran the file
+directly, and the second was a follow-up in the same conversation before Ctrl-D ended the
+session.
 </p>
 
 <pre>
 $ agentctl --provider mock
-&gt; [write] hello.py
+&gt; <kbd>write and run a hello world script</kbd>
+[write] hello.py
 	created hello.py (1 line, 22 bytes)
 [bash] python3 hello.py
 	hello, world
 Wrote hello.py and ran it: it prints hello, world.
-&gt; NOTES.md lists two TODOs.
-&gt; session b388c5ee-2c5a-4679-989f-6cdf55132ccc
-provider: mock
-model: mock
-messages: 16
-cost: $0.0013
-&gt; no background tasks
+&gt; <kbd>!python3 hello.py</kbd>
+hello, world
+&gt; <kbd>what does hello.py print?</kbd>
+hello.py prints hello, world.
 &gt;
 </pre>
 
-<p>Lines typed at the prompt:</p>
-
-<pre>
-write and run a hello world script
-what does NOTES.md contain?
-/session
-/tasks
-/quit
-</pre>
+<p>
+This is the captured transcript, with the lines typed at the prompt marked as
+<kbd>keyboard input</kbd>. The <code>!</code> escape runs the command in the session directory and prints its
+output; the next prompt still runs against the same session.
+</p>
 
 <h2>The rendering</h2>
 
@@ -68,29 +62,32 @@ what does NOTES.md contain?
     argument summary. Tool results are the tab-prefixed rows under it, so they stay
     distinguishable from model text when the output is copied into a log or a mail.</li>
 <li><code>Wrote hello.py and ran it...</code> -- assistant text, printed as written.</li>
-<li><code>&gt; NOTES.md lists two TODOs.</code> -- the answer to the second prompt, in the same
-    session, so the model still sees the file it wrote a moment ago.</li>
-<li><code>/session</code> -- the session id and the selection it is running under.</li>
-<li><code>/tasks</code> -- background tasks bound to this session; there were none here (see
-    <a href="tasks.html">the background task demo</a> for one that is running).</li>
+<li><code>&gt; hello.py prints hello, world.</code> -- the answer to the second prompt, in the
+    same session, so the model still sees the file it wrote and its own answer.</li>
+<li><code>!python3 hello.py</code> -- a shell escape: the rest of the line is run in a shell
+    configured by <code>AGENTD_BASH_SHELL</code> from the session directory, and its output is
+    printed. <code>!cmd</code> also keeps the command and its output as context for the next
+    prompt; <code>!!cmd</code> runs without adding anything.</li>
 </ul>
 
 <p>
 Attached to a terminal, the REPL colors assistant text, tool lines, and errors and rings
-the completion bell; piped or redirected output (as recorded here) contains no escape
-sequences unless color is forced. <code>ui.color</code> and <code>ui.bell</code> control it, and
-with the default <code>ui.color=auto</code> the environment decides: <code>NO_COLOR</code>,
+the completion bell; the recording here contains no escape sequences (it was made with
+<code>NO_COLOR</code> set), and piped or redirected output never has any unless color is
+forced. <code>ui.color</code> (<code>AGENTD_UI_COLOR</code>) and
+<code>ui.bell</code> (<code>AGENTD_UI_BELL</code>) control it, and with the default
+<code>ui.color=auto</code> the environment decides: <code>NO_COLOR</code>,
 <code>CLICOLOR=0</code>, and <code>TERM=dumb</code> switch color off, while
 <code>CLICOLOR_FORCE</code> and <code>FORCE_COLOR</code> switch it on even off a terminal.
 </p>
 
 <p>
-The slash commands are <code>/new</code>, <code>/resume</code>, <code>/provider</code>,
-<code>/model</code>, <code>/effort</code>, <code>/preset</code>, <code>/compact</code>,
-<code>/tasks</code>, <code>/session</code>, <code>/config</code>, <code>/help</code>, and
-<code>/quit</code>; each accepts arguments, so <code>/model qwen3</code> or <code>/preset fast</code>
-changes the selection for the rest of the conversation. At the prompt, Ctrl-C redraws the
-prompt; during a run it cancels the run while keeping the session open and resumable.
+There are no slash commands: a line is either a prompt or a <code>!</code>/<code>!!</code>
+shell escape, and Ctrl-D ends the session. At the prompt, Ctrl-C redraws the prompt; during a
+run it cancels the run while keeping the session open and resumable. The selection for the
+session is fixed by the options <code>agentctl</code> was started with
+(<code>--provider</code>, <code>--model</code>, <code>--effort</code>, <code>--resume</code>)
+and resumed sessions, and no slash commands change it.
 </p>
 
 </main>

@@ -48,8 +48,9 @@ Conversations: an interactive line-oriented REPL, or one-shot runs
 (<code>agentctl do</code>) whose final answer goes to stdout.</li>
 <li>A per-directory daemon that keeps sessions, provider streams, tools, and background
 tasks alive across client invocations. Prompts for a directory queue one at a time. Unless
-<code>--resume</code> or <code>--continue</code> is explicit, a queued prompt inherits the session
-of the nearest predecessor that produced one, so overlapping prompts share one conversation.</li>
+<code>--resume</code> is explicit or the prompt comes from <code>agentctl continue</code>, a
+queued prompt inherits the session of the nearest predecessor that produced one, so
+overlapping prompts share one conversation.</li>
 <li>
 Providers: OpenAI and Anthropic compatible endpoints, hosted services, and local
 servers such as <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a> and <a href="https://ollama.com/">Ollama</a>.</li>

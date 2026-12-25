@@ -28,26 +28,32 @@
 <h2>A single prompt, the answer on stdout</h2>
 
 <p>
-<code>agentctl do</code> runs one prompt to completion and exits. The final assistant answer
-goes to stdout; the provider banner, usage line, and resume hints go to stderr, so
-<code>agentctl do ... &gt; answer.txt</code> is clean. Here the model wrote a file and counted
-its lines with <code>bash</code> before answering:
+<code>agentctl do</code> runs one prompt to completion and exits. Tool annotations and the
+assistant's answer go to stdout; the provider banner, usage line, and resume hints go to
+stderr and are shown with <code>--verbose</code>. Here the model wrote a file and counted
+its lines with <code>bash</code> before answering; the transcript combines the two streams:
 </p>
 
 <pre>
-$ agentctl do --provider mock "add a TODO list to NOTES.md and count the lines"
+$ agentctl do --verbose --provider mock "add a TODO list to NOTES.md and count the lines"
 agentctl: mock | mock
-session f5515eda-ca4c-40c3-b684-74bc3b08db3f
+session 5a340780-5441-48f5-a87f-2c01dd1b3486
+[write] NOTES.md
+	created NOTES.md (3 lines, 45 bytes)
+[bash] wc -l NOTES.md
+	3 NOTES.md
 Added NOTES.md with two TODOs; wc -l reports 3 lines.
 usage: in 1420 | cached 0 | out 61 | cost $0.0012 | turns 3 | 0.1s
-resume with: agentctl do --resume=f5515eda-ca4c-40c3-b684-74bc3b08db3f
-re-attach with: agentctl attach 7cb17514-1b5e-4a62-b752-0e3d7e0999e8
+resume with: agentctl do --resume=5a340780-5441-48f5-a87f-2c01dd1b3486
+re-attach with: agentctl attach b4b9a7e1-2f1c-4588-aa38-ec7fc1e57c6e
 </pre>
 
 <p>
 Three provider round-trips: <code>write</code>, <code>bash</code>, then the answer. The
-<code>resume with:</code> hint is the command that continues this conversation, and
-<code>re-attach with:</code> is the run id kept in the daemon's journal.
+<code>--verbose</code> banner, session id, usage line, and resume and re-attach hints are on
+stderr; the tool annotations and the answer are on stdout. The <code>resume with:</code>
+hint is the command that continues this conversation, and <code>re-attach with:</code> is
+the run id kept in the daemon's journal.
 </p>
 
 <h2>The same run as a JSONL stream</h2>
@@ -59,21 +65,21 @@ leading <code>type=session</code> record and a closing <code>type=result</code> 
 
 <pre>
 $ agentctl do --provider mock --json "add a TODO list to NOTES.md"
-{"type":"session","version":1,"agentd_version":"0.1.0","id":"a6770b28-3be3-409e-b9cd-c739c0cabb27","cwd":"/home/me/project","provider":"mock","model":"mock"}
+{"type":"session","version":1,"agentd_version":"0.1.0","id":"17a5c3b5-e1cf-4476-84dd-1aa1689eb3c8","cwd":"/home/me/project","provider":"mock","model":"mock"}
 {"kind":"user","text":"add a TODO list to NOTES.md"}
 {"kind":"turn_boundary"}
-{"kind":"tool_call","call_id":"562809e9-6ef3-4905-8d98-bb6a0f380bd7","tool_name":"write","arguments":"{\"path\": \"NOTES.md\", \"content\": \"# TODO\\n- finish the site\\n- review the README\\n\"}"}
-{"kind":"turn_usage","usage":{},"elapsed_ms":0,"context_limit":128000,"served_model":"mock","response_id":"mock-0"}
-{"kind":"tool_result","call_id":"562809e9-6ef3-4905-8d98-bb6a0f380bd7","output":"created NOTES.md (3 lines, 45 bytes)"}
+{"kind":"tool_call","call_id":"a68ae890-3c7d-4765-b8a4-3c8be839cc22","tool_name":"write","arguments":"{\"path\": \"NOTES.md\", \"content\": \"# TODO\\n- finish the site\\n- review the README\\n\"}"}
+{"kind":"turn_usage","usage":{},"elapsed_ms":1,"context_limit":128000,"served_model":"mock","response_id":"mock-0"}
+{"kind":"tool_result","call_id":"a68ae890-3c7d-4765-b8a4-3c8be839cc22","output":"created NOTES.md (3 lines, 45 bytes)"}
 {"kind":"turn_boundary"}
-{"kind":"tool_call","call_id":"0dfb9fde-63b5-4b25-b1c2-ce9bdbd4916d","tool_name":"bash","arguments":"{\"command\": \"wc -l NOTES.md\"}"}
+{"kind":"tool_call","call_id":"46a3ac58-490c-442d-8187-0ab0cf2154f8","tool_name":"bash","arguments":"{\"command\": \"wc -l NOTES.md\"}"}
 {"kind":"turn_usage","usage":{},"elapsed_ms":0,"context_limit":128000,"served_model":"mock","response_id":"mock-1"}
-{"kind":"tool_result","call_id":"0dfb9fde-63b5-4b25-b1c2-ce9bdbd4916d","output":"3 NOTES.md\n"}
+{"kind":"tool_result","call_id":"46a3ac58-490c-442d-8187-0ab0cf2154f8","output":"3 NOTES.md\n"}
 {"kind":"turn_boundary"}
 {"kind":"assistant","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines."}
 {"kind":"turn_usage","usage":{"input":1420,"output":61,"cached":0},"elapsed_ms":0,"cost_total":0.0012,"context_limit":128000,"served_model":"mock","response_id":"mock-2"}
-{"type":"user_turn","elapsed_ms":51}
-{"type":"result","outcome":"complete","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines.","turns":3,"elapsed_ms":51,"context_tokens":576,"cost":0.0012,"session_id":"a6770b28-3be3-409e-b9cd-c739c0cabb27","run_id":"4e8a43f7-3f1f-4de4-b676-288ebbc64daa"}
+{"type":"user_turn","elapsed_ms":52}
+{"type":"result","outcome":"complete","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines.","turns":3,"elapsed_ms":52,"context_tokens":797,"cost":0.0012,"session_id":"17a5c3b5-e1cf-4476-84dd-1aa1689eb3c8","run_id":"a7bc7dc6-4bc3-4522-be6d-a6dfe157f279"}
 </pre>
 
 <p>
@@ -89,33 +95,34 @@ $ agentctl do --json "summarize this" |
 <h2>Continuing a session, and the daemon commands</h2>
 
 <p>
-The session id on stderr is what <code>-c</code> (continue the latest session for this
-directory) or <code>--resume=id</code> picks up. The daemon keeps the conversation, so the
-follow-up runs against the same session:
+The session id on stderr is what <code>agentctl continue</code> (resume the most recent
+session for this directory) or <code>--resume=id</code> picks up. The daemon keeps the
+conversation, so the follow-up runs against the same session:
 </p>
 
 <pre>
-$ agentctl do --provider mock "which test is failing?"
+$ agentctl do --verbose --provider mock "which test is failing?"
 agentctl: mock | mock
-session 591b910d-96f1-4145-b781-c331b3ea095f
+session f0bbba1f-0c65-43b2-881e-9f37be2202eb
 The failing test is test_config; it expects the new default.
 usage: in 520 | cached 0 | out 18 | cost $0.0002 | turns 1 | 0.0s
-resume with: agentctl do --resume=591b910d-96f1-4145-b781-c331b3ea095f
-re-attach with: agentctl attach 33782154-48bc-4487-a328-1d26271752dd
+resume with: agentctl do --resume=f0bbba1f-0c65-43b2-881e-9f37be2202eb
+re-attach with: agentctl attach 8c0f216b-7212-4d29-b0ca-bae1504de17b
 
-$ agentctl do -c --provider mock "fix it"
+$ agentctl continue --verbose --provider mock "fix it"
 agentctl: mock | mock (resumed)
-session 591b910d-96f1-4145-b781-c331b3ea095f
+session f0bbba1f-0c65-43b2-881e-9f37be2202eb
 Test_config passes now; I added the missing default to config.ml.
 usage: in 640 | cached 480 | out 21 | cost $0.0003 | turns 1 | 0.0s
-resume with: agentctl do --resume=591b910d-96f1-4145-b781-c331b3ea095f
-re-attach with: agentctl attach 0c0fcbd2-bc6e-4590-945e-cdee93c1e3be
+resume with: agentctl do --resume=f0bbba1f-0c65-43b2-881e-9f37be2202eb
+re-attach with: agentctl attach 7bcc020c-74b8-451f-ab98-d0dfe67b7373
 
 $ agentctl list
 /home/me/project  pid 518983  /run/user/1000/agentd/d-f6e6705f58ef5eac.sock
 
 $ agentctl status .
 root: /home/me/project
+id: 5b4a2e5a-1838-48a9-9181-c4de1b727d4a
 pid: 518983
 socket: /run/user/1000/agentd/d-f6e6705f58ef5eac.sock
 version: 0.1.0

@@ -33,9 +33,10 @@ are shortened for reading; nothing else is edited.
 
 <ul>
 <li><a href="one-shot.html">One-shot runs</a> -- <code>agentctl do</code>, the <code>--json</code>
-    record stream, continuing a session with <code>-c</code>, and the daemon commands.</li>
+    record stream, continuing a session with <code>agentctl continue</code>, and the daemon
+    commands.</li>
 <li><a href="repl.html">The REPL</a> -- an interactive conversation with a tool call, the
-    <code>[tool]</code> rendering, and the <code>/session</code> and <code>/tasks</code> commands.</li>
+    <code>[tool]</code> rendering, and a <code>!</code> shell escape.</li>
 <li><a href="tasks.html">Tools and background tasks</a> -- a <code>bash</code> command that
     outlives its timeout, detaches into a task, and is collected later with
     <code>wait</code>.</li>
