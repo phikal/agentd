@@ -8,7 +8,7 @@
 
    The first line is the header: [type] = session, [version] (record format, currently 1),
    agentd_version, id, timestamp (UTC), cwd, and the selection at session creation (provider,
-   model, effort, preset). Later lines are either control records carrying [type] or
+   model, effort). Later lines are either control records carrying [type] or
    conversation items carrying [kind] (see Types): selection (a snapshot appended when the
    selection changes mid-session; missing fields are unset) and user_turn (elapsed_ms, appended
    when a user turn finishes). *)
@@ -37,7 +37,6 @@ let header_to_json h : Jsonu.t =
       Jsonu.f_string "provider" (Selection.nonempty h.selection.provider);
       Jsonu.f_string "model" (Selection.nonempty h.selection.model);
       Jsonu.f_string "effort" (Selection.nonempty h.selection.effort);
-      Jsonu.f_string "preset" (Selection.nonempty h.selection.preset);
     ]
   in
   Jsonu.obj
@@ -68,7 +67,6 @@ let header_of_json json =
                 provider = Jsonu.get_string "provider" json;
                 model = Jsonu.get_string "model" json;
                 effort = Jsonu.get_string "effort" json;
-                preset = Jsonu.get_string "preset" json;
               };
         }
 

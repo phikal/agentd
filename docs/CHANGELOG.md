@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- The `--bare`, `--preset`, `--raw`, `--no-session`, and `--review` flags are gone, along with
+  presets (`AGENTD_PRESET`, `AGENTD_PRESETS_<NAME>_<FIELD>`), the `no_session` setting, and the
+  protocol fields for them: every conversation is recorded, the system prompt and project
+  context are always sent, and `agentctl attach` streams only unseen output. The wire protocol
+  generation is now 3.
+
+- The `task_wait` tool is renamed `wait`, and its timeout setting's environment variable is
+  `AGENTD_WAIT_TIMEOUT`.
+
+- The daemon-management subcommands move to the top level: `agentctl daemon list`, `agentctl
+  daemon status`, and `agentctl daemon start` become `agentctl list`, `agentctl status`, and
+  `agentctl start`.
+
 - `agentd` takes its root directory as a positional argument instead of the `--root` flag.
 
 - `agentctl` gains a `--new` flag that starts a sub-agent in the current directory instead of

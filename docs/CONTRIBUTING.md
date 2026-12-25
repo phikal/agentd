@@ -21,7 +21,7 @@ stay out of your own state:
 ```sh
 export HOME=$PWD/home XDG_CONFIG_HOME=$PWD/config \
        XDG_STATE_HOME=$PWD/state XDG_RUNTIME_DIR=$PWD/run
-agentctl daemon list
+agentctl list
 ```
 
 `AGENTD_TRACE=path` logs redacted provider traffic, `AGENTD_TRANSCRIPT=path` appends the

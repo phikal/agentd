@@ -13,13 +13,13 @@
    abort or block when they exit nonzero or time out, and stop at the first failing hook;
    after-prompt and after-tool hooks are notifications whose exit status is ignored and all run.
 
-   Each hook gets the hook name, session id (empty when unrecorded), and session directory as
-   argv[1], argv[2], and argv[3], and one line of JSON on stdin carrying hook, cwd, session_id,
-   provider, model, effort, and preset plus event fields: prompt and resumed for before-prompt;
-   outcome, text, error, turns, elapsed_ms, cost, usage, and context_tokens for after-prompt;
-   tool (call_id, tool_name, parsed arguments) for tool hooks, plus output for after-tool. The
-   environment also carries AGENTD_HOOK, AGENTD_CWD, AGENTD_SESSION_ID, AGENTD_PROVIDER,
-   AGENTD_MODEL, AGENTD_EFFORT, AGENTD_PRESET, AGENTD_OUTCOME (after-prompt), and AGENTD_TOOL
+   Each hook gets the hook name, session id (empty when no session exists yet), and session
+   directory as argv[1], argv[2], and argv[3], and one line of JSON on stdin carrying hook, cwd,
+   session_id, provider, model, and effort plus event fields: prompt and resumed for
+   before-prompt; outcome, text, error, turns, elapsed_ms, cost, usage, and context_tokens for
+   after-prompt; tool (call_id, tool_name, parsed arguments) for tool hooks, plus output for
+   after-tool. The environment also carries AGENTD_HOOK, AGENTD_CWD, AGENTD_SESSION_ID,
+   AGENTD_PROVIDER, AGENTD_MODEL, AGENTD_EFFORT, AGENTD_OUTCOME (after-prompt), and AGENTD_TOOL
    (tool hooks); the daemon's environment is inherited otherwise. Each hook gets hooks.timeout
    (default 30 seconds) and has its process group killed on timeout. [no_hooks] disables all
    hooks. *)
@@ -33,7 +33,6 @@ type context = {
   provider : string option;
   model : string option;
   effort : string option;
-  preset : string option;
 }
 
 type run_result = {
@@ -80,7 +79,6 @@ let base_env ctx hook_name extra_env =
     ("AGENTD_PROVIDER", Option.value ctx.provider ~default:"");
     ("AGENTD_MODEL", Option.value ctx.model ~default:"");
     ("AGENTD_EFFORT", Option.value ctx.effort ~default:"");
-    ("AGENTD_PRESET", Option.value ctx.preset ~default:"");
   ]
   @ extra_env
 
@@ -233,7 +231,6 @@ let base_payload ctx hook_name =
     Jsonu.f_string "provider" ctx.provider;
     Jsonu.f_string "model" ctx.model;
     Jsonu.f_string "effort" ctx.effort;
-    Jsonu.f_string "preset" ctx.preset;
   ]
 
 let before_prompt ctx ~prompt ~resumed =

@@ -16,7 +16,6 @@ type result = {
   provider : string;
   model : string;
   effort : string option;
-  preset : string option;
 }
 
 type event =
@@ -25,7 +24,6 @@ type event =
       provider : string;
       model : string;
       effort : string option;
-      preset : string option;
       auto_selected : bool;
       resumed : bool;
     }
@@ -44,9 +42,6 @@ type run_request = {
   cwd : string;
   prompt : string;
   selection : Selection.t;
-  raw : bool;
-  bare : bool;
-  no_session : bool;
   resume_id : string option;
   continue_session : bool;
   on_event : event -> unit;
@@ -54,7 +49,7 @@ type run_request = {
   remote : path:string -> tool:string -> args:string -> string option;
 }
 
-let empty_result ~provider ~model ~effort ~preset ~outcome ?error ?session_id () =
+let empty_result ~provider ~model ~effort ~outcome ?error ?session_id () =
   {
     outcome;
     text = None;
@@ -68,7 +63,6 @@ let empty_result ~provider ~model ~effort ~preset ~outcome ?error ?session_id ()
     provider;
     model;
     effort;
-    preset;
   }
 
 let usage_has_values (u : Types.usage) =
@@ -93,8 +87,6 @@ type resolution = {
   provider_def : Config.provider_def;
   model : string;
   effort : string option;
-  preset : string option;
-  preset_def : Config.preset option;
   auto_selected : bool;
 }
 
@@ -109,7 +101,6 @@ let resolve ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Select
         match existing with Some loaded -> loaded.Session.last_selection | None -> Selection.empty
       in
       let selection = Selection.resolve ~cfg ~session:session_selection ~requested in
-      let preset_def = Option.bind selection.Selection.preset (Config.find_preset cfg) in
       (match Selection.resolve_provider ~cfg selection with
       | Error message -> Error message
       | Ok resolved -> (
@@ -124,8 +115,6 @@ let resolve ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Select
                   provider_def = def;
                   model;
                   effort = resolved.Selection.effort;
-                  preset = resolved.Selection.preset;
-                  preset_def;
                   auto_selected = selection.Selection.provider = None;
                 }))
 
@@ -135,8 +124,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
   let elapsed_ms () = int_of_float ((Eio.Time.now (Eio.Stdenv.clock env) -. started_at) *. 1000.) in
   let fail ?session_id message =
     let result =
-      empty_result ~provider:"" ~model:"" ~effort:None ~preset:None ~outcome:`Error ~error:message
-        ?session_id ()
+      empty_result ~provider:"" ~model:"" ~effort:None ~outcome:`Error ~error:message ?session_id ()
     in
     req.on_event (Done result);
     result
@@ -149,7 +137,6 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
   | Ok resolved -> (
       let existing = resolved.existing in
       let selection = resolved.selection in
-      let preset = resolved.preset_def in
       let def = resolved.provider_def in
       let model = resolved.model in
       let existing_items =
@@ -174,7 +161,6 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
           provider = Some def.Config.id;
           model = Some model;
           effort = resolved.effort;
-          preset = resolved.preset;
         }
       in
       (match prompt_text with
@@ -192,73 +178,59 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
             Selection.provider = Some def.Config.id;
             model = Some model;
             effort = resolved.effort;
-            preset = resolved.preset;
           }
       in
-              let recording = (not req.no_session) && not (Config.bool cfg "no_session") in
               let session_file, session_id =
-                if recording then
-                  match existing with
-                  | Some loaded ->
-                      (Some loaded.Session.path, Some loaded.header.id)
-                  | None ->
-                      let path, header = Session.create ~cwd:req.cwd ~selection:effective_selection in
-                      (Some path, Some header.Session.id)
-                else (None, None)
+                match existing with
+                | Some loaded -> (loaded.Session.path, loaded.header.id)
+                | None ->
+                    let path, header = Session.create ~cwd:req.cwd ~selection:effective_selection in
+                    (path, header.Session.id)
               in
               let items = ref (match existing with Some l -> l.Session.items | None -> []) in
               let emit_item item =
                 let json = Types.item_to_json item in
-                (match session_file with
-                | Some path -> Session.append_record path (Session.Item item)
-                | None -> ());
+                Session.append_record session_file (Session.Item item);
                 req.on_event (Item json)
               in
               let emit_control record =
-                (match session_file with
-                | Some path -> Session.append_record path record
-                | None -> ());
+                Session.append_record session_file record;
                 req.on_event (Item (Session.record_to_json record))
               in
               (* Record a selection change on resume when the effective selection differs. *)
-              (match (existing, session_file) with
-              | Some loaded, Some _ when loaded.Session.last_selection <> effective_selection ->
+              (match existing with
+              | Some loaded when loaded.Session.last_selection <> effective_selection ->
                   emit_control (Session.Selection_record effective_selection)
               | _ -> ());
               req.on_event
                 (Started
                    {
-                     session_id;
+                     session_id = Some session_id;
                      provider = def.Config.id;
                      model;
                      effort = resolved.effort;
-                     preset = resolved.preset;
                      auto_selected = selection.Selection.provider = None;
                      resumed = existing <> None;
                    });
-              let owner_id =
-                match session_id with Some id -> id | None -> "nosession-" ^ Ids.uuid ()
-              in
+              let owner_id = session_id in
               let append_item item =
                 items := !items @ [ item ];
                 emit_item item
               in
               let final_hook_ctx : Hooks.context =
-                { pre_hook_ctx with session_id }
+                { pre_hook_ctx with session_id = Some session_id }
               in
               append_item (Types.User { text = prompt_text; origin = prompt_origin });
-                  let system = Prompt.build ?preset ~cfg ~cwd:req.cwd ~model ~raw:req.raw ~bare:req.bare () in
+                  let system = Prompt.build ~cfg ~cwd:req.cwd ~model () in
                   let tools =
-                    if req.raw then []
-                    else
-                      List.map
-                        (fun (tool : Tools.t) ->
-                          {
-                            Llm.name = tool.name;
-                            description = tool.description;
-                            schema = Tools.schema_of_tool tool;
-                          })
-                        (Tools.definitions cfg)
+                    List.map
+                      (fun (tool : Tools.t) ->
+                        {
+                          Llm.name = tool.name;
+                          description = tool.description;
+                          schema = Tools.schema_of_tool tool;
+                        })
+                      (Tools.definitions cfg)
                   in
                   let max_turns = Config.int cfg "max_turns" in
                   let total_usage = ref Types.empty_usage in
@@ -307,14 +279,13 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                   in
                   let finish outcome text error =
                     let elapsed_ms = elapsed_ms () in
-                    if session_file <> None then
-                      emit_control (Session.User_turn { elapsed_ms });
+                    emit_control (Session.User_turn { elapsed_ms });
                     let result =
                       {
                         outcome;
                         text;
                         error;
-                        session_id;
+                        session_id = Some session_id;
                         turns = !turns_done;
                         elapsed_ms;
                         usage = !total_usage;
@@ -323,7 +294,6 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                         provider = def.Config.id;
                         model;
                         effort = resolved.effort;
-                        preset = resolved.preset;
                       }
                     in
                     Hooks.after_prompt final_hook_ctx
@@ -350,7 +320,8 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                       | _ -> ()
                     in
                     let summary_result =
-                      Compact.run ~session_id ~env ~cfg ~def ~cancel:req.cancel ~model ~items:window ~focus
+                      Compact.run ~session_id:(Some session_id) ~env ~cfg ~def ~cancel:req.cancel
+                        ~model ~items:window ~focus
                         ~on_event:compact_events
                     in
                     match summary_result.Compact.summary with
@@ -433,7 +404,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                           items = Types.context_window !items;
                           tools;
                           effort = resolved.effort;
-                          session_id;
+                          session_id = Some session_id;
                           max_tokens = Config.max_tokens def;
                         }
                       in

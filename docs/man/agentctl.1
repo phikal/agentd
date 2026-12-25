@@ -10,35 +10,30 @@
 .Op Fl c
 .Op Fl -new
 .Op Fl -resume Op = Ns Ar id
-.Op Fl -no-session
-.Op Fl -raw
-.Op Fl -bare
 .Op Fl -provider Ar name
 .Op Fl -model Ar id
 .Op Fl -effort Ar level
-.Op Fl -preset Ar name
 .Nm
 .Cm do
 .Op Fl -json
 .Op Fl c
 .Op Fl -new
 .Op Fl -resume Op = Ns Ar id
-.Op Fl -no-session
-.Op Fl -raw
-.Op Fl -bare
 .Op Fl -provider Ar name
 .Op Fl -model Ar id
 .Op Fl -effort Ar level
-.Op Fl -preset Ar name
 .Op Ar prompt ...
 .Nm
 .Cm attach
 .Op Fl -json
-.Op Fl -review
 .Op Ar id
 .Nm
-.Cm daemon
-.Cm list | status | start
+.Cm list
+.Nm
+.Cm status
+.Op Ar directory
+.Nm
+.Cm start
 .Op Ar directory
 .Nm
 .Cm stop
@@ -66,8 +61,11 @@ runs an interactive, line-oriented read-eval-print loop.
 runs a single prompt to completion and exits.
 .Cm agentctl attach
 follows a run already executing in the daemon.
-.Cm agentctl daemon
-manages daemons, and
+.Cm agentctl list ,
+.Cm agentctl status ,
+and
+.Cm agentctl start
+manage daemons, and
 .Cm agentctl stop
 and
 .Cm agentctl kill
@@ -156,19 +154,6 @@ Resume a session by
 or unique prefix.
 Without an id, list the sessions recorded for this directory.
 Resuming without a prompt continues where the session stopped.
-.It Fl -review
-With
-.Cm attach ,
-replay the run's buffered journal from the beginning instead of only its unseen
-output.
-.It Fl -no-session
-Do not record this conversation.
-.It Fl -raw
-Send only the prompt: no system prompt, context, or tools.
-.It Fl -bare
-Keep the base prompt, environment, and tools, but omit
-.Pa AGENTS.md
-and skills.
 .It Fl -provider Ar name
 Select the provider for this run.
 .It Fl -model Ar id
@@ -180,14 +165,6 @@ infer one from the provider's
 listing.
 .It Fl -effort Ar level
 Select reasoning effort for this run.
-.It Fl -preset Ar name
-Apply a named preset; explicit flags still win.
-A first positional argument naming a preset is treated as
-.Fl -preset ;
-with
-.Cm do ,
-this is the first argument after
-.Cm do .
 .It Fl v , Fl -verbose
 Show the diagnostics that are not part of the assistant's response on standard
 error, and include the file contents returned by a
@@ -234,7 +211,7 @@ In
 mode, the closing result record includes the
 .Sy run_id ,
 so a finished or detached run can be revisited with
-.Cm agentctl attach Fl -review Ar id .
+.Cm agentctl attach Ar id .
 .Sh COMMANDS
 .Bl -tag -width Ds
 .It Cm shell
@@ -253,13 +230,13 @@ Options may be placed before or after
 Follow a run already executing in the daemon instead of starting a new one.
 With an id, attach to that run; without one, attach to the newest running run
 for this directory, or to a queued run when nothing is executing.
-.It Cm daemon list
+.It Cm list
 List running daemons and their sockets.
-.It Cm daemon status Op Ar directory
+.It Cm status Op Ar directory
 Show the daemon owning
 .Ar directory
 (default: current directory).
-.It Cm daemon start Op Ar directory
+.It Cm start Op Ar directory
 Start a daemon for
 .Ar directory Ns 's
 Git root (or the directory itself) and wait for it to claim the root.
@@ -307,7 +284,7 @@ every other kind is one word.
 Multi-line detail, such as tool results and a background task's output, follows
 its annotation on tab-indented rows, so output is never mistaken for another
 annotation.
-.Bl -tag -width "[task_wait] id"
+.Bl -tag -width "[wait] id"
 .It Cm [bash] Ar command
 A
 .Cm bash
@@ -318,9 +295,9 @@ The contents a
 .Cm read
 returns are shown only with
 .Fl -verbose .
-.It Cm [task_wait] Ar id
+.It Cm [wait] Ar id
 A
-.Cm task_wait
+.Cm wait
 tool call, with the id or name of the background task.
 .It Cm [task] Ar name Ns Cm \&: Ar status
 A background task finished, with its exit status; the rest of its output is on
@@ -361,9 +338,7 @@ when
 .Fl -verbose
 is given.
 .Sh PROJECT CONTEXT
-Unless
-.Fl -raw
-is used, the model receives the base system prompt
+The model receives the base system prompt
 .Pq plus configured additions ,
 an Environment section
 .Pq working directory, home, OS, shell, model, Git root, available command-line tools ,
@@ -390,16 +365,12 @@ front matter fields are shown to the model.
 .Cm no_agents_md , no_skills ,
 and
 .Cm no_env
-switch the sections off;
-.Fl -bare
-omits
-.Pa AGENTS.md
-and skills while keeping the base prompt, environment, and tools.
+switch the sections off.
 .Sh TOOLS AND BACKGROUND TASKS
 The model can call
 .Cm read , edit , write , bash ,
 and
-.Cm task_wait .
+.Cm wait .
 File tools resolve relative paths against the session directory; when another
 daemon owns the target path, the serving daemon forwards the call to that
 daemon.
@@ -416,7 +387,7 @@ runs commands in the session directory with combined standard output and
 error.
 A command that outlives its timeout detaches into a background task rather
 than being killed; use
-.Cm task_wait
+.Cm wait
 to collect its output or kill it.
 Background tasks started in a session are bound to that session.
 .Pp
@@ -467,16 +438,14 @@ After a tool call ran successfully.
 Its exit status is ignored; useful for auditing or notifications.
 .El
 .Pp
-Each hook receives the hook name, session id
-.Pq empty when unrecorded ,
-and session working directory as
+Each hook receives the hook name, session id, and session working directory as
 .Va argv[1] , argv[2] ,
 and
 .Va argv[3] ;
 one line of JSON on standard input with
-.Cm hook , cwd , session_id , provider , model , effort ,
+.Cm hook , cwd , session_id , provider , model ,
 and
-.Cm preset ,
+.Cm effort ,
 plus event fields:
 .Cm prompt
 and
@@ -496,7 +465,7 @@ for tool hooks, plus
 for
 .Cm after-tool .
 The environment also carries
-.Ev AGENTD_HOOK , AGENTD_CWD , AGENTD_SESSION_ID , AGENTD_PROVIDER , AGENTD_MODEL , AGENTD_EFFORT , AGENTD_PRESET ,
+.Ev AGENTD_HOOK , AGENTD_CWD , AGENTD_SESSION_ID , AGENTD_PROVIDER , AGENTD_MODEL , AGENTD_EFFORT ,
 .Ev AGENTD_OUTCOME
 for
 .Cm after-prompt ,
@@ -567,10 +536,10 @@ Review piped changes:
 git diff | agentctl do "review these changes"
 .Ed
 .Pp
-Start a run, detach, and review it later from another shell:
+Start a run, detach, and follow it later from another shell:
 .Bd -literal -offset indent
 agentctl do --json "update the documentation"
-agentctl attach --review run-id
+agentctl attach run-id
 .Ed
 .Pp
 Extract fields from the JSONL stream with

@@ -28,7 +28,7 @@ let summarize_arguments tool_name args =
           match Jsonu.get_string "command" json with Some c -> one_line c | None -> one_line args)
       | "read" | "write" | "edit" -> (
           match Jsonu.get_string "path" json with Some p -> one_line p | None -> one_line args)
-      | "task_wait" -> (
+      | "wait" -> (
           match Jsonu.get_string "id" json with Some id -> one_line id | None -> one_line args)
       | _ -> one_line args)
   | None -> one_line args
