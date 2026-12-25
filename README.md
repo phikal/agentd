@@ -48,7 +48,8 @@ setting the `PREFIX` environmental variable.
 
 `make` builds native code with `ocamlopt`.  Passing `MODE=byte` builds
 byte-code executables with `ocamlc` instead; they are much smaller and
-build faster, but run slower.
+build faster, but run slower.  `make install` strips the executables
+unless `STRIP=` is given.
 
 [OCaml]: https://ocaml.org/
 [dune]: https://dune.build/
