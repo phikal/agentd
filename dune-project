@@ -22,6 +22,5 @@
   ca-certs
   domain-name
   mirage-crypto-rng
-  uuidm
   cstruct
   (alcotest :with-test)))

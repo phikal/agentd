@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The `uuidm` dependency is gone; ids are formatted from OCaml's `Random` state directly.
+
 - The Environment section of the system prompt now carries the local time of day as `HH:MM`.
 
 - The agent now commits aggressively by default: the system prompt asks for many small, focused
