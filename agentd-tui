@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A small terminal front end for agentd.
+
+Runs `agentctl do --json` in the current directory and draws the record stream
+in a transcript pane above an input line. Prompts typed while the agent is
+working are queued and sent, one at a time, when the run before them finishes,
+each resuming the same session. Plain curses and the standard library only.
+"""
+
+import curses
+import json
+import os
+import queue
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+RESULT_LINES = 8
+
+
+class App:
+    def __init__(self, agentctl, cwd):
+        self.agentctl = agentctl
+        self.cwd = cwd
+        self.session = None
+        self.provider = ""
+        self.model = ""
+        self.lines = []  # (tag, text) tagged transcript lines
+        self.prompt = ""
+        self.queue = []
+        self.proc = None
+        self.scroll = 0
+        self.inbox = queue.Queue()
+
+    # ---- running agentctl ----
+
+    def start(self, prompt):
+        self.lines.append(("user", "> " + prompt))
+        command = [self.agentctl, "do", "--json"]
+        if self.session:
+            command += ["--resume", self.session]
+        command += ["--", prompt]
+        try:
+            self.proc = subprocess.Popen(
+                command,
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+        except OSError as error:
+            self.fail(str(error))
+            return
+        threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
+        threading.Thread(target=self.read_errors, args=(self.proc,), daemon=True).start()
+
+    def read(self, proc):
+        for line in proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                self.inbox.put(("record", json.loads(line)))
+            except ValueError:
+                self.inbox.put(("notice", line))
+        proc.wait()
+        self.inbox.put(("done", proc.returncode))
+
+    def read_errors(self, proc):
+        for line in proc.stderr:
+            if line.strip():
+                self.inbox.put(("notice", line.rstrip()))
+
+    def fail(self, message):
+        self.lines.append(("error", message))
+        self.inbox.put(("done", 1))
+
+    @property
+    def busy(self):
+        return self.proc is not None
+
+    # ---- applying what the run reported ----
+
+    def drain(self):
+        while True:
+            try:
+                kind, value = self.inbox.get_nowait()
+            except queue.Empty:
+                return
+            if kind == "record":
+                self.record(value)
+            elif kind == "notice":
+                self.lines.append(("notice", value))
+            elif kind == "done":
+                self.proc = None
+                if self.queue:
+                    self.start(self.queue.pop(0))
+
+    def record(self, record):
+        kind = record.get("kind")
+        if record.get("type") == "session":
+            self.session = record.get("id") or self.session
+            provider, model = record.get("provider", ""), record.get("model", "")
+            if (provider, model) != (self.provider, self.model):
+                self.lines.append(("notice", "agentctl: %s | %s" % (provider, model)))
+            self.provider, self.model = provider, model
+        elif record.get("type") == "result":
+            outcome = record.get("outcome", "error")
+            if outcome not in ("complete", "running"):
+                self.lines.append(("error", "[%s] %s" % (outcome, record.get("error", ""))))
+        elif kind == "assistant":
+            self.lines.append(("assistant", record.get("text", "")))
+        elif kind == "tool_call":
+            self.lines.append(("tool", "[%s] %s" % (self.tool_name(record), self.tool_detail(record))))
+        elif kind == "tool_result":
+            output = record.get("output", "").rstrip()
+            if output:
+                self.lines.extend(self.shorten(output))
+
+    @staticmethod
+    def tool_name(record):
+        return record.get("tool_name") or "tool"
+
+    @staticmethod
+    def tool_detail(record):
+        arguments = record.get("arguments") or ""
+        try:
+            parsed = json.loads(arguments)
+        except ValueError:
+            return arguments
+        for field in ("command", "path"):
+            if parsed.get(field):
+                return str(parsed[field]).split("\n")[0]
+        return arguments
+
+    @staticmethod
+    def shorten(output):
+        lines = output.split("\n")
+        shown = [("output", "  " + line) for line in lines[:RESULT_LINES]]
+        if len(lines) > RESULT_LINES:
+            shown.append(("notice", "  ... %d more lines" % (len(lines) - RESULT_LINES)))
+        return shown
+
+    # ---- submitting prompts ----
+
+    def submit(self):
+        prompt = self.prompt.strip()
+        if not prompt:
+            return
+        self.prompt = ""
+        self.scroll = 0
+        if self.busy or self.queue:
+            self.queue.append(prompt)
+            self.lines.append(("notice", "queued: " + prompt))
+        else:
+            self.start(prompt)
+
+    def interrupt(self):
+        if self.proc is not None:
+            try:
+                self.proc.send_signal(signal.SIGINT)
+            except OSError:
+                pass
+
+    # ---- drawing ----
+
+    def wrap(self, text, width):
+        rows = []
+        for raw in text.split("\n"):
+            raw = raw.replace("\t", "    ")
+            if not raw:
+                rows.append("")
+            while len(raw) > width:
+                rows.append(raw[:width])
+                raw = raw[width:]
+            if raw or not rows:
+                rows.append(raw)
+        return rows
+
+    def draw(self, screen, attrs):
+        height, width = screen.getmaxyx()
+        body_height = max(1, height - 2)
+        visual = []
+        for tag, text in self.lines:
+            for row in self.wrap(text, max(1, width - 1)):
+                visual.append((tag, row))
+        self.scroll = max(0, min(self.scroll, max(0, len(visual) - body_height)))
+        end = len(visual) - self.scroll
+        start = max(0, end - body_height)
+        screen.erase()
+        for row, (tag, text) in enumerate(visual[start:end]):
+            screen.addnstr(row, 0, text, width - 1, attrs[tag])
+        prompt = "> " + self.prompt
+        screen.addnstr(height - 2, 0, prompt[-max(1, width - 1):], width - 1)
+        left = " %s | %s | %s" % (self.provider or "-", self.model or "-",
+                                  "working" if self.busy else "idle")
+        right = "queued %d " % len(self.queue) if self.queue else ""
+        status = left.ljust(max(0, width - len(right) - len(left))) + right
+        screen.addnstr(height - 1, 0, status, width - 1,
+                       curses.A_REVERSE | attrs["status"])
+        screen.refresh()
+
+    def loop(self, screen):
+        curses.curs_set(1)
+        screen.keypad(True)
+        screen.nodelay(True)
+        # Raw input so C-c and C-d reach the key loop instead of signalling the process.
+        curses.raw()
+        attrs = {
+            "user": curses.A_BOLD,
+            "assistant": curses.A_NORMAL,
+            "tool": curses.A_DIM,
+            "output": curses.A_NORMAL,
+            "notice": curses.A_DIM,
+            "error": curses.A_BOLD | curses.A_UNDERLINE,
+            "status": curses.A_NORMAL,
+        }
+        try:
+            while True:
+                self.drain()
+                self.draw(screen, attrs)
+                key = screen.getch()
+                if key == -1:
+                    time.sleep(0.05)
+                    continue
+                if key in (curses.KEY_ENTER, 10, 13):
+                    self.submit()
+                elif key in (curses.KEY_BACKSPACE, 8, 127):
+                    self.prompt = self.prompt[:-1]
+                elif key == curses.KEY_PPAGE:
+                    self.scroll += max(1, screen.getmaxyx()[0] - 3)
+                elif key == curses.KEY_NPAGE:
+                    self.scroll = max(0, self.scroll - max(1, screen.getmaxyx()[0] - 3))
+                elif key == 3:  # C-c: stop the run, or quit when nothing is running
+                    if self.busy:
+                        self.interrupt()
+                    else:
+                        return
+                elif key == 4:  # C-d: quit when idle with nothing typed
+                    if not self.prompt and not self.busy and not self.queue:
+                        return
+                elif key == 27:  # swallow arrow and other escape sequences
+                    while screen.getch() != -1:
+                        pass
+                elif 32 <= key < 127:
+                    self.prompt += chr(key)
+        finally:
+            if self.proc is not None:
+                self.interrupt()
+                try:
+                    self.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print("usage: agentd-tui\n\nType a prompt and press Enter. Prompts typed while "
+              "the agent is\nworking are queued. PgUp/PgDn scroll, C-c interrupts a run "
+              "or quits,\nC-d quits when idle.")
+        return 0
+    app = App(os.environ.get("AGENTD_TUI_AGENTCTL", "agentctl"), os.getcwd())
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("agentd-tui: a terminal is required", file=sys.stderr)
+        return 1
+    try:
+        curses.wrapper(app.loop)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
