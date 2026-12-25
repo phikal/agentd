@@ -7,6 +7,7 @@ open Cmdliner
 
 type opts = {
   json : bool;
+  sexp : bool;
   verbose : bool;
   new_daemon : bool;
   continue : bool;
@@ -19,10 +20,30 @@ type opts = {
 
 let nonempty = function Some "" | None -> None | Some v -> Some v
 
-let print_json_line json =
-  print_string (Jsonu.to_string json);
-  print_char '\n';
-  flush stdout
+(* How a run writes its records to standard output: nothing but the assistant's text, one JSON
+   object per line, or one s-expression per line for readers that parse those ([--sexp]). *)
+type output_mode = Plain | Json | Sexp
+
+let output_mode (opts : opts) =
+  if opts.json then Json else if opts.sexp then Sexp else Plain
+
+let print_record ~(mode : output_mode) json =
+  match mode with
+  | Plain -> ()
+  | Json ->
+      print_string (Jsonu.to_string json);
+      print_char '\n';
+      flush stdout
+  | Sexp ->
+      print_string (Sexp.of_json_line json);
+      print_char '\n';
+      flush stdout
+
+(* Add the [type] field an s-expression record stream dispatches on to a record that only carries
+   its own [kind], keeping the record's fields in order. *)
+let typed_record kind json =
+  let fields = match json with `Assoc fields -> fields | other -> [ ("value", other) ] in
+  `Assoc (("type", `String kind) :: fields)
 
 let read_all_stdin () =
   let buf = Buffer.create 1024 in
@@ -225,10 +246,10 @@ let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
 
 (* Report a finished run and return the process exit code. [streamed] is true when the assistant
    text was already rendered from events, so the final text is not printed a second time. *)
-let report_run_result ~json_mode ~verbose ~streamed ~was_interrupted ~run_id (result : Jsonu.t) =
+let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result : Jsonu.t) =
   let outcome = Option.value (Jsonu.get_string "outcome" result) ~default:"error" in
-  if json_mode then begin
-    print_json_line (result_record ~run_id result);
+  if mode <> Plain then begin
+    print_record ~mode (result_record ~run_id result);
     if outcome = "complete" then 0 else if outcome = "interrupted" then 130 else 1
   end
   else begin
@@ -266,32 +287,66 @@ let report_run_result ~json_mode ~verbose ~streamed ~was_interrupted ~run_id (re
 
 (* ---- One-shot run ---- *)
 
+(* Write the record stream for one event, in [--json] or [--sexp] mode. Returns whether the mode
+   streams records at all, so a plain run falls through to its own rendering. *)
+let emit_event_record ~mode ~cwd event =
+  if mode = Plain then false
+  else begin
+    (match (Jsonu.get_string "kind" event, mode) with
+    | Some "started", _ ->
+        print_record ~mode
+          (session_record ~cwd
+             ~session_id:(Jsonu.get_string "session_id" event)
+             ~provider:(Option.value (Jsonu.get_string "provider" event) ~default:"")
+             ~model:(Option.value (Jsonu.get_string "model" event) ~default:"")
+             ~effort:(Jsonu.get_string "effort" event))
+    | Some "text_delta", Sexp -> (
+        match Jsonu.get_string "text" event with
+        | Some text ->
+            print_record ~mode
+              (Jsonu.obj
+                 [
+                   Jsonu.field "type" (`String "text");
+                   Jsonu.field "text" (`String text);
+                 ])
+        | None -> ())
+    | Some "item", _ -> (
+        match Jsonu.get_obj "record" event with
+        | Some record ->
+            (* An item record carries its own [kind], so the s-expression stream types it
+               [item]; a session control record already carries its own [type]. *)
+            let record =
+              match (mode, Jsonu.get_string "type" record) with
+              | Sexp, Some _ -> record
+              | Sexp, None -> typed_record "item" record
+              | _ -> record
+            in
+            print_record ~mode record
+        | None -> ())
+    | Some "retry", Sexp -> print_record ~mode (typed_record "retry" event)
+    | Some "queued", Sexp -> print_record ~mode (typed_record "queued" event)
+    | _ -> ());
+    true
+  end
+
 let run_once ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
-  let json_mode = opts.json in
+  let mode = output_mode opts in
   let run_id = Ids.uuid () in
   let resume_id = match opts.resume with Some id when id <> "latest" -> Some id | _ -> None in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id ~continue:opts.continue
   in
   let on_event event =
+    (* [retry] and [queued] are progress notices on stderr in every output mode; the record
+       stream itself only carries them under [--sexp], where a reader dispatches on them. *)
     match Jsonu.get_string "kind" event with
-    | Some "started" ->
-        if json_mode then
-          print_json_line
-            (session_record ~cwd
-               ~session_id:(Jsonu.get_string "session_id" event)
-               ~provider:(Option.value (Jsonu.get_string "provider" event) ~default:"")
-               ~model:(Option.value (Jsonu.get_string "model" event) ~default:"")
-               ~effort:(Jsonu.get_string "effort" event))
-        else if opts.verbose then print_banner event
-    | Some "item" -> (
-        if json_mode then
-          match Jsonu.get_obj "record" event with
-          | Some record -> print_json_line record
-          | None -> ())
     | Some "retry" when opts.verbose -> prerr_endline (retry_line event)
     | Some "queued" when opts.verbose -> prerr_endline (queued_line event)
-    | _ -> ()
+    | _ ->
+        if not (emit_event_record ~mode ~cwd event) then
+          match Jsonu.get_string "kind" event with
+          | Some "started" when opts.verbose -> print_banner event
+          | _ -> ()
   in
   let result, was_interrupted =
     Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
@@ -303,7 +358,7 @@ let run_once ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
       prerr_endline ("agentctl: " ^ message);
       1
   | Ok result ->
-      report_run_result ~json_mode ~verbose:opts.verbose ~streamed:false ~was_interrupted ~run_id
+      report_run_result ~mode ~verbose:opts.verbose ~streamed:false ~was_interrupted ~run_id
         result
 
 (* ---- Attaching to a run in the daemon ---- *)
@@ -346,27 +401,14 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
   | Ok run ->
       let run_id = Option.value (Jsonu.get_string "run_id" run) ~default:"" in
       let after = Option.value (Jsonu.get_int "last_seq" run) ~default:0 in
-      let json_mode = opts.json in
+      let mode = output_mode opts in
       let render, flush_line = stream_renderer ~verbose:opts.verbose () in
       let on_event event =
-        match Jsonu.get_string "kind" event with
-        | Some "started" ->
-            if json_mode then
-              print_json_line
-                (session_record ~cwd
-                   ~session_id:(Jsonu.get_string "session_id" event)
-                   ~provider:(Option.value (Jsonu.get_string "provider" event) ~default:"")
-                   ~model:(Option.value (Jsonu.get_string "model" event) ~default:"")
-                   ~effort:(Jsonu.get_string "effort" event))
-            else print_banner event
-        | Some "item" ->
-            if json_mode then
-              match Jsonu.get_obj "record" event with
-              | Some record -> print_json_line record
-              | None -> ()
-            else render event
-        | Some _ -> render event
-        | None -> ()
+        if not (emit_event_record ~mode ~cwd event) then
+          match Jsonu.get_string "kind" event with
+          | Some "started" -> print_banner event
+          | Some _ -> render event
+          | None -> ()
       in
       let params =
         Jsonu.obj
@@ -381,14 +423,13 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
             Client.follow_run ~env ~cwd ~run_id ~on_event ~first:(fun ~on_event ->
                 Client.stream conn ~method_name:"attach" ~params ~on_event))
       in
-      if not json_mode then flush_line ();
+      if mode = Plain then flush_line ();
       match result with
       | Error message ->
           prerr_endline ("agentctl: " ^ message);
           1
       | Ok result ->
-          report_run_result ~json_mode ~verbose:true ~streamed:true ~was_interrupted ~run_id
-            result
+          report_run_result ~mode ~verbose:true ~streamed:true ~was_interrupted ~run_id result
 
 (* ---- Interactive REPL ---- *)
 
@@ -890,8 +931,8 @@ let do_main opts rest =
 
 (* 'agentctl shell' (the default with no subcommand): interactive REPL. *)
 let shell_main opts =
-  if opts.json then begin
-    prerr_endline "agentctl: --json is only valid with 'agentctl do'";
+  if opts.json || opts.sexp then begin
+    prerr_endline "agentctl: --json and --sexp are only valid with 'agentctl do' and 'attach'";
     2
   end
   else begin
@@ -1019,6 +1060,13 @@ let json_term =
   in
   Arg.(value & flag & info [ "json" ] ~doc)
 
+let sexp_term =
+  let doc =
+    "Like --json, but write one s-expression per line: a keyword plist that an s-expression \
+     reader such as Emacs reads without a JSON parser."
+  in
+  Arg.(value & flag & info [ "sexp" ] ~doc)
+
 let verbose_term =
   let doc =
     "Show the diagnostics that are not part of the assistant's response on standard error."
@@ -1062,9 +1110,10 @@ let prompt_args_term =
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
-let make_opts json verbose new_daemon continue resume provider model effort prompt_args =
+let make_opts json sexp verbose new_daemon continue resume provider model effort prompt_args =
   {
     json;
+    sexp;
     verbose;
     new_daemon;
     continue;
@@ -1095,7 +1144,7 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ json_term $ verbose_term $ new_term $ continue_term $ resume_term
+      const make_opts $ json_term $ sexp_term $ verbose_term $ new_term $ continue_term $ resume_term
       $ provider_term $ model_term $ effort_term $ prompt_args_term)
   in
   let term = Term.(const run $ opts_term) in
