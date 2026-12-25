@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Daemon startup no longer depends on a shell or `setsid`: `agentctl` waits for the detached
+  launcher's exec to succeed and reports launcher errors, while the daemon starts in a new session
+  with standard streams attached to `/dev/null`.
+
 - `--provider` gains the short flag `-p`, alongside the existing `-m` for `--model`.
 
 - The redundant `agentctl start` subcommand is removed; prompts start the required daemon

@@ -8,9 +8,6 @@ let next_id =
     incr counter;
     !counter
 
-let shell_quote s =
-  "'" ^ String.concat "'\\''" (String.split_on_char '\'' s) ^ "'"
-
 let find_agentd_binary () =
   match Paths.getenv_nonempty "AGENTD_BIN" with
   | Some path -> path
@@ -26,20 +23,34 @@ let spawn_daemon ~(env : Eio_unix.Stdenv.base) ~root : (unit, string) result =
   if not (Sys.file_exists exe) then
     Error (Printf.sprintf "agentd executable not found: %s" exe)
   else
-    (* Start the daemon in its own session and process group so terminal signals sent to the
-       client (Ctrl-C's SIGINT, SIGHUP) do not stop it while a run is in flight. *)
-    let detach =
-      match Paths.which "setsid" with
-      | Some setsid -> shell_quote setsid ^ " "
-      | None -> ""
-    in
-    let cmd =
-      Printf.sprintf "%s%s %s </dev/null >/dev/null 2>&1 &"
-        detach (shell_quote exe) (shell_quote root)
-    in
+    (* The launcher keeps a duplicate of stderr open until its final exec. The pipe reports
+       launcher errors and reaches EOF only when that exec succeeds. *)
     try
-      ignore (Eio.Process.run (Eio.Stdenv.process_mgr env) [ "/bin/sh"; "-c"; cmd ]);
-      Ok ()
+      Eio.Switch.run @@ fun sw ->
+      let error_r, error_w = Eio_unix.pipe sw in
+      let null_fd = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0o600 in
+      let null = Eio_unix.Fd.of_unix ~sw ~blocking:true ~close_unix:true null_fd in
+      let proc =
+        Eio_unix.Process.spawn_unix ~sw ~pgid:0
+          (Eio.Stdenv.process_mgr env)
+          ~fds:
+            [
+              (0, null, `Blocking);
+              (1, null, `Blocking);
+              (2, Eio_unix.Resource.fd error_w, `Blocking);
+            ]
+          ~env:(Env.with_overrides [ ("AGENTD_DAEMONIZE", "1") ])
+          ~executable:exe [ exe; root ]
+      in
+      Eio.Flow.close error_w;
+      let message = Eio.Buf_read.take_all (Eio.Buf_read.of_flow error_r ~max_size:65536) in
+      let status = Eio.Process.await proc in
+      if message <> "" then
+        Error (Printf.sprintf "cannot start %s: %s" exe (String.trim message))
+      else
+        match status with
+        | `Exited 0 -> Ok ()
+        | _ -> Error (Printf.sprintf "cannot start %s: daemon launcher failed" exe)
     with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn -> Error (Printf.sprintf "cannot start %s: %s" exe (Printexc.to_string exn))
