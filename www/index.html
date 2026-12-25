@@ -47,7 +47,7 @@ tasks alive across client invocations, with prompts for a directory queued one a
 time.</li>
 <li>
 Providers: OpenAI and Anthropic compatible endpoints, hosted services, and local
-servers such as llama.cpp and Ollama.</li>
+servers such as <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a> and <a href="https://ollama.com/">Ollama</a>.</li>
 <li>
 Tools: <code>read</code>, <code>write</code>, <code>edit</code>, <code>bash</code>, and background
 tasks that keep running when a command outlives its timeout.</li>
@@ -55,12 +55,7 @@ tasks that keep running when a command outlives its timeout.</li>
 Plain-text JSONL sessions that resume later, with manual and automatic context
 compaction.</li>
 <li>
-An optional bubblewrap sandbox that confines tool writes to the session directory.</li>
-<li>
-Automation: a <code>--json</code> record stream, the same records as s-expressions for
-<code>--sexp</code> readers such as the example Emacs client in <code>etc/emacs/</code>,
-and newline-delimited JSON over Unix sockets for scripts, mail, and orchestrators.
-The <a href="demos/tui.html">terminal front end</a> queues prompts while the agent works.</li>
+An optional <a href="https://github.com/containers/bubblewrap">bubblewrap sandbox</a> that confines tool writes to the session directory.</li>
 </ul>
 
 <h2>Quick start: provider and API key</h2>
