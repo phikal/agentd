@@ -120,12 +120,15 @@ let test_e2e_emacs_front_end () =
       let front_end = Paths.canonical front_end in
       let script =
         "tool edit {\"path\": \"notes.txt\", \"old_string\": \"beta\", \"new_string\": \"gamma\"}\n\
+         tool write {\"path\": \"locked.txt\", \"content\": \"updated\"}\n\
          end-turn\n\
+         delay 150\n\
          text notes.txt now ends in gamma.\n\
          end-turn\n"
       in
       with_integration ~script_text:script "emacs" (fun t ->
           write_file (Filename.concat t.proj "notes.txt") "alpha\nbeta\n";
+          write_file (Filename.concat t.proj "locked.txt") "original";
           let programme =
             Printf.sprintf
               {|(progn
@@ -134,8 +137,10 @@ let test_e2e_emacs_front_end () =
                   (setq agentd-program %S)
                   (let* ((default-directory %S)
                          (file-buffer (find-file-noselect "notes.txt"))
+                         (locked (find-file-noselect "locked.txt"))
                          (protected nil)
-                         (proc (agentd-prompt "change beta to gamma")))
+                         (proc (progn (with-current-buffer locked (setq buffer-read-only t))
+                                      (agentd-prompt "change beta to gamma"))))
                     (while (process-live-p proc)
                       (accept-process-output proc 0.05)
                       (when (buffer-local-value 'buffer-read-only file-buffer)
@@ -144,6 +149,8 @@ let test_e2e_emacs_front_end () =
                     (princ (format "protected=%%s\n" protected))
                     (princ (format "writable-after=%%s\n"
                                    (not (buffer-local-value 'buffer-read-only file-buffer))))
+                    (princ (format "locked=%%s\n" (with-current-buffer locked
+                                                   (and buffer-read-only (buffer-string)))))
                     (princ (format "content=%%s\n"
                                    (with-current-buffer file-buffer (buffer-string))))
                     (princ (format "daemon=%%s\n" (and (agentd--owned-p default-directory) t)))
@@ -165,6 +172,7 @@ let test_e2e_emacs_front_end () =
             (has "protected=t");
           check bool "the buffer is writable again afterwards" true
             (has "writable-after=t");
+          check bool "read-only buffers stay read-only after reload" true (has "locked=updated");
           check bool "the buffer is reloaded from disk" true (has "content=alpha\ngamma\n");
           check bool "the agent's directory is known" true (has "daemon=t");
           check bool "the conversation shows the answer" true
