@@ -13,12 +13,12 @@ val state_dir : unit -> string
 val runtime_dir : unit -> string
 val config_script : unit -> string
 
-val mkdir_p : string -> unit
+val mkdir_p : ?shared:bool -> string -> unit
 
 val read_file : string -> string
 val read_file_opt : string -> string option
 val write_file : string -> string -> unit
-val write_file_atomic : string -> string -> unit
+val write_file_atomic : ?shared:bool -> string -> string -> unit
 
 (* Resolve symlinks when possible, and normalize lexically otherwise. *)
 val canonical : string -> string

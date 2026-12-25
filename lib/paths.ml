@@ -23,14 +23,16 @@ let runtime_dir () =
 
 let config_script () = Filename.concat (config_dir ()) "config.sh"
 
-let rec mkdir_p path =
+(* Paths are private by default. [shared] leaves the permissions of files and directories
+   created in the user's workspace to the umask. *)
+let rec mkdir_p ?(shared = false) path =
   if path = "" || path = "/" then ()
   else if Sys.file_exists path then ()
   else begin
-    mkdir_p (Filename.dirname path);
+    mkdir_p ~shared (Filename.dirname path);
     try
-      Unix.mkdir path 0o700;
-      Unix.chmod path 0o700
+      Unix.mkdir path (if shared then 0o777 else 0o700);
+      if not shared then Unix.chmod path 0o700
     with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
   end
 
@@ -61,20 +63,22 @@ let write_file path content =
       flush oc;
       close_out oc)
 
-let write_file_atomic path content =
+let write_file_atomic ?(shared = false) path content =
   let dir = Filename.dirname path in
-  mkdir_p dir;
+  mkdir_p ~shared dir;
+  (* [None] keeps whatever the umask gives a new file. *)
   let mode =
     match Unix.stat path with
-    | stat -> stat.Unix.st_perm
-    | exception Unix.Unix_error _ -> 0o600
+    | stat -> Some stat.Unix.st_perm
+    | exception Unix.Unix_error _ -> if shared then None else Some 0o600
   in
+  let create_mode = if mode = None then 0o666 else 0o600 in
   (* Exclusive creation avoids following a temporary-file symlink planted by another process. *)
   let rec temporary attempt =
     let tmp = Printf.sprintf "%s.tmp.%d.%s" path (Unix.getpid ()) (Ids.uuid ()) in
     try
-      let fd = Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ] 0o600 in
-      Unix.fchmod fd mode;
+      let fd = Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ] create_mode in
+      Option.iter (Unix.fchmod fd) mode;
       (tmp, fd)
     with Unix.Unix_error (Unix.EEXIST, _, _) when attempt < 100 -> temporary (attempt + 1)
   in

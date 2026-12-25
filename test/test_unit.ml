@@ -152,6 +152,11 @@ let test_paths () =
           Paths.write_file private_file "secret";
           check int "new files ignore a permissive umask" 0o600
             (Unix.stat private_file).st_perm;
+          let shared = Filename.concat dir "shared/file" in
+          Paths.write_file_atomic ~shared:true shared "public";
+          check int "workspace files follow the umask" 0o666 (Unix.stat shared).st_perm;
+          check int "workspace directories follow the umask" 0o777
+            (Unix.stat (Filename.dirname shared)).st_perm;
           Unix.chmod path 0o755;
           Paths.write_file_atomic path "preserve\n";
           check int "atomic edits preserve executable files" 0o755 (Unix.stat path).st_perm;

@@ -263,8 +263,7 @@ let write_tool ctx args =
               let old = if existed then Option.value (Paths.read_file_opt path) ~default:"" else "" in
               let failure =
                 try
-                  Paths.mkdir_p (Filename.dirname path);
-                  Paths.write_file_atomic path content;
+                  Paths.write_file_atomic ~shared:true path content;
                   None
                 with Sys_error _ | Unix.Unix_error _ ->
                   Some (Printf.sprintf "write: %s: cannot write file" (display_tool_path ctx path))
@@ -428,7 +427,7 @@ let edit_tool ctx args =
                     | Ok updated -> (
                         let failure =
                           try
-                            Paths.write_file_atomic path updated;
+                            Paths.write_file_atomic ~shared:true path updated;
                             None
                           with Sys_error _ | Unix.Unix_error _ ->
                             Some

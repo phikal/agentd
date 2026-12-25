@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- agentd's own state, session, and log files are private regardless of umask, while files
+  and directories created by `write` and `edit` follow the umask.
+
 - The sandbox now applies to `write` and `edit` calls forwarded to another daemon.
 
 - `agentctl --todo` processes TODO files and comments without prompting and rescans
