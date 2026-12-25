@@ -1193,6 +1193,8 @@ let test_prompt_commit_guidance () =
                       check bool "default prompt asks for frequent commits" true
                         (contains_substring ~sub:"commit each small feature or fix separately"
                            Prompt.default_system_prompt
+                        && contains_substring ~sub:"complementing the session output log"
+                             Prompt.default_system_prompt
                         && contains_substring ~sub:"Co-authored-by"
                              Prompt.default_system_prompt);
                       let prompt =
