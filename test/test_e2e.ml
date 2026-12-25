@@ -260,6 +260,75 @@ let test_e2e_attach_follow () =
         (List.exists (fun j -> Jsonu.get_string "type" j = Some "result") replayed));
   ()
 
+(* A client that stops reading while the daemon is streaming, and then goes away, must not take
+   the daemon down with it. The daemon's write into the full socket blocks until the connection
+   is torn down, which fails that write and disables the connection's write mutex; the next write
+   on the connection then raised [Poisoned] out of a fiber owned by the daemon's root switch and
+   ended the daemon, and with it every session it was serving. Typing many prompts into an
+   interactive session made the client stop draining the socket exactly like this. *)
+let test_e2e_client_stops_reading () =
+  let big = String.make 2000 'y' in
+  let turn =
+    String.concat ""
+      (List.init 200 (fun i -> Printf.sprintf "text line %03d %s\n" i big))
+  in
+  let script = turn ^ "end-turn\ntext after\nend-turn\n" in
+  with_integration ~script_text:script "unread" (fun t ->
+      let field prefix text =
+        List.find_map
+          (fun line ->
+            if String.starts_with ~prefix line then
+              Some (String.trim (String.sub line (String.length prefix) (String.length line - String.length prefix)))
+            else None)
+          (String.split_on_char '\n' text)
+      in
+      let status () =
+        let result = agentctl t [ "status"; t.proj ] [] in
+        (exit_code result, field "pid: " result.stdout, field "socket: " result.stdout)
+      in
+      let started = agentctl t [ "start"; t.proj ] [] in
+      check int "daemon started" 0 (exit_code started);
+      let code, pid, socket = status () in
+      check int "status exit 0" 0 code;
+      let pid = Option.get pid in
+      let socket = Option.get socket in
+      (* Speak the protocol directly: one prompt, and not a single byte read afterwards. *)
+      let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+      Unix.connect fd (Unix.ADDR_UNIX socket);
+      let out = Unix.out_channel_of_descr fd in
+      let params =
+        Jsonu.obj
+          [
+            Jsonu.field "cwd" (`String t.proj);
+            Jsonu.field "prompt" (`String "flood");
+            Jsonu.field "run_id" (`String "flood-run");
+            Jsonu.field "provider" (`String "mock");
+            Jsonu.field "model" (`String "mock-model");
+            Jsonu.field "after" (`Int 0);
+          ]
+      in
+      output_string out
+        (Jsonu.to_string (Jsonu.obj [ Jsonu.field "id" (`Int 1); Jsonu.field "method" (`String "prompt"); Jsonu.field "params" params ]));
+      output_string out "\n";
+      flush out;
+      (* Let the daemon fill the socket and block in the write, then vanish. *)
+      Unix.sleepf 1.0;
+      Unix.close fd;
+      Unix.sleepf 1.5;
+      let code, pid_after, _ = status () in
+      check int "the daemon still answers status" 0 code;
+      check (option string) "the same daemon is still running" (Some pid) pid_after;
+      let result = agentctl t [ "do"; "--provider"; "mock"; "--json"; "second" ] [] in
+      check int "a following prompt still succeeds" 0 (exit_code result);
+      let result_record =
+        json_lines result.stdout
+        |> List.find_opt (fun j -> Jsonu.get_string "type" j = Some "result")
+      in
+      check (option string) "following prompt outcome" (Some "complete")
+        (Option.bind result_record (fun j -> Jsonu.get_string "outcome" j));
+      let _, pid_last, _ = status () in
+      check (option string) "same daemon served the next prompt" (Some pid) pid_last)
+
 let test_e2e_sandbox () =
   match Paths.which "bwrap" with
   | None -> ()
@@ -897,6 +966,7 @@ let tests =
     test_case "git identity" `Quick test_e2e_git_identity;
     test_case "attach follow" `Quick test_e2e_attach_follow;
     test_case "queued requests" `Quick test_e2e_queue;
+    test_case "client stops reading" `Quick test_e2e_client_stops_reading;
     test_case "sandbox" `Quick test_e2e_sandbox;
     test_case "resume" `Quick test_e2e_resume;
     test_case "stdin prompt" `Quick test_e2e_stdin_prompt;

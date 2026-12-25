@@ -650,8 +650,14 @@ let dispatch (st : state) conn ~id ~method_name ~params =
       st.stop_flag := true
   | other -> Protocol.send conn (Protocol.error ~id ("unknown method: " ^ other))
 
+(* Serve one client connection. Requests are answered from fibers owned by the connection's own
+   switch, not the daemon's: a request that fails must end with the connection it belongs to,
+   never by cancelling the daemon's root switch. Closing the connection cancels its outstanding
+   request fibers; the runs they started keep going in the daemon and stay available for
+   [attach]. *)
 let handle_connection (st : state) flow =
   Protocol.with_connection (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t) (fun conn ->
+      Switch.run @@ fun conn_sw ->
       let rec loop () =
         match Protocol.recv conn with
         | None ->
@@ -666,12 +672,12 @@ let handle_connection (st : state) flow =
             (match method_name with
             | Some "cancel" -> handle_cancel st params
             | Some m ->
-                Fiber.fork ~sw:st.sw (fun () ->
-                    try dispatch st conn ~id ~method_name:m ~params
-                    with exn ->
-                      if not (match exn with Cancel.Cancelled -> true | _ -> false) then
-                        Protocol.send conn
-                          (Protocol.error ~id (Printexc.to_string exn)))
+                Fiber.fork ~sw:conn_sw (fun () ->
+                    match dispatch st conn ~id ~method_name:m ~params with
+                    | () -> ()
+                    | exception Cancel.Cancelled -> ()
+                    | exception exn ->
+                        Protocol.send conn (Protocol.error ~id (Printexc.to_string exn)))
             | None -> ());
             loop ()
       in

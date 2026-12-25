@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- A client that stops reading (an interactive session with prompts typed ahead, or any client
+  killed mid-stream) no longer takes the daemon down with it. Writing into a connection the
+  daemon had given up on failed inside a mutex-protected section, which disabled that connection's
+  write mutex; the next write raised `Eio__Eio_mutex.Poisoned` out of a fiber owned by the daemon's
+  root switch and ended the daemon and every session it served. Connection writes now contain
+  their failures, each client connection serves its requests from its own switch, and a watcher
+  left behind by each finished REPL prompt no longer lives until the REPL exits.
+
 - `make MODE=byte` builds the executables as byte code with `ocamlc` instead of native code
   with `ocamlopt` (the default, `MODE=native`). The byte-code build embeds the runtime and is
   much smaller — 2.1 MB for `agentctl` and 4.5 MB for `agentd`, against 5.5 MB and 11 MB for

@@ -354,8 +354,11 @@ let send_cancel ~(env : Eio_unix.Stdenv.base) ~socket ~run_id =
   with Eio.Io _ | Unix.Unix_error _ | End_of_file -> ()
 
 (* Run [f] while translating SIGINT/SIGTERM into a cancel request for [run_id]. Returns the
-   result and whether a signal was delivered. *)
-let with_cancel_signal ~(env : Eio_unix.Stdenv.base) ~sw ~socket ~run_id (f : unit -> 'a) :
+   result and whether a signal was delivered.
+   The watching fiber belongs to a switch of its own so it ends with the request it serves: the
+   REPL runs every prompt on one long-lived switch, and a watcher left behind by each finished
+   prompt would wake up every 50ms for the rest of the session. *)
+let with_cancel_signal ~(env : Eio_unix.Stdenv.base) ~socket ~run_id (f : unit -> 'a) :
     'a * bool =
   let interrupted = ref false in
   let was_interrupted = ref false in
@@ -366,20 +369,21 @@ let with_cancel_signal ~(env : Eio_unix.Stdenv.base) ~sw ~socket ~run_id (f : un
   in
   let prev_int = Sys.signal Sys.sigint (Sys.Signal_handle handler) in
   let prev_term = Sys.signal Sys.sigterm (Sys.Signal_handle handler) in
-  Eio.Fiber.fork ~sw (fun () ->
-      while not !stopped do
-        if !interrupted then begin
-          interrupted := false;
-          send_cancel ~env ~socket ~run_id
-        end;
-        Eio.Time.sleep (Eio.Stdenv.clock env) 0.05
-      done);
-  let result =
-    Fun.protect
-      ~finally:(fun () ->
-        stopped := true;
-        (try ignore (Sys.signal Sys.sigint prev_int) with _ -> ());
-        try ignore (Sys.signal Sys.sigterm prev_term) with _ -> ())
-      f
-  in
-  (result, !was_interrupted)
+  Fun.protect
+    ~finally:(fun () ->
+      (try ignore (Sys.signal Sys.sigint prev_int) with _ -> ());
+      try ignore (Sys.signal Sys.sigterm prev_term) with _ -> ())
+    (fun () ->
+      let result =
+        Eio.Switch.run @@ fun signal_sw ->
+        Eio.Fiber.fork ~sw:signal_sw (fun () ->
+            while not !stopped do
+              if !interrupted then begin
+                interrupted := false;
+                send_cancel ~env ~socket ~run_id
+              end;
+              Eio.Time.sleep (Eio.Stdenv.clock env) 0.05
+            done);
+        Fun.protect ~finally:(fun () -> stopped := true) f
+      in
+      (result, !was_interrupted))

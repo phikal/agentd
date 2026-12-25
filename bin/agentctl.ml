@@ -266,7 +266,7 @@ let report_run_result ~json_mode ~verbose ~streamed ~was_interrupted ~run_id (re
 
 (* ---- One-shot run ---- *)
 
-let run_once ~env ~sw ~conn ~daemon ~cwd ~opts ~selection ~prompt =
+let run_once ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
   let json_mode = opts.json in
   let run_id = Ids.uuid () in
   let resume_id = match opts.resume with Some id when id <> "latest" -> Some id | _ -> None in
@@ -294,7 +294,7 @@ let run_once ~env ~sw ~conn ~daemon ~cwd ~opts ~selection ~prompt =
     | _ -> ()
   in
   let result, was_interrupted =
-    Client.with_cancel_signal ~env ~sw ~socket:daemon.Registry.socket ~run_id (fun () ->
+    Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
         Client.follow_run ~env ~cwd ~run_id ~on_event ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
@@ -338,7 +338,7 @@ let resolve_attach_run ~env conn ~cwd requested =
               | Some run -> Ok run
               | None -> Error "no active run for this directory")))
 
-let run_attach ~env ~sw ~conn ~daemon ~cwd ~attach ~(opts : opts) =
+let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
   match resolve_attach_run ~env conn ~cwd attach with
   | Error message ->
       prerr_endline ("agentctl: " ^ message);
@@ -377,7 +377,7 @@ let run_attach ~env ~sw ~conn ~daemon ~cwd ~attach ~(opts : opts) =
           ]
       in
       let result, was_interrupted =
-        Client.with_cancel_signal ~env ~sw ~socket:daemon.Registry.socket ~run_id (fun () ->
+        Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
             Client.follow_run ~env ~cwd ~run_id ~on_event ~first:(fun ~on_event ->
                 Client.stream conn ~method_name:"attach" ~params ~on_event))
       in
@@ -414,7 +414,7 @@ let session_selection (session : Jsonu.t) : Selection.t =
       effort = nonempty (Jsonu.get_string "effort" session);
     }
 
-let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~text =
+let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
   state.pending_context <- [];
   let run_id = Ids.uuid () in
@@ -424,7 +424,7 @@ let run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~(state : repl_state) ~style ~ve
   in
   let on_event, flush_line = stream_renderer ~style ~verbose () in
   let result, _ =
-    Client.with_cancel_signal ~env ~sw ~socket:daemon.Registry.socket ~run_id (fun () ->
+    Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
         Client.follow_run ~env ~cwd ~run_id ~on_event ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
@@ -569,7 +569,7 @@ let handle_shell_escape ~env ~cwd ~cfg ~(state : repl_state) (escape : Repl.shel
             state.pending_context @ [ { Repl.command = escape.command; output; status } ]
         end
 
-let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
+let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection =
   let cfg = Config.load () in
   let style = Style.for_interactive cfg in
   let state =
@@ -641,7 +641,7 @@ let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
                   handle_shell_escape ~env ~cwd ~cfg ~state escape;
                   loop ()
               | None ->
-                  run_repl_prompt ~env ~sw ~conn ~daemon ~cwd ~state ~style ~verbose:opts.verbose
+                  run_repl_prompt ~env ~conn ~daemon ~cwd ~state ~style ~verbose:opts.verbose
                     ~text:trimmed;
                   loop ()
       in
@@ -881,8 +881,7 @@ let do_main opts rest =
         else
           match
             Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-                Eio.Switch.run @@ fun sw ->
-                run_once ~env ~sw ~conn ~daemon ~cwd ~opts ~selection ~prompt)
+                run_once ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt)
           with
           | Ok code -> code
           | Error e ->
@@ -905,11 +904,7 @@ let shell_main opts =
     else
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-            (* The REPL needs a switch for its cancel-signal fibers; with_daemon owns one
-               internally, but with_cancel_signal attaches to the daemon-level switch provided by
-               the Eio runtime root. Use a long-lived child switch here. *)
-            Eio.Switch.run @@ fun sw ->
-            repl ~env ~sw ~conn ~daemon ~cwd ~opts ~selection)
+            repl ~env ~conn ~daemon ~cwd ~opts ~selection)
       with
       | Ok code -> code
       | Error e ->
@@ -927,8 +922,7 @@ let attach_main opts rest =
         let cwd = Paths.canonical (Sys.getcwd ()) in
         (match
            Client.with_daemon ~env ~cwd (fun conn daemon ->
-               Eio.Switch.run @@ fun sw ->
-               run_attach ~env ~sw ~conn ~daemon ~cwd ~attach ~opts)
+               run_attach ~env ~conn ~daemon ~cwd ~attach ~opts)
          with
         | Ok code -> code
         | Error e ->
