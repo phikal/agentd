@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd demos: the terminal front end</title>
+<link rel="home" href="../index.html">
+<link rel="up" href="index.html">
+<link rel="prev" href="mail.html">
+</head>
+<body>
+
+<header>
+<nav>
+<a href="../index.html">agentd</a> |
+<a href="index.html">demos</a>: <strong>terminal front end</strong> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</nav>
+</header>
+
+<hr>
+
+<main>
+
+<p>
+<code>etc/tui/agentd-tui</code> is a small full-screen front end built on
+<code>agentctl do --json</code>, in the same Python 3 and standard-library spirit as the
+<a href="mail.html">mail front end</a>. It shows the conversation above an input line and a
+status bar, and it queues prompts: the second prompt below was typed while the first run was
+still going, so it waited in the queue and then started as a run resuming the same session.
+</p>
+
+<pre><samp>&gt; <kbd>write and run a hello world script</kbd>
+agentctl: mock | mock
+queued: <kbd>what does hello.py print?</kbd>
+[write] hello.py
+  created hello.py (1 line, 22 bytes)
+Wrote hello.py.
+&gt; <kbd>what does hello.py print?</kbd>
+hello.py prints hello, world.
+
+
+
+
+&gt;
+ mock | mock | idle</samp></pre>
+
+<p>
+This is the screen the TUI drew in an 80x24 terminal, captured with the scripted
+<code>mock</code> provider; the empty rows of the transcript pane between the answer and the
+input line are shortened here. The bottom row is the status bar, which names the provider and
+model and reads <code>queued 1</code> while a prompt is waiting.
+</p>
+
+<h2>How it is put together</h2>
+
+<ul>
+<li><code>[write] hello.py</code> -- a tool call rendered from the record stream, with its
+    result indented underneath.</li>
+<li><code>Wrote hello.py.</code> -- the assistant text of the first run.</li>
+<li><code>queued: what does hello.py print?</code> -- a prompt submitted while the first run
+    was still in flight. Typed-ahead prompts go into the queue instead of starting a second
+    <code>agentctl</code> process, so their output cannot interleave with the run in front of
+    them.</li>
+<li><code>&gt; what does hello.py print?</code> -- the same prompt dequeued: the TUI started
+    <code>agentctl do --json --resume <var>SESSION</var></code> for it, so the model still has
+    the file it wrote and its own answer in context.</li>
+<li>the status bar -- <code>working</code> while a run is in flight, and the queue depth on
+    the right when prompts are waiting.</li>
+</ul>
+
+<p>
+Keys: <kbd>Enter</kbd> sends or queues, <kbd>C-c</kbd> interrupts the running turn or quits
+when idle, <kbd>C-d</kbd> quits, and <kbd>PgUp</kbd>/<kbd>PgDn</kbd> scroll the transcript.
+The script and its notes are in
+<a href="https://github.com/phikal/agentd/blob/master/etc/tui/README.md">etc/tui/README.md</a>.
+</p>
+
+</main>
+
+<hr>
+
+<footer>
+<p>
+<a href="mail.html">previous: mail front end</a>
+</p>
+</footer>
+
+</body>
+</html>
