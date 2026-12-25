@@ -6,6 +6,10 @@
   using the closest owning agent; the single-letter `-n`, `-p`, `-w`, `-b`, and `-j` flags are
   gone, leaving their long forms (`--no-session`, `--provider`, `--raw`, `--bare`, `--json`).
 
+- The REPL (and `agentctl attach`) no longer echo the file contents a `read` tool call
+  returned by default; the `[read] <path>` annotation is still shown, and `--verbose`
+  restores the contents.
+
 - The interactive REPL no longer has slash commands (`/new`, `/resume`, `/provider`, `/model`,
   `/effort`, `/preset`, `/compact`, `/tasks`, `/session`, `/config`, `/help`, `/quit`). A line
   is now either a prompt or a `!`/`!!` shell escape; `Ctrl-D` ends the session.
