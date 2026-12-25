@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- An `etc/irc/` example provides a small local IRC server and bot front end built on `agentctl`.
+  Channels and private conversations keep separate sessions and workspaces, with sender filtering,
+  invites, and an end-to-end test using the scripted mock provider.
+
 - Plain-text output now removes terminal control sequences while preserving tabs, newlines, and
   valid UTF-8 text. Original model output remains unchanged in sessions and structured output.
 
