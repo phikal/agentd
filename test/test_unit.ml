@@ -178,10 +178,18 @@ let test_paths () =
           Paths.write_file (path ^ "~") "backup";
           check bool "Emacs backup sibling is detected" true (Paths.editor_lock path);
           Unix.unlink (path ^ "~");
-          Paths.write_file (path ^ ".~1~") "versioned backup";
-          check bool "versioned Emacs backup sibling is detected" true
+          List.iter
+            (fun suffix ->
+              let backup = path ^ suffix in
+              Paths.write_file backup "versioned backup";
+              check bool ("Emacs versioned backup is detected: " ^ suffix) true
+                (Paths.editor_lock path);
+              Unix.unlink backup)
+            [ ".~1~"; ".~HEAD~1~" ];
+          Paths.write_file (path ^ ".~bad version~") "not a backup";
+          check bool "ordinary Emacs-like filename is not a versioned backup" false
             (Paths.editor_lock path);
-          Unix.unlink (path ^ ".~1~");
+          Unix.unlink (path ^ ".~bad version~");
           check (option string) "missing file reads as none" None
             (Paths.read_file_opt (path ^ ".missing"));
           Paths.write_file_atomic path "atomic\n";
