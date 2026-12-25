@@ -1341,9 +1341,9 @@ let test_e2e_actionable_errors () =
       check int "the mock run starts a daemon" 0 (exit_code run);
       let attach = agentctl t [ "attach" ] [] in
       check int "attaching without an active run exits 1" 1 (exit_code attach);
-      check bool "the missing run points at 'agentctl runs'" true
+      check bool "the missing run points at 'agentctl queue'" true
         (contains_substring ~sub:"no active run for this directory" attach.stderr
-        && contains_substring ~sub:"agentctl runs" attach.stderr))
+        && contains_substring ~sub:"agentctl queue" attach.stderr))
 
 (* A provider error ends the run with outcome=error and a nonzero exit status. *)
 let test_e2e_error_outcome () =
@@ -1555,7 +1555,7 @@ let test_e2e_inspect_json () =
         |> List.find_opt (fun j -> Jsonu.get_string "type" j = Some "result")
       in
       (* Without a daemon, runs and status fail without starting one, and list is empty. *)
-      let no_runs = agentctl t [ "runs"; t.proj ] [] in
+      let no_runs = agentctl t [ "queue"; t.proj ] [] in
       check int "runs without a daemon exits 1" 1 (exit_code no_runs);
       check bool "runs explains there is no daemon" true
         (contains_substring ~sub:"no agentd running" no_runs.stderr);
@@ -1598,7 +1598,7 @@ let test_e2e_inspect_json () =
       in
       check bool "second run reports queued" true
         (wait_for_contents err2 "queued" (Unix.gettimeofday () +. 5.));
-      let waiting = agentctl t [ "runs"; "--json" ] [] in
+      let waiting = agentctl t [ "queue"; "--json" ] [] in
       check int "runs --json exits 0" 0 (exit_code waiting);
       let queued_runs = json_lines waiting.stdout in
       let queued = List.find_opt (fun j -> Jsonu.get_string "state" j = Some "queued") queued_runs in
@@ -1624,7 +1624,7 @@ let test_e2e_inspect_json () =
           check (option string) "running model" (Some "mock")
             (Jsonu.get_string "model" j)
       | None -> ());
-      let waiting_plain = agentctl t [ "runs" ] [] in
+      let waiting_plain = agentctl t [ "queue" ] [] in
       check int "runs plain exits 0" 0 (exit_code waiting_plain);
       check bool "plain runs marks the queue position" true
         (contains_substring ~sub:"queued  " waiting_plain.stdout
@@ -1660,7 +1660,7 @@ let test_e2e_inspect_json () =
       let plain_status = agentctl t [ "status"; t.proj ] [] in
       check bool "status plain reports the daemon id" true
         (contains_substring ~sub:"id: " plain_status.stdout);
-      let listed_runs = agentctl t [ "runs"; "--json" ] [] in
+      let listed_runs = agentctl t [ "queue"; "--json" ] [] in
       check int "runs after completion exits 0" 0 (exit_code listed_runs);
       let finished = json_lines listed_runs.stdout in
       check int "both runs remain listed" 2 (List.length finished);
@@ -1685,7 +1685,7 @@ let test_e2e_inspect_json () =
                  && Jsonu.get_bool "active" j = Some false)
                finished)
       | _ -> fail "both runs must report a run_id");
-      let plain_runs = agentctl t [ "runs" ] [] in
+      let plain_runs = agentctl t [ "queue" ] [] in
       check bool "plain runs names the finished runs" true
         (contains_substring ~sub:"finished  mock/mock  session " plain_runs.stdout))
 

@@ -5,7 +5,7 @@
 For each prompt it starts two client processes: `agentd-do --json` submits
 the prompt (and its own output is discarded), while `agentctl attach --json`
 streams the run's journal into a transcript pane above the input line. The
-run id is found through `agentctl runs --json`. Prompts typed while a run is
+run id is found through `agentctl queue --json`. Prompts typed while a run is
 working are queued and shown above the prompt, then sent one at a time when the
 run before them finishes, each resuming the same session. Plain curses and the
 standard library only.
@@ -52,7 +52,7 @@ class App:
     def list_runs(self):
         try:
             result = subprocess.run(
-                [self.agentctl, "runs", "--json"],
+                [self.agentctl, "queue", "--json"],
                 cwd=self.cwd,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -164,7 +164,7 @@ class App:
 
     def find_run(self, proc, known):
         # Wait for the prompt submitter to create a run in the daemon, then
-        # take its id from `agentctl runs --json` so a separate `agentctl
+        # take its id from `agentctl queue --json` so a separate `agentctl
         # attach --json` can list its output. One last lookup after the
         # submitter exits catches a run that finished almost immediately.
         while proc.poll() is None:

@@ -358,7 +358,7 @@ agentd-do --resume=SESSION_ID "use this exact session"
 Start a run, detach, and follow it later from another shell:
 .Bd -literal -offset indent
 agentd-do --json "update the documentation"
-agentctl runs          # find the run id
+agentctl queue         # find the run id
 agentctl attach run-id
 .Ed
 .Pp
