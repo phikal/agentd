@@ -46,9 +46,27 @@ def int_setting(name, default):
         raise ValueError(f"{name} must be an integer, got {raw!r}")
 
 
+def sibling_binary(name, next_to):
+    """Return the binary called name next to next_to, or None.
+
+    A built or installed agentd-do sits in the same directory as agentctl, so the front end
+    finds it without a PATH entry. The .exe suffix matches the dune build tree.
+    """
+    directory = os.path.dirname(next_to)
+    if not directory:
+        return None
+    for candidate in (os.path.join(directory, name), os.path.join(directory, name + ".exe")):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
 class Config:
     def __init__(self, args):
         self.agentd_do = setting("AGENTD_WEB_AGENTD_DO", "agentd-do")
+        self.agentctl = setting("AGENTD_WEB_AGENTCTL") or sibling_binary(
+            "agentctl", self.agentd_do
+        ) or "agentctl"
         self.port = args.port if args.port is not None else int_setting("AGENTD_WEB_PORT", DEFAULT_PORT)
         self.verbose = args.verbose
 
@@ -56,8 +74,9 @@ class Config:
 class Conversation:
     """One queued conversation with agentd, driven through agentd-do."""
 
-    def __init__(self, agentd_do, cwd, verbose=False):
+    def __init__(self, agentd_do, agentctl, cwd, verbose=False):
         self.agentd_do = agentd_do
+        self.agentctl = agentctl
         self.cwd = cwd
         self.verbose = verbose
         self.lock = threading.RLock()
@@ -69,6 +88,10 @@ class Conversation:
         self.session = None
         self.provider = ""
         self.model = ""
+        # Explicit selection for the next prompt (--provider/--model); empty means use
+        # agentd-do's own defaults (config, environment, or the resumed session).
+        self.selected_provider = ""
+        self.selected_model = ""
         self.running = False
         self.proc = None
         self.interrupt_requested = False
@@ -117,9 +140,65 @@ class Conversation:
                 "status": "working" if self.running else "idle",
                 "provider": self.provider,
                 "model": self.model,
+                "selected_provider": self.selected_provider,
+                "selected_model": self.selected_model,
                 "session": self.session,
                 "queue": [dict(item) for item in self.queue],
             }
+
+    def select(self, provider=None, model=None):
+        """Set the explicit provider and/or model for later prompts.
+
+        Changing the provider clears the model unless a model is given in the same call,
+        because a model id from the old provider rarely exists on the new one."""
+        with self.lock:
+            if provider is not None:
+                provider = provider.strip()
+                if provider in ("", "auto", "default"):
+                    provider = ""
+                if provider != self.selected_provider and model is None:
+                    self.selected_model = ""
+                self.selected_provider = provider
+            if model is not None:
+                model = model.strip()
+                self.selected_model = "" if model in ("", "default") else model
+            return {"provider": self.selected_provider, "model": self.selected_model}
+
+    def providers(self):
+        records, error = self.agentctl_json(["providers", "--json"])
+        return records, error
+
+    def models(self, provider):
+        args = ["models", "--json"]
+        if provider:
+            args.append(provider)
+        return self.agentctl_json(args)
+
+    def agentctl_json(self, args):
+        try:
+            result = subprocess.run(
+                [self.agentctl] + args,
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return [], str(error)
+        if result.returncode != 0:
+            return [], result.stderr.strip() or "agentctl %s exited %d" % (args[0], result.returncode)
+        records = []
+        for line in result.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except ValueError:
+                pass
+        return records, None
 
     def stop(self):
         with self.lock:
@@ -157,9 +236,15 @@ class Conversation:
     def run_prompt(self, prompt):
         with self.lock:
             session = self.session
+            provider = self.selected_provider
+            model = self.selected_model
         command = [self.agentd_do, "--json"]
         if session:
             command += ["--resume", session]
+        if provider:
+            command += ["--provider", provider]
+        if model:
+            command += ["--model", model]
         command += ["--", prompt]
         if self.verbose:
             log("running: " + " ".join(command))
@@ -235,6 +320,8 @@ class Conversation:
                 self.session = record.get("id") or self.session
                 changed = (provider, model) != (self.provider, self.model)
                 self.provider, self.model = provider, model
+                if self.selected_model == "auto" and model:
+                    self.selected_model = model
             if changed:
                 self.add_event("notice", "agentd-do: %s | %s" % (provider, model))
         elif rtype == "result":
@@ -346,6 +433,30 @@ PAGE = """<!DOCTYPE html>
     font-size: .9rem;
     text-align: right;
   }
+  .controls {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding: .4rem 0;
+    border-bottom: 1px solid var(--border);
+    font-size: .85rem;
+    color: var(--muted);
+  }
+  .controls label {
+    display: flex;
+    align-items: center;
+    gap: .3rem;
+  }
+  .controls select {
+    font: inherit;
+    color: var(--fg);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: .15rem .3rem;
+    max-width: 18rem;
+  }
   #transcript {
     flex: 1;
     overflow-y: auto;
@@ -412,6 +523,14 @@ PAGE = """<!DOCTYPE html>
     <h1>agentd</h1>
     <div id="status" aria-live="polite">loading…</div>
   </header>
+  <div class="controls">
+    <label>provider
+      <select id="provider-select" aria-label="Provider"><option value="">auto</option></select>
+    </label>
+    <label>model
+      <select id="model-select" aria-label="Model"><option value="">auto</option></select>
+    </label>
+  </div>
   <section id="transcript" aria-live="polite"></section>
   <section id="queue" hidden>
     <div>queued</div>
@@ -427,6 +546,7 @@ PAGE = """<!DOCTYPE html>
 (function () {
   "use strict";
   var seq = 0;
+  var lastState = null;
   var history = [];
   var historyPos = null;
   var refreshTimer = null;
@@ -438,6 +558,97 @@ PAGE = """<!DOCTYPE html>
   var queueSection = document.getElementById("queue");
   var queueList = document.getElementById("queue-list");
   var statusNode = document.getElementById("status");
+  var providerSelect = document.getElementById("provider-select");
+  var modelSelect = document.getElementById("model-select");
+  var providersLoaded = false;
+  var providerKey = null;
+  var modelsLoadedFor = null;
+
+  function fillSelect(select, options, value) {
+    select.textContent = "";
+    options.forEach(function (option) {
+      var node = document.createElement("option");
+      node.value = option.value;
+      node.textContent = option.label;
+      select.appendChild(node);
+    });
+    if (value && !options.some(function (option) { return option.value === value; })) {
+      var extra = document.createElement("option");
+      extra.value = value;
+      extra.textContent = value;
+      select.appendChild(extra);
+    }
+    select.value = value || "";
+  }
+
+  function loadProviders() {
+    fetch("/api/providers", { cache: "no-store" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (data) {
+        var options = [{ value: "", label: "auto" }];
+        (data.providers || []).forEach(function (provider) {
+          if (provider.internal) return;
+          var label = provider.id + " (" + provider.display_name + ")";
+          if (!provider.available) label += " — " + (provider.reason || "unavailable");
+          options.push({ value: provider.id, label: label });
+        });
+        providerSelect.dataset.options = JSON.stringify(options);
+        providersLoaded = true;
+        syncSelectors();
+      })
+      .catch(function () { providersLoaded = true; });
+  }
+
+  function loadModels(provider) {
+    if (modelsLoadedFor === provider) return;
+    modelsLoadedFor = provider;
+    var query = provider ? "?provider=" + encodeURIComponent(provider) : "";
+    fetch("/api/models" + query, { cache: "no-store" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (data) {
+        var options = [{ value: "", label: "auto" }];
+        (data.models || []).forEach(function (model) {
+          options.push({ value: model, label: model });
+        });
+        modelSelect.dataset.options = JSON.stringify(options);
+        modelSelect.dataset.for = provider;
+        syncSelectors();
+      })
+      .catch(function () { modelsLoadedFor = provider; });
+  }
+
+  function syncSelectors(state) {
+    state = state || lastState;
+    var selectedProvider = state ? state.selected_provider || "" : "";
+    var selectedModel = state ? state.selected_model || "" : "";
+    if (providersLoaded && providerSelect.dataset.options) {
+      fillSelect(providerSelect, JSON.parse(providerSelect.dataset.options), selectedProvider);
+    }
+    var provider = selectedProvider || (state ? state.provider || "" : "") || "";
+    if (modelsLoadedFor !== provider) {
+      loadModels(provider);
+    } else if (modelSelect.dataset.options && modelSelect.dataset.for === provider) {
+      fillSelect(modelSelect, JSON.parse(modelSelect.dataset.options), selectedModel);
+    }
+  }
+
+  providerSelect.addEventListener("change", function () {
+    // Changing the provider resets the model: an id from the old provider rarely exists on
+    // the new one, so let the new provider's picker (or /models inference) choose.
+    post("/api/selection", { provider: providerSelect.value, model: "" }).then(function () {
+      modelsLoadedFor = null;
+      loadModels(providerSelect.value);
+    });
+  });
+  modelSelect.addEventListener("change", function () {
+    post("/api/selection", { model: modelSelect.value });
+  });
 
   function nearBottom() {
     return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
@@ -475,6 +686,8 @@ PAGE = """<!DOCTYPE html>
   }
 
   function renderState(state) {
+    lastState = state;
+    syncSelectors(state);
     var parts = [state.provider || "-", state.model || "-", state.status];
     if (state.queue.length) {
       parts.push("queued " + state.queue.length);
@@ -574,6 +787,7 @@ PAGE = """<!DOCTYPE html>
   promptBox.addEventListener("input", resize);
   interruptButton.addEventListener("click", function () { post("/api/interrupt", {}); });
 
+  loadProviders();
   refresh();
   refreshTimer = setInterval(refresh, 250);
   window.addEventListener("beforeunload", function () { clearInterval(refreshTimer); });
@@ -614,6 +828,24 @@ class Handler(BaseHTTPRequestHandler):
                 since = 0
             self.send_json(200, self.server.conversation.snapshot(max(0, since)))
             return
+        if parsed.path == "/api/providers":
+            providers, error = self.server.conversation.providers()
+            if error:
+                self.send_json(502, {"error": error})
+                return
+            self.send_json(200, {"providers": providers})
+            return
+        if parsed.path == "/api/models":
+            query = parse_qs(parsed.query)
+            provider = query.get("provider", [""])[0] or self.server.conversation.selected_provider
+            models, error = self.server.conversation.models(provider or None)
+            if error:
+                self.send_json(502, {"error": error})
+                return
+            self.send_json(
+                200, {"provider": provider, "models": [item.get("model", "") for item in models]}
+            )
+            return
         self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
@@ -644,6 +876,18 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/interrupt":
             conversation.interrupt()
             self.send_json(200, {"ok": True})
+            return
+        if parsed.path == "/api/selection":
+            provider = payload.get("provider")
+            model = payload.get("model")
+            if provider is not None and not isinstance(provider, str):
+                self.send_json(400, {"error": "provider must be a string"})
+                return
+            if model is not None and not isinstance(model, str):
+                self.send_json(400, {"error": "model must be a string"})
+                return
+            selected = conversation.select(provider=provider, model=model)
+            self.send_json(200, {"ok": True, "selection": selected, "state": conversation.snapshot()})
             return
         self.send_json(404, {"error": "not found"})
 
@@ -706,7 +950,9 @@ def main(argv=None):
     if not 0 <= config.port <= 65535:
         log(f"AGENTD_WEB_PORT must be between 0 and 65535, got {config.port}")
         return 2
-    conversation = Conversation(config.agentd_do, os.getcwd(), verbose=config.verbose)
+    conversation = Conversation(
+        config.agentd_do, config.agentctl, os.getcwd(), verbose=config.verbose
+    )
     try:
         # There is intentionally no --host option: this server is loopback-only.
         server = WebServer(("127.0.0.1", config.port), config, conversation)
