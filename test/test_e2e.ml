@@ -96,7 +96,7 @@ let test_e2e_tui_front_end () =
       let script =
         "delay 400\ntext first answer\nusage in=3 out=2\nend-turn\n\
          text second answer\nusage in=4 out=2\nend-turn\n\
-         text third answer\nusage in=5 out=2\nend-turn\n"
+         text recalled answer\nusage in=5 out=2\nend-turn\n"
       in
       with_integration ~script_text:script "tui" (fun t ->
           let harness = Filename.concat t.root "drive.py" in
@@ -128,9 +128,19 @@ pump(0.5)
 os.write(fd, b"one\r")
 os.write(fd, b"two\r")
 pump(0.1)
-os.write(fd, b"three\r")
+# Queue a third prompt, then drop it with C-u on an empty input line.
+os.write(fd, b"dropped-prompt\r")
+pump(0.1)
+os.write(fd, b"\x15")
 deadline = time.time() + 20
-while time.time() < deadline and "third answer" not in plain():
+while time.time() < deadline and "second answer" not in plain():
+    pump(0.2)
+# Up recalls the previous prompt; edit it, then send it.
+os.write(fd, b"\x1b[A")
+pump(0.2)
+os.write(fd, b"\x7f" * 40 + b"recalled\r")
+deadline = time.time() + 20
+while time.time() < deadline and "recalled answer" not in plain():
     pump(0.2)
 os.write(fd, b"\x04")
 status = None
@@ -146,12 +156,12 @@ if status is None:
     os.waitpid(pid, 0)
 text = plain()
 print("exit=%s" % status)
-for answer in ("first", "second", "third"):
+for answer in ("first", "second", "recalled"):
     print("%s-answer=%s" % (answer, ("%s answer" % answer) in text))
-order = text.find("first answer") < text.find("second answer") < text.find("third answer")
+order = text.find("first answer") < text.find("second answer") < text.find("recalled answer")
 print("order=%s" % order)
 print("queued-two=%s" % ("queued: two" in text))
-print("queued-three=%s" % ("queued: three" in text))
+print("dropped=%s" % ("dropped: dropped-prompt" in text))
 |};
           let result =
             run_proc ~timeout:40. ~prog:python ~args:[ harness; tui; t.agentctl; t.proj ]
@@ -161,11 +171,13 @@ print("queued-three=%s" % ("queued: three" in text))
           let has line = contains_substring ~sub:line out in
           check int "tui exits 0" 0 (exit_code result);
           check bool "the driver reports a clean exit" true (has "exit=0");
-          check bool "each queued prompt was answered" true
-            (has "first-answer=True" && has "second-answer=True" && has "third-answer=True");
+          check bool "each prompt was answered" true
+            (has "first-answer=True" && has "second-answer=True" && has "recalled-answer=True");
           check bool "answers arrive in the order they were typed" true (has "order=True");
-          check bool "prompts were queued, not interleaved" true
-            (has "queued-two=True" && has "queued-three=True");
+          check bool "prompts were queued, not interleaved" true (has "queued-two=True");
+          check bool "C-u dropped the queued prompt" true (has "dropped=True");
+          check bool "the dropped prompt consumed no script turn" false
+            (contains_substring ~sub:"mock script exhausted" out);
           let rec sessions path =
             if not (Sys.file_exists path) then []
             else if Sys.is_directory path then

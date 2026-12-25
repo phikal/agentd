@@ -21,6 +21,8 @@ agentd-tui                     # in the directory the agent should work on
 | Key | Action |
 | --- | --- |
 | `Enter` | send the prompt, or queue it when a run is already going |
+| `Up`, `Down` | walk back and forward through prompts submitted this session |
+| `C-u` | clear the input line, or drop the newest queued prompt when it is empty |
 | `C-c` | interrupt the running turn; quit when the agent is idle |
 | `C-d` | quit when idle with an empty input line |
 | `PgUp`, `PgDn` | scroll the transcript |

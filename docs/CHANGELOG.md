@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- The `etc/tui/` front end keeps an in-memory input history (Up/Down), and `C-u` clears the
+  input line or, when it is empty, drops the newest queued prompt with a `dropped:` transcript
+  line so a mistyped or unwanted prompt can be taken back before it runs.
+
 - Error messages for missing input now suggest the command to try: a missing prompt points at
   `agentctl do` and `agentctl shell`, an unconfigured provider names the key variables and
   `AGENTD_PROVIDER`, a missing session points at `agentctl sessions`, and
