@@ -84,15 +84,18 @@ See <a href="man/agentd.1.html#Providers">agentd(1)</a> for endpoint settings.
 
 <h2>A Git recovery example</h2>
 <p>
-The transcript below is fictional: it illustrates a one-shot run for a task that is easy to
-get wrong by hand—recovering a deleted branch without disturbing uncommitted work.
+The transcript below is fictional. In two terminals in the same project, run the TODO loop in one
+and the REPL in the other:
 </p>
-<pre><samp>$ </samp><kbd>agentctl do "Recover the deleted experiment branch from the reflog and restore it to the commit before my accidental reset, without touching my uncommitted changes"</kbd>
-<samp>Restored experiment at 7d2f9a1 (HEAD@{2}); your uncommitted changes are untouched.</samp>
+<pre><samp>terminal 1: $ </samp><kbd>agentctl --todo</kbd>
+<samp>terminal 2: $ </samp><kbd>agentctl</kbd>
+<samp>&gt; </samp><kbd>Add "recover the deleted branch" to TODO.md.</kbd>
+<samp>&gt; </samp><kbd>Change it to "recover branch experiment at 7d2f9a1".</kbd>
 </pre>
 <p>
-For longer maintenance work, <code>agentctl --todo</code> finds TODO files and comments,
-works through them, and waits for new or changed notes. Press <kbd>Ctrl-C</kbd> while idle to stop.
+The REPL adds and revises <code>TODO.md</code>; <code>agentctl --todo</code> notices each change
+and works through the new note. Both clients share the directory daemon, so their prompts queue
+while one run is active. Press <kbd>Ctrl-C</kbd> while TODO mode is idle to stop it.
 For actual commands and captured sessions, see the <a href="demos/">recorded demos</a>.
 </p>
 
