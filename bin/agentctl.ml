@@ -811,9 +811,13 @@ let start_command rest =
    ~/.local/bin/deepseek link to agentctl. Use that name as a selection hint, resolved
    dynamically against the configuration (providers, including custom ones) rather than from a
    hard-coded table. *)
+(* The names the client is installed and built under: the bytecode build is called
+   agentctl.bc.exe by dune. Any other argv[0] is an alias. *)
+let own_names = [ "agentctl"; "agentctl.exe"; "agentctl.bc.exe" ]
+
 let argv0_selection cfg =
   let prog = Filename.basename Sys.argv.(0) in
-  if prog = "" || prog = "agentctl" || prog = "agentctl.exe" then None
+  if prog = "" || List.mem prog own_names then None
   else
     let lower = String.lowercase_ascii prog in
     match
@@ -828,7 +832,7 @@ let argv0_selection cfg =
 
 let aliased_binary () =
   let prog = Filename.basename Sys.argv.(0) in
-  prog <> "" && prog <> "agentctl" && prog <> "agentctl.exe"
+  prog <> "" && not (List.mem prog own_names)
 
 let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
   let provider =
