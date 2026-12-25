@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Bash tools no longer inherit configured provider API keys or provider header variables.
+  This limits accidental disclosure, not access to credentials stored on disk.
+
 - `agentctl` checks the provider catalog before reading input, including for `-m` and
   resumed models. New sessions honor `AGENTD_MODEL` even with a running daemon.
 

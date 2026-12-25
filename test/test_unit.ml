@@ -1003,6 +1003,14 @@ let test_git_author_env () =
 
 (* The default prompt tells the model to commit often and name both the model and the user,
    and the Environment section carries the identities it needs to do so. *)
+let test_task_environment () =
+  let cfg = { Config.env = [ ("AGENTD_PROVIDERS_CUSTOM_API_KEY_ENV", "CUSTOM_KEY") ] } in
+  List.iter (fun name ->
+      with_env_var name "fixture" (fun () ->
+          let env = Task.environment_with ~cfg [] in
+          check bool name false (Array.mem (name ^ "=fixture") env)))
+    [ "OPENAI_API_KEY"; "CUSTOM_KEY"; "AGENTD_PROVIDERS_CUSTOM_HEADERS" ]
+
 let test_prompt_commit_guidance () =
   with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
       let cwd = temp_dir "agentd-prompt-proj" in
@@ -1216,6 +1224,7 @@ let tests =
     test_case "record rendering" `Quick test_render;
     test_case "run journals" `Quick test_runs;
     test_case "git author env" `Quick test_git_author_env;
+    test_case "task environment" `Quick test_task_environment;
     test_case "prompt commit guidance" `Quick test_prompt_commit_guidance;
     test_case "provider request json" `Quick test_provider_json;
     test_case "model inference" `Quick test_model_inference;
