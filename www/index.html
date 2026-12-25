@@ -63,23 +63,6 @@ compaction.</li>
 An optional <a href="https://github.com/containers/bubblewrap">bubblewrap sandbox</a> that confines tool writes to the session directory.</li>
 </ul>
 
-<h2>A Git recovery example</h2>
-<p>
-The transcript below is fictional. In two terminals in the same project, run the TODO loop in one
-and the REPL in the other:
-</p>
-<pre><samp>terminal 1: $ </samp><kbd>agentctl --todo</kbd>
-<samp>terminal 2: $ </samp><kbd>agentctl</kbd>
-<samp>&gt; </samp><kbd>Add "recover the deleted branch" to TODO.md.</kbd>
-<samp>&gt; </samp><kbd>Change it to "recover branch experiment at 7d2f9a1".</kbd>
-</pre>
-<p>
-The REPL adds and revises <code>TODO.md</code>; <code>agentctl --todo</code> notices each change
-and works through the new note. Both clients share the directory daemon, so their prompts queue
-while one run is active. Press <kbd>Ctrl-C</kbd> while TODO mode is idle to stop it.
-For actual commands and captured sessions, see the <a href="demos/">recorded demos</a>.
-</p>
-
 <h2>How it is put together</h2>
 
 <svg viewBox="0 0 640 350" width="640" height="350" role="img" aria-label="agentctl talks to the per-tree agentd daemon over a Unix socket using JSONL; the daemon talks to the provider over HTTPS, runs tools and background tasks, and stores sessions in XDG_STATE_HOME.">
