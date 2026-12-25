@@ -29,39 +29,35 @@
 <p>
 A <code>bash</code> command that outlives its timeout is not killed. It detaches into a
 background task owned by the daemon, the tool returns immediately with the task id, and the
-output is collected later with <code>wait</code> (or inspected from the REPL with
-<code>/tasks</code>).
+output is collected later with <code>wait</code>.
 </p>
 
 <p>
 The model here ran <code>sleep 6; echo build finished</code> with <code>timeout_seconds</code> set
-to 1, so it detached as task <code>t1</code>. <code>/tasks</code> was then typed at the prompt,
-while the task was still running, and the second prompt collected it:
+to 1, so it detached as task <code>t1</code>. The daemon reported when the task finished, and
+the second prompt collected it with <code>wait</code>:
 </p>
 
 <pre>
 $ agentctl --provider mock
-&gt; [bash] sleep 6; echo build finished
+&gt; <kbd>run the build</kbd>
+[bash] sleep 6; echo build finished
 	command still running after 1s; started background task t1 (use wait to collect output)
 Started the build in the background; it is still running.
-&gt; t1  running  sleep 6; echo build finished
-&gt; [wait] t1
-	t1: exited 0
+&gt; <kbd>collect its output</kbd>
+[task] t1: exited 0
 	build finished
+[wait] t1
+	t1: exited 0
 The build finished.
-&gt; t1  exited 0  sleep 6; echo build finished
 &gt;
 </pre>
 
-<p>Lines typed at the prompt:</p>
-
-<pre>
-run the build
-/tasks
-collect its output
-/tasks
-/quit
-</pre>
+<p>
+This is the captured transcript, with the lines typed at the prompt marked as
+<kbd>keyboard input</kbd>. The <code>[task] t1: exited 0</code> report is the daemon's note that the background
+task finished, shown before the answer that collected it.
+</p>
 
 <h2>What happened</h2>
 
@@ -69,20 +65,20 @@ collect its output
 <li>The first <code>[bash]</code> result reports the timeout and the task id instead of a
     killed command: <code>command still running after 1s; started background task t1 (use
     wait to collect output)</code>.</li>
-<li>The first <code>/tasks</code> shows <code>t1  running  sleep 6; echo build finished</code>.</li>
+<li><code>[task] t1: exited 0</code> is the task-finished report with the collected output on
+    the tab-indented row underneath (<code>build finished</code>).</li>
 <li><code>[wait] t1</code> blocks until the task ends and returns its exit status and
     collected output: <code>t1: exited 0</code> followed by <code>build finished</code>.</li>
-<li>The second <code>/tasks</code> shows <code>t1  exited 0</code>, the finished state.</li>
 </ul>
 
 <p>
 The default timeout is <code>bash.timeout</code> (2 minutes); the model can pass
 <code>timeout_seconds</code> up to <code>bash.timeout_max</code> (30 minutes), or ask for
 <code>background</code> directly to start a task without waiting at all. Tasks are bound to the
-session that started them, so <code>/tasks kill &lt;id&gt;</code> or <code>/tasks kill all</code>
-stops them, and they keep running across client invocations because the daemon owns them,
-not the client. <code>wait</code> takes a timeout (<code>task.wait_timeout</code>, 10 minutes
-by default) and a <code>kill</code> flag. <code>no_tasks</code>
+session that started them, and they keep running across client invocations because the daemon
+owns them, not the client. <code>wait</code> takes a timeout (<code>task.wait_timeout</code>,
+10 minutes by default) and a <code>kill</code> flag to stop the task; the
+<code>[task]</code> report also names its exit status or signal. <code>no_tasks</code>
 (<code>AGENTD_NO_TASKS=1</code>) removes the whole mechanism, including the <code>wait</code>
 tool.
 </p>

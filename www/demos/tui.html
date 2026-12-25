@@ -35,10 +35,20 @@ still going, so it waited in the queue and then started as a run resuming the sa
 
 <pre><samp>&gt; <kbd>write and run a hello world script</kbd>
 agentctl: mock | mock
-queued: <kbd>what does hello.py print?</kbd>
 [write] hello.py
   created hello.py (1 line, 22 bytes)
-Wrote hello.py.
+
+  queued: <kbd>what does hello.py print?</kbd>
+&gt;
+ mock | mock | working                           queued 1
+
+&gt; <kbd>write and run a hello world script</kbd>
+agentctl: mock | mock
+[write] hello.py
+  created hello.py (1 line, 22 bytes)
+[bash] python3 hello.py
+  hello, world
+Wrote hello.py and ran it: it prints hello, world.
 &gt; <kbd>what does hello.py print?</kbd>
 hello.py prints hello, world.
 
@@ -49,22 +59,26 @@ hello.py prints hello, world.
  mock | mock | idle</samp></pre>
 
 <p>
-This is the screen the TUI drew in an 80x24 terminal, captured with the scripted
-<code>mock</code> provider; the empty rows of the transcript pane between the answer and the
-input line are shortened here. The bottom row is the status bar, which names the provider and
-model and reads <code>queued 1</code> while a prompt is waiting.
+These are the screens the TUI drew in an 80x24 terminal, captured with the scripted
+<code>mock</code> provider: first while the first run was still working and a second prompt
+was queued, then the final screen. The empty rows of the transcript pane between the answer
+and the input line are shortened here. The bottom row is the status bar, which names the
+provider and model and reads <code>queued 1</code> while a prompt is waiting.
 </p>
 
 <h2>How it is put together</h2>
 
 <ul>
 <li><code>[write] hello.py</code> -- a tool call rendered from the record stream, with its
-    result indented underneath.</li>
-<li><code>Wrote hello.py.</code> -- the assistant text of the first run.</li>
+    result indented underneath; the TUI indents result rows by two spaces while the REPL uses
+    a tab.</li>
+<li><code>Wrote hello.py and ran it...</code> -- the assistant text of the first run.</li>
+<li><code>[bash] python3 hello.py</code> -- the second tool call of the run, rendered from
+    the same record stream.</li>
 <li><code>queued: what does hello.py print?</code> -- a prompt submitted while the first run
-    was still in flight. Typed-ahead prompts go into the queue instead of starting a second
-    <code>agentctl</code> process, so their output cannot interleave with the run in front of
-    them.</li>
+    was still in flight. Typed-ahead prompts are drawn on their own rows directly above the
+    input line instead of becoming transcript lines, so their output cannot interleave with
+    the run in front of them.</li>
 <li><code>&gt; what does hello.py print?</code> -- the same prompt dequeued: the TUI started
     <code>agentctl do --json --resume <var>SESSION</var></code> for it, so the model still has
     the file it wrote and its own answer in context.</li>
@@ -73,8 +87,10 @@ model and reads <code>queued 1</code> while a prompt is waiting.
 </ul>
 
 <p>
-Keys: <kbd>Enter</kbd> sends or queues, <kbd>C-c</kbd> interrupts the running turn or quits
-when idle, <kbd>C-d</kbd> quits, and <kbd>PgUp</kbd>/<kbd>PgDn</kbd> scroll the transcript.
+Keys: <kbd>Enter</kbd> sends or queues, <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts,
+<kbd>C-u</kbd> clears the input line or, when it is empty, drops the newest queued prompt,
+<kbd>C-c</kbd> interrupts the running turn or quits when idle, <kbd>C-d</kbd> quits when idle
+with an empty input line, and <kbd>PgUp</kbd>/<kbd>PgDn</kbd> scroll the transcript.
 The script and its notes are in
 <a href="https://github.com/phikal/agentd/blob/master/etc/tui/README.md">etc/tui/README.md</a>.
 </p>
