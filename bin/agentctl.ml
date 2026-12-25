@@ -676,23 +676,30 @@ let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection =
           state.selection <- { state.selection with model = Some model }
       | _ -> ());
       Sys.catch_break true;
+      (* Piped standard input is a batch of lines, not a terminal conversation: keep stdout
+         free of prompts and the closing newline. Escape sequences typed at a terminal (such
+         as arrow keys, which a plain line reader receives as raw bytes) are removed before
+         the line becomes a prompt. *)
+      let interactive_input = Unix.isatty Unix.stdin in
       let rec loop () =
-        print_string "> ";
-        flush stdout;
+        if interactive_input then begin
+          print_string "> ";
+          flush stdout
+        end;
         let line =
           try Some (input_line stdin)
           with
           | End_of_file -> None
           | Sys.Break ->
-              print_newline ();
+              if interactive_input then print_newline ();
               Some ""
         in
         match line with
         | None ->
-            print_newline ();
+            if interactive_input then print_newline ();
             0
         | Some line ->
-            let trimmed = String.trim line in
+            let trimmed = String.trim (Text.sanitize_terminal_text line) in
             if trimmed = "" then loop ()
             else
               match Repl.shell_escape trimmed with

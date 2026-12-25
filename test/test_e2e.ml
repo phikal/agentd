@@ -1297,6 +1297,27 @@ let test_e2e_continue () =
       check (option string) "promptless continuation answers" (Some "continued answer")
         (Jsonu.get_string "text" third_result))
 
+(* Piped REPL input produces no prompt text on stdout, and escape sequences in a line are
+   removed before the line becomes a prompt. *)
+let test_e2e_repl_piped_input () =
+  with_integration ~script_text:"text answer\nend-turn\n" "repl-piped" (fun t ->
+      let input = Filename.concat t.root "repl-input.txt" in
+      write_file input "hello\027[A world\n";
+      let result = agentctl ~stdin_path:input t [ "shell"; "--provider"; "mock" ] [] in
+      check int "shell exit 0" 0 (exit_code result);
+      check string "no prompt text on stdout" "answer\n" result.stdout;
+      with_env_var "XDG_STATE_HOME" t.state (fun () ->
+          match Session.newest ~cwd:t.proj with
+          | None -> fail "expected a session file"
+          | Some session ->
+              let user_texts =
+                List.filter_map
+                  (function Types.User { text; _ } -> Some text | _ -> None)
+                  session.Session.items
+              in
+              check (list string) "arrow key bytes are removed from the prompt"
+                [ "hello world" ] user_texts))
+
 let test_e2e_repl_shell_escapes () =
   with_integration ~script_text:"text first answer\nend-turn\ntext second answer\nend-turn\n"
     "repl-shell" (fun t ->
@@ -1429,6 +1450,7 @@ let tests =
     test_case "max_turns" `Quick test_e2e_max_turns;
     test_case "continue" `Quick test_e2e_continue;
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
+    test_case "repl piped input" `Quick test_e2e_repl_piped_input;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
     test_case "unsafe runtime directory" `Quick test_e2e_unsafe_runtime_dir;
     test_case "daemon idle timeout" `Quick test_e2e_daemon_idle_timeout;

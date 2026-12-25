@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `agentctl shell` prints its `> ` prompt only when standard input is a terminal, so piping
+  lines into it leaves stdout clean, and removes terminal control sequences from input lines
+  so stray arrow-key bytes can no longer become part of a prompt.
+
 - `--resume` no longer swallows a following prompt: `--resume=latest` resumes the newest session
   and sends the prompt, `-r=ID` is accepted as the short spelling of `--resume=ID`, and a bare
   `--resume`/`-r` lists sessions as documented.
