@@ -28,7 +28,10 @@ let rec mkdir_p path =
   else if Sys.file_exists path then ()
   else begin
     mkdir_p (Filename.dirname path);
-    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+    try
+      Unix.mkdir path 0o700;
+      Unix.chmod path 0o700
+    with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
   end
 
 let read_file path =
@@ -42,22 +45,51 @@ let read_file path =
 let read_file_opt path = try Some (read_file path) with Sys_error _ | Unix.Unix_error _ -> None
 
 let write_file path content =
-  let oc = open_out_bin path in
+  let fd, created =
+    try
+      (Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ] 0o600, true)
+    with Unix.Unix_error (Unix.EEXIST, _, _) ->
+      (Unix.openfile path [ Unix.O_WRONLY; Unix.O_TRUNC ] 0, false)
+  in
   Fun.protect
-    ~finally:(fun () -> close_out_noerr oc)
+    ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
     (fun () ->
+      if created then Unix.fchmod fd 0o600;
+      let oc = Unix.out_channel_of_descr fd in
+      set_binary_mode_out oc true;
       output_string oc content;
-      flush oc)
+      flush oc;
+      close_out oc)
 
 let write_file_atomic path content =
   let dir = Filename.dirname path in
   mkdir_p dir;
-  let tmp = Printf.sprintf "%s.tmp.%d" path (Unix.getpid ()) in
-  write_file tmp content;
-  (try Unix.rename tmp path
-   with e ->
-     (try Sys.remove tmp with _ -> ());
-     raise e)
+  let mode =
+    match Unix.stat path with
+    | stat -> stat.Unix.st_perm
+    | exception Unix.Unix_error _ -> 0o600
+  in
+  (* Exclusive creation avoids following a temporary-file symlink planted by another process. *)
+  let rec temporary attempt =
+    let tmp = Printf.sprintf "%s.tmp.%d.%s" path (Unix.getpid ()) (Ids.uuid ()) in
+    try
+      let fd = Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ] 0o600 in
+      Unix.fchmod fd mode;
+      (tmp, fd)
+    with Unix.Unix_error (Unix.EEXIST, _, _) when attempt < 100 -> temporary (attempt + 1)
+  in
+  let tmp, fd = temporary 0 in
+  Fun.protect
+    ~finally:(fun () ->
+      (try Unix.close fd with Unix.Unix_error _ -> ());
+      if Sys.file_exists tmp then try Sys.remove tmp with Sys_error _ -> ())
+    (fun () ->
+      let oc = Unix.out_channel_of_descr fd in
+      set_binary_mode_out oc true;
+      output_string oc content;
+      flush oc;
+      close_out oc;
+      Unix.rename tmp path)
 
 (* Resolve symlinks when possible, and normalize lexically otherwise. *)
 let canonical path =

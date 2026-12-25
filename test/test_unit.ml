@@ -130,8 +130,11 @@ let test_paths () =
         (String.length (Paths.slug_of_path ("/" ^ String.make 200 'a')) <= 70);
       check int "md5 hex is 32 chars" 32 (String.length (Paths.md5_hex "anything"));
       let dir = temp_dir "agentd-paths" in
+      let previous_umask = Unix.umask 0 in
       Fun.protect
-        ~finally:(fun () -> rm_rf dir)
+        ~finally:(fun () ->
+          ignore (Unix.umask previous_umask);
+          rm_rf dir)
         (fun () ->
           let path = Filename.concat dir "file.txt" in
           Paths.write_file path "one\ntwo";
@@ -144,7 +147,19 @@ let test_paths () =
           let nested = Filename.concat dir "a/b/c.txt" in
           Paths.write_file_atomic nested "deep";
           check (option string) "atomic write creates parent directories" (Some "deep")
-            (Paths.read_file_opt nested)))
+            (Paths.read_file_opt nested);
+          let private_file = Filename.concat dir "private" in
+          Paths.write_file private_file "secret";
+          check int "new files ignore a permissive umask" 0o600
+            (Unix.stat private_file).st_perm;
+          Unix.chmod path 0o755;
+          Paths.write_file_atomic path "preserve\n";
+          check int "atomic edits preserve executable files" 0o755 (Unix.stat path).st_perm;
+          let planted = Printf.sprintf "%s.tmp.%d" path (Unix.getpid ()) in
+          Paths.write_file planted "planted";
+          Paths.write_file_atomic path "safe\n";
+          check string "old predictable temporary names are untouched" "planted"
+            (Option.value (Paths.read_file_opt planted) ~default:"")))
 
 let test_text () =
   check bool "contains" true (Text.contains ~needle:"bc" "abcd");
@@ -507,6 +522,9 @@ let test_session () =
               { Selection.provider = Some "mock"; model = Some "mock"; effort = None }
           in
           let path, header = Session.create ~cwd ~selection in
+          check int "session files are private" 0o600 (Unix.stat path).st_perm;
+          check int "session directories are private" 0o700
+            (Unix.stat (Filename.dirname path)).st_perm;
           Session.append_record path (Session.Item (Types.user_text "hello"));
           Session.append_record path
             (Session.Item

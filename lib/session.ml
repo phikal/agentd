@@ -151,17 +151,22 @@ let ends_with_newline path =
 
 let append_line path json =
   let line = Jsonu.to_string json ^ "\n" in
-  let oc = open_out_gen [ Open_append; Open_creat; Open_binary ] 0o600 path in
+  let fd = Unix.openfile path [ Unix.O_WRONLY; Unix.O_APPEND; Unix.O_CREAT ] 0o600 in
   Fun.protect
-    ~finally:(fun () -> close_out_noerr oc)
+    ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
     (fun () ->
+      Unix.fchmod fd 0o600;
+      let oc = Unix.out_channel_of_descr fd in
+      set_binary_mode_out oc true;
       if not (ends_with_newline path) then output_char oc '\n';
       output_string oc line;
-      flush oc)
+      flush oc;
+      close_out oc)
 
 let create ~cwd ~selection =
   let dir = Paths.sessions_dir ~cwd in
   Paths.mkdir_p dir;
+  (try Unix.chmod dir 0o700 with Unix.Unix_error _ -> ());
   let retained = Config.int (Config.load ()) "session_retention_days" in
   if retained > 0 then Paths.prune_old_files ~days:retained dir;
   let id = new_id () in
