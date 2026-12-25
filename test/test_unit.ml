@@ -1007,6 +1007,41 @@ let test_git_author_env () =
                 [ ("GIT_AUTHOR_NAME", "bot"); ("GIT_AUTHOR_EMAIL", "bot@example.com") ]
                 (Tools.git_author_env ~model:"deepseek-flash" cfg))))
 
+(* The default prompt tells the model to commit often and name both the model and the user,
+   and the Environment section carries the identities it needs to do so. *)
+let test_prompt_commit_guidance () =
+  with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
+      let cwd = temp_dir "agentd-prompt-proj" in
+      Fun.protect
+        ~finally:(fun () -> rm_rf cwd)
+        (fun () ->
+          List.iter
+            (fun d -> Unix.mkdir (Filename.concat cwd d) 0o755)
+            [ ".git"; ".git/objects"; ".git/refs" ];
+          write_file (Filename.concat cwd ".git/HEAD") "ref: refs/heads/main\n";
+          write_file (Filename.concat cwd ".git/config")
+            "[user]\n\tname = Repo User\n\temail = repo@example.com\n";
+          with_env_var "HOME" dir (fun () ->
+              with_env_var "AGENTD_NO_AGENTS_MD" "1" (fun () ->
+                  with_env_var "AGENTD_NO_SKILLS" "1" (fun () ->
+                      let cfg = Config.load () in
+                      check bool "default prompt asks for frequent commits" true
+                        (contains_substring ~sub:"Commit aggressively"
+                           Prompt.default_system_prompt
+                        && contains_substring ~sub:"Co-authored-by"
+                             Prompt.default_system_prompt);
+                      let prompt =
+                        Option.value
+                          (Prompt.build ~cfg ~cwd ~model:"deepseek-flash" ())
+                          ~default:""
+                      in
+                      check bool "commit author is the model" true
+                        (contains_substring ~sub:"deepseek-flash <deepseek-flash@localhost>"
+                           prompt);
+                      check bool "co-author trailer names the user" true
+                        (contains_substring
+                           ~sub:"Co-authored-by: Repo User <repo@example.com>" prompt))))))
+
 let test_provider_json () =
   let request : Llm.request =
     {
@@ -1144,6 +1179,7 @@ let tests =
     test_case "record rendering" `Quick test_render;
     test_case "run journals" `Quick test_runs;
     test_case "git author env" `Quick test_git_author_env;
+    test_case "prompt commit guidance" `Quick test_prompt_commit_guidance;
     test_case "provider request json" `Quick test_provider_json;
     test_case "model inference" `Quick test_model_inference;
     test_case "hook discovery" `Quick test_hooks_discovery;

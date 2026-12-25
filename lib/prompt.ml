@@ -36,8 +36,11 @@ let default_system_prompt =
    abstractions the change doesn't need. Use clear names and structure to show what the code \
    does; use comments for rationale or constraints a reader couldn't otherwise infer.\n\
    \n\
-   Preserve the user's existing work. Don't commit, change branches, rewrite history, or push \
-   unless asked.\n\
+   Preserve the user's existing work. Commit aggressively: land each small, focused change as \
+   its own commit with a good message saying what changed and why, rather than batching work \
+   up. Commits you create through bash are authored as you (the model); credit the user as \
+   co-author by ending every commit message with the Co-authored-by trailer shown in the \
+   Environment section. Don't change branches, rewrite history, or push unless asked.\n\
    \n\
    In reviews, lead with findings, most important first, without recapping or praising the \
    change. Put minor points last. If you found no issues, say so briefly."
@@ -76,10 +79,38 @@ let append_section buf heading body =
     Buffer.add_string buf ("# " ^ heading ^ "\n\n" ^ body)
   end
 
-let git_identity cfg =
-  let name = String.trim (Config.string cfg "git.author_name") in
-  let email = String.trim (Config.string cfg "git.author_email") in
-  if name = "" || email = "" then None else Some (Printf.sprintf "%s <%s>" name email)
+(* The user's own Git identity from Git configuration, shown to the model so commits the agent
+   makes credit the user as co-author. [git -C] reads the repository's configuration first and
+   the user's global configuration after it, which works outside a repository too. *)
+let git_user_identity ~cwd =
+  try
+    let ic =
+      Unix.open_process_args_in "git"
+        [| "git"; "-C"; cwd; "config"; "--get-regexp"; "^user\\.(name|email)$" |]
+    in
+    let name = ref None in
+    let email = ref None in
+    (try
+       while true do
+         let line = input_line ic in
+         match String.index_opt line ' ' with
+         | None -> ()
+         | Some i ->
+             let key = String.sub line 0 i in
+             let value = String.trim (String.sub line (i + 1) (String.length line - i - 1)) in
+             if value <> "" then
+               match key with
+               | "user.name" -> name := Some value
+               | "user.email" -> email := Some value
+               | _ -> ()
+       done
+     with End_of_file -> ());
+    ignore (Unix.close_process_in ic);
+    match (!name, !email) with
+    | Some n, Some e -> Some (Printf.sprintf "%s <%s>" n e)
+    | None, Some e -> Some (Printf.sprintf "%s <%s>" e e)
+    | _, None -> None
+  with _ -> None
 
 let environment_section ~cwd ~model ~shell ~cfg =
   let buf = Buffer.create 512 in
@@ -94,9 +125,16 @@ let environment_section ~cwd ~model ~shell ~cfg =
   (match git_root cwd with
    | Some root ->
        line "Git repository root" (Paths.display_path root);
-       (match git_identity cfg with
-        | Some author ->
-            line "Git commit author" (author ^ " (committer from Git config)")
+       (match model with
+        | Some m -> (
+            match Config.git_commit_author ~model:m cfg with
+            | Some (name, email) ->
+                line "Git commit author"
+                  (Printf.sprintf "%s <%s> (committer from Git config)" name email)
+            | None -> ())
+        | None -> ());
+       (match git_user_identity ~cwd with
+        | Some user -> line "Git co-author trailer" ("Co-authored-by: " ^ user)
         | None -> ())
    | None -> Buffer.add_string buf "- Git repository: no\n");
   let available = List.filter (fun (name, _) -> Paths.which name <> None) command_probes in

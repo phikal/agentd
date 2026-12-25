@@ -500,18 +500,9 @@ let wait_with_cancel ~ctx ~deadline task =
    committer stays the repository's configured Git user because only GIT_AUTHOR_* is
    overridden. [git.author_name] and [git.author_email] override the author when set. *)
 let git_author_env ~model cfg =
-  let name =
-    match String.trim (Config.string cfg "git.author_name") with
-    | "" -> String.trim model
-    | name -> name
-  in
-  let email =
-    match String.trim (Config.string cfg "git.author_email") with
-    | "" -> if name = "" then "" else name ^ "@localhost"
-    | email -> email
-  in
-  if name = "" || email = "" then []
-  else [ ("GIT_AUTHOR_NAME", name); ("GIT_AUTHOR_EMAIL", email) ]
+  match Config.git_commit_author ~model cfg with
+  | Some (name, email) -> [ ("GIT_AUTHOR_NAME", name); ("GIT_AUTHOR_EMAIL", email) ]
+  | None -> []
 
 let bash_tool ctx args =
   match parse_args args with
