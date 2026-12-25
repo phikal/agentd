@@ -433,7 +433,9 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
       1
   | Ok run ->
       let run_id = Option.value (Jsonu.get_string "run_id" run) ~default:"" in
-      let after = Option.value (Jsonu.get_int "last_seq" run) ~default:0 in
+      (* Replay the whole journal, including the session header, so attaching to a run that has
+         already produced output does not silently skip it. *)
+      let after = 0 in
       let mode = output_mode opts in
       let render, flush_line = stream_renderer ~verbose:opts.verbose () in
       let on_event event =
@@ -463,7 +465,8 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
           prerr_plain_line ("agentctl: " ^ message);
           1
       | Ok result ->
-          report_run_result ~mode ~verbose:true ~streamed:true ~was_interrupted ~run_id result
+          report_run_result ~mode ~verbose:opts.verbose ~streamed:true ~was_interrupted ~run_id
+            result
 
 (* ---- Interactive REPL ---- *)
 

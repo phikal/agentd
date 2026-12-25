@@ -650,18 +650,20 @@ let test_e2e_attach_follow () =
       in
       check (option string) "attach outcome" (Some "complete")
         (Option.bind result_record (fun j -> Jsonu.get_string "outcome" j));
-      (* Output produced before attaching is not replayed. *)
-      check bool "no backlog on attach" false
+      (* Attaching replays the journal from the beginning, header included. *)
+      check bool "attach replays the backlog" true
         (List.exists (fun j -> Jsonu.get_string "kind" j = Some "user") records);
+      check bool "attach replays the session header" true
+        (List.exists (fun j -> Jsonu.get_string "type" j = Some "session") records);
       let run_id =
         Option.get
           (Option.bind result_record (fun j -> Jsonu.get_string "run_id" j))
       in
-      (* A finished run can still be attached to by ID: it reports the result only. *)
+      (* A finished run can still be attached to by ID and replays its journal too. *)
       let replay = agentctl t [ "attach"; "--json"; run_id ] [] in
       check int "attach to finished run exit 0" 0 (exit_code replay);
       let replayed = json_lines replay.stdout in
-      check bool "a finished run does not replay its journal" false
+      check bool "a finished run replays its journal" true
         (List.exists (fun j -> Jsonu.get_string "kind" j = Some "user") replayed);
       check bool "the finished run still reports its result" true
         (List.exists (fun j -> Jsonu.get_string "type" j = Some "result") replayed));

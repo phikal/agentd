@@ -259,7 +259,8 @@ In
 mode, the closing result record includes the
 .Sy run_id ,
 so a finished or detached run can be revisited with
-.Cm agentctl attach Ar id .
+.Cm agentctl attach Ar id ;
+attaching replays the run's journal from the beginning.
 .Sh COMMANDS
 .Bl -tag -width Ds
 .It Cm shell
@@ -276,8 +277,15 @@ Options may be placed before or after
 .Cm do .
 .It Cm attach Op Ar id
 Follow a run already executing in the daemon instead of starting a new one.
-With an id, attach to that run; without one, attach to the newest running run
-for this directory, or to a queued run when nothing is executing.
+With an id, attach to that run, including a finished one; without one, attach
+to the newest running run for this directory, or to a queued run when nothing
+is executing.
+The run's journal is replayed from the beginning, so output produced before
+attaching is not lost; in
+.Fl -json
+and
+.Fl -sexp
+mode the session header is replayed first.
 .It Cm list
 List running daemons and their sockets.
 .It Cm status Op Ar directory
