@@ -330,11 +330,17 @@ let emit_event_record ~mode ~cwd event =
     true
   end
 
-let run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
+let run_once ~on_interrupt ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
   let mode = output_mode opts in
   let run_id = Ids.uuid () in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id:!session ~continue:opts.continue
+  in
+  let render, flush_line =
+    if opts.todo && mode = Plain then
+      let render, flush_line = stream_renderer ~verbose:opts.verbose () in
+      (Some render, flush_line)
+    else (None, fun () -> ())
   in
   let on_event event =
     (* [retry] and [queued] are progress notices on stderr in every output mode; the record
@@ -346,21 +352,28 @@ let run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
         if not (emit_event_record ~mode ~cwd event) then
           match Jsonu.get_string "kind" event with
           | Some "started" when opts.verbose -> print_banner event
-          | _ -> ()
+          | Some _ -> Option.iter (fun render -> render event) render
+          | None -> ()
   in
   let result, was_interrupted =
     Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
         Client.follow_run ~env ~cwd ~run_id ~on_event ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
+  flush_line ();
   match result with
   | Error message ->
       prerr_endline ("agentctl: " ^ message);
       1
   | Ok result ->
       session := Jsonu.get_string "session_id" result;
-      report_run_result ~mode ~verbose:opts.verbose ~streamed:false ~was_interrupted ~run_id
-        result
+      let outcome = Jsonu.get_string "outcome" result in
+      let code =
+        report_run_result ~mode ~verbose:opts.verbose
+          ~streamed:(opts.todo && mode = Plain) ~was_interrupted ~run_id result
+      in
+      if was_interrupted && outcome = Some "interrupted" then on_interrupt ();
+      code
 
 (* ---- Attaching to a run in the daemon ---- *)
 
@@ -887,17 +900,43 @@ let do_main opts rest =
           | _ -> selection
         in
         let session = ref resume_id in
-        let submit prompt =
+        let run_prompt ?on_interrupt prompt =
           match
             Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-                run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt)
+                run_once
+                  ~on_interrupt:(Option.value on_interrupt ~default:(fun () -> ()))
+                  ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt)
           with
           | Ok code -> code
           | Error e ->
               prerr_endline ("agentctl: " ^ e);
               1
         in
-        if opts.todo then Todo.run ~cwd ~submit
+        let submit prompt = run_prompt prompt in
+        let rec submit_todo prompt =
+          let interrupted = ref false in
+          let code =
+            run_prompt ~on_interrupt:(fun () -> interrupted := true) prompt
+          in
+          if not !interrupted then code
+          else begin
+            prerr_endline
+              "agentctl: --todo: interrupted; enter a correction, press Enter to retry the \
+               TODO prompt, or Ctrl-C again to stop.";
+            prerr_string "> ";
+            flush stderr;
+            Sys.catch_break true;
+            let line =
+              Fun.protect ~finally:(fun () -> Sys.catch_break false) (fun () ->
+                  try Some (input_line stdin) with End_of_file | Sys.Break -> None)
+            in
+            match line with
+            | Some line when String.trim line <> "" -> submit_todo (String.trim line)
+            | Some _ -> submit_todo prompt
+            | None -> 130
+          end
+        in
+        if opts.todo then Todo.run ~cwd ~submit:submit_todo
         else
           let stdin_text = if Unix.isatty Unix.stdin then "" else read_all_stdin () in
           match (String.trim args_text, String.trim stdin_text) with
@@ -1097,7 +1136,10 @@ let prompt_args_term =
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
 let todo_term =
-  let doc = "Process TODO files and comments without reading stdin. Rescan after each run." in
+  let doc =
+    "Process TODO files and comments with live output. Ctrl-C pauses for a correction; rescan \
+     after each run."
+  in
   Arg.(value & flag & info [ "todo" ] ~doc)
 
 let make_opts todo json sexp verbose new_daemon continue resume provider model effort prompt_args =

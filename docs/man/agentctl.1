@@ -173,6 +173,10 @@ In Git, scan tracked and non-ignored untracked files.
 Skip symlinks, binary files and files larger than 4 MiB.
 After each successful run, submit new or changed notes in the same session
 until no new work remains. Unchanged notes are not retried.
+Tool calls and assistant output are shown as they arrive.
+Press Ctrl-C to interrupt the current run and pause for a correction.
+Enter a correction to continue in the same session, press Enter to retry
+the TODO prompt, or press Ctrl-C again to stop; end-of-file also stops.
 Use only in trusted trees: the agent can edit files, run commands and
 commit changes without confirmation.
 .It Fl -new

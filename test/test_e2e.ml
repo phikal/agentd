@@ -297,7 +297,49 @@ end-turn
       write_file (Filename.concat t.proj "todo") "first task";
       let result = agentctl t [ "--todo"; "--provider"; "mock" ] [] in
       check int "todo exits" 0 (exit_code result);
-      check string "rescans and skips unchanged notes" "first\nsecond" (String.trim result.stdout))
+      check string "shows tool progress and rescans unchanged notes"
+        "[write] later.ml\n\tcreated later.ml (1 line, 21 bytes)\nfirst\nsecond"
+        (String.trim result.stdout))
+
+let test_e2e_todo_interrupt () =
+  let script =
+    "text partial work\ndelay 8000\nend-turn\n\
+     tool write {\"path\":\"corrected.txt\",\"content\":\"corrected\"}\nend-turn\n\
+     text corrected answer\nend-turn\n"
+  in
+  with_integration ~script_text:script "todo-interrupt" (fun t ->
+      write_file (Filename.concat t.proj "todo") "first task";
+      let correction = Filename.concat t.root "correction.txt" in
+      write_file correction "write corrected.txt instead\n";
+      let io_dir = temp_dir "agentd-todo-int-io" in
+      let out_path = Filename.concat io_dir "stdout" in
+      let err_path = Filename.concat io_dir "stderr" in
+      let pid =
+        spawn_proc ~prog:t.agentctl ~stdin_path:correction
+          ~args:[ "--todo"; "--provider"; "mock" ]
+          ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
+      in
+      Unix.sleepf 0.8;
+      Unix.kill pid Sys.sigint;
+      let result = read_proc_result io_dir pid 10. in
+      check int "correction finishes TODO mode" 0 (exit_code result);
+      check bool "interrupted output remains visible" true
+        (contains_substring ~sub:"partial work" result.stdout);
+      check bool "correction output remains visible" true
+        (contains_substring ~sub:"corrected answer" result.stdout);
+      check bool "asks for a correction" true
+        (contains_substring ~sub:"enter a correction" result.stderr);
+      check bool "writes the corrected file" true
+        (Sys.file_exists (Filename.concat t.proj "corrected.txt"));
+      with_env_var "XDG_STATE_HOME" t.state (fun () ->
+          let loaded = Option.get (Session.newest ~cwd:t.proj) in
+          let user_texts =
+            List.filter_map
+              (function Types.User { text; origin = None } -> Some text | _ -> None)
+              loaded.items
+          in
+          check bool "correction is saved in the same session" true
+            (List.exists (fun text -> text = "write corrected.txt instead") user_texts)))
 
 let test_e2e_tools () =
   let script =
@@ -1157,6 +1199,7 @@ let test_e2e_daemon_idle_timeout () =
 let tests =
   [
     test_case "todo rescans" `Quick test_e2e_todo;
+    test_case "todo interrupt correction" `Slow test_e2e_todo_interrupt;
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "sexp records" `Quick test_e2e_sexp;
     test_case "emacs front end" `Quick test_e2e_emacs_front_end;
