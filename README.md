@@ -18,9 +18,9 @@ python3 -m http.server -d website/www 8000
 ```
 
 The rendered `www/man/*.1.html` pages are generated and not committed (they are ignored by
-git); `www/man/index.html` is hand-written. `.github/workflows/pages.yml` fetches `docs/man/`
-from `master`, renders the manual pages into a staging directory, and deploys the site on
-every push to `website` (or when dispatched by hand).
+git). `.github/workflows/pages.yml` fetches `docs/man/` from `master`, renders the manual
+pages into a staging directory, and deploys the site on every push to `website` (or when
+dispatched by hand).
 
 The manual pages are the documentation as well as the installed reference: install,
 providers, sessions, tools, hooks, the sandbox, daemons, scripting, and the file and
@@ -42,7 +42,7 @@ macros (`Fl`, `Cm`, `Ev`, `Pa`, `Ar`, `Op`, `Sy`, `Xr`, `Sx`) and never with fon
 Each page repeats its place in the site in `<head>` as `<link>` navigation relations --
 `rel="home"` everywhere but the home page, `rel="up"` and `rel="prev"`/`rel="next"` on the
 demo transcripts (the demo index links to the first one with `rel="next"`), and
-`rel="home"`/`rel="up"` on the generated manual pages.
+`rel="home"` on the generated manual pages.
 
 The prose pages are hand-written HTML5 with no stylesheet and no build step. Add prose to the
 manual pages in `docs/man/` rather than duplicating their content in `www/`; the demo pages
