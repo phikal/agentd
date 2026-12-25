@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- The command line now matches the manual's contract: `-h` is accepted as short help,
+  command-line usage errors (including unknown options) exit 2 instead of cmdliner's
+  internal 124, `--json` and `--sexp` together are rejected as mutually exclusive, and the
+  manual notes the `--` separator for prompts that begin with a dash.
+
 - `agentctl --todo` reports on standard error when it has no pending notes and starts
   watching the directory, and its error messages use the operating system's text rather
   than `Failure("...")` wrappers.
