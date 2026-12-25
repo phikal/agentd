@@ -55,7 +55,7 @@ let json_doc =
    'list', 'status', 'runs', 'stop', and 'kill', write one JSON object per line."
 
 let verbose_doc =
-  "Show the diagnostics that are not part of the assistant's response on standard error."
+  "Show the provider and model on separate lines, along with other diagnostics, on standard error."
 
 let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
 let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)

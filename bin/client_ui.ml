@@ -163,21 +163,18 @@ let result_record ~run_id (result : Jsonu.t) =
       Jsonu.field "run_id" (`String run_id);
     ]
 
-let print_banner started =
-  let provider = Option.value (Jsonu.get_string "provider" started) ~default:"none" in
-  let model = Option.value (Jsonu.get_string "model" started) ~default:"none" in
-  let effort = Jsonu.get_string "effort" started in
-  let auto = Option.value (Jsonu.get_bool "auto_selected" started) ~default:false in
-  let resumed = Option.value (Jsonu.get_bool "resumed" started) ~default:false in
-  let buf = Buffer.create 64 in
-  Buffer.add_string buf (Printf.sprintf "%s%s | %s" error_prefix provider model);
-  (match effort with Some e -> Buffer.add_string buf (" | " ^ e) | None -> ());
-  if auto then Buffer.add_string buf " (auto-selected)";
-  if resumed then Buffer.add_string buf " (resumed)";
-  prerr_plain_line (Buffer.contents buf);
-  match Jsonu.get_string "session_id" started with
-  | Some id -> prerr_plain_line ("session " ^ id)
-  | None -> ()
+let print_selection selection =
+  let field key label =
+    Option.iter (fun value -> prerr_plain_line (label ^ ": " ^ value))
+      (Jsonu.get_string key selection)
+  in
+  field "provider" "provider";
+  field "model" "model";
+  field "effort" "effort";
+  if Jsonu.get_bool "auto_selected" selection = Some true then
+    prerr_plain_line "auto-selected: yes";
+  if Jsonu.get_bool "resumed" selection = Some true then prerr_plain_line "resumed: yes";
+  field "session_id" "session"
 
 let print_stats (result : Jsonu.t) =
   let usage =
@@ -385,7 +382,7 @@ let run_once ~on_interrupt ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opt
     | _ -> ());
     if not (emit_event_record ~mode ~cwd event) then
       match Jsonu.get_string "kind" event with
-      | Some "started" when opts.verbose -> print_banner event
+      | Some "started" when opts.verbose -> print_selection event
       | Some _ -> Option.iter (fun render -> render event) render
       | None -> ()
   in
@@ -460,7 +457,7 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
       let on_event event =
         if not (emit_event_record ~mode ~cwd event) then
           match Jsonu.get_string "kind" event with
-          | Some "started" -> print_banner event
+          | Some "started" -> print_selection event
           | Some _ -> render event
           | None -> ()
       in
@@ -694,6 +691,7 @@ let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credentials =
       prerr_plain_line (error_prefix ^ message);
       1
   | Ok resolved ->
+      if opts.verbose then print_selection resolved;
       state.session_id <- Jsonu.get_string "session_id" resolved;
       (match Jsonu.get_string "model" resolved with
       | Some model when model <> "" ->
