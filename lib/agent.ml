@@ -91,10 +91,10 @@ type resolution = {
   auto_selected : bool;
 }
 
-(* Fully resolve provider and model for a request, running model inference when needed. Shared
-   by the run loop and the [resolve] protocol method so clients can fail before a prompt. *)
-let resolve ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
-    ~resume_id ~continue_session ~inherited_session_id =
+(* Cheap local half of [resolve]: load the session, layer the selection, and check the
+   provider. No network access. *)
+let resolve_cheap ~(cfg : Config.t) ~(requested : Selection.t) ~cwd ~resume_id ~continue_session
+    ~inherited_session_id =
   match
     match (resume_id, continue_session, inherited_session_id) with
     | Some id, _, _ -> load_existing ~cwd ~resume_id:(Some id) ~continue_session
@@ -110,20 +110,31 @@ let resolve ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(request
       let selection = Selection.resolve ~cfg ~session:session_selection ~requested in
       (match Selection.resolve_provider ~cfg selection with
       | Error message -> Error message
-      | Ok resolved -> (
-          let def = resolved.Selection.provider_def in
-          match Provider.resolve_model ~preflight ~env ~cfg ~def resolved.Selection.model with
-          | Error message -> Error message
-          | Ok model ->
-              Ok
-                {
-                  existing;
-                  selection;
-                  provider_def = def;
-                  model;
-                  effort = resolved.Selection.effort;
-                  auto_selected = selection.Selection.provider = None;
-                }))
+      | Ok resolved ->
+          Ok
+            {
+              existing;
+              selection;
+              provider_def = resolved.Selection.provider_def;
+              model = Option.value resolved.Selection.model ~default:"";
+              effort = resolved.Selection.effort;
+              auto_selected = selection.Selection.provider = None;
+            })
+
+(* Fully resolve provider and model for a request, running model inference when needed. Shared
+   by the run loop and the [resolve] protocol method so clients can fail before a prompt. *)
+let resolve ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
+    ~resume_id ~continue_session ~inherited_session_id =
+  match
+    resolve_cheap ~cfg ~requested ~cwd ~resume_id ~continue_session ~inherited_session_id
+  with
+  | Error message -> Error message
+  | Ok resolved -> (
+      let def = resolved.provider_def in
+      let requested_model = if resolved.model = "" then None else Some resolved.model in
+      match Provider.resolve_model ~preflight ~env ~cfg ~def requested_model with
+      | Error message -> Error message
+      | Ok model -> Ok { resolved with model })
 
 let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.registry)
     (req : run_request) : result =

@@ -1404,6 +1404,32 @@ let test_model_inference () =
     (List.assoc_opt "authorization" (Provider.discovery_headers ~cfg openai_def))
 
 
+(* The client preflight must stay offline: it checks the session and provider but never asks
+   /models. An unreachable base URL with an unset model proves no network call happens. *)
+let test_resolve_cheap () =
+  with_isolated_xdg (fun ~dir ~config ~state:_ ->
+      write_file (Filename.concat config "agentd/config.sh")
+        "export AGENTD_PROVIDERS_CFGPROV_BASE_URL=http://127.0.0.1:1/v1\n";
+      let cfg = Config.load () in
+      let requested = Selection.normalize { Selection.provider = Some "cfgprov"; model = None; effort = None } in
+      (match
+         Agent.resolve_cheap ~cfg ~requested ~cwd:dir ~resume_id:None ~continue_session:false
+           ~inherited_session_id:None
+       with
+      | Error e -> fail ("expected the offline preflight to succeed: " ^ e)
+      | Ok resolved ->
+          check string "offline preflight keeps the provider" "cfgprov"
+            resolved.Agent.provider_def.Config.id;
+          check string "offline preflight leaves model inference to the daemon" ""
+            resolved.model);
+      let unknown = Selection.normalize { Selection.provider = Some "nope"; model = None; effort = None } in
+      match
+        Agent.resolve_cheap ~cfg ~requested:unknown ~cwd:dir ~resume_id:None ~continue_session:false
+          ~inherited_session_id:None
+      with
+      | Ok _ -> fail "an unknown provider must not pass the offline preflight"
+      | Error message -> check string "offline preflight reports unknown provider" "unknown provider nope" message)
+
 (* The --sexp stream: one keyword plist per line, JSON null and false as nil, true as t,
    strings quoted with the escapes an s-expression reader understands, floats with a decimal
    point. *)
@@ -1464,6 +1490,7 @@ let tests =
     test_case "prompt commit guidance" `Quick test_prompt_commit_guidance;
     test_case "provider request json" `Quick test_provider_json;
     test_case "model inference" `Quick test_model_inference;
+    test_case "offline preflight resolution" `Quick test_resolve_cheap;
   ]
 
 let () =
