@@ -82,23 +82,28 @@ See <a href="man/agentd.1.html#Providers">agentd(1)</a> for endpoint settings.
 </tbody>
 </table>
 
-<h2>A session</h2>
+<h2>A fictional example</h2>
 <p>
-In this example, Bash reads the key without displaying it or putting it in shell history.
-The first prompt starts a session in the current directory. The next uses <code>-c</code>
-to continue it.
+The transcript below is entirely fictional: it illustrates the shape of a one-shot run and
+an interactive REPL session, rather than a recording you can reproduce.
 </p>
-<pre><samp>$ </samp><kbd>export AGENTD_PROVIDER=openai AGENTD_MODEL=<var>gpt-4.1</var></kbd>
-<samp>$ </samp><kbd>read -rs -p 'OpenAI API key: ' OPENAI_API_KEY; printf '\n'</kbd>
-<samp>OpenAI API key: </samp>
-<samp>$ </samp><kbd>export OPENAI_API_KEY</kbd>
-<samp>$ </samp><kbd>agentctl do "Add a square function to geometry.py and test it"</kbd>
-<samp>Added square() to geometry.py. The test passed: square(7) returned 49.</samp>
-<samp>$ </samp><kbd>agentctl do -c "What about negative numbers?"</kbd>
-<samp>square(-7) also returned 49. I added that case to the test.</samp></pre>
+<pre><samp>$ </samp><kbd>agentctl do "Draft a haiku about rain"</kbd>
+<samp>Rain on the window,</samp>
+<samp>silver threads drift down softly;</samp>
+<samp>soft drops fall below.</samp>
+<samp>$ </samp><kbd>agentctl</kbd>
+<samp>&gt; </samp><kbd>Write a haiku about snow.</kbd>
+<samp>Snow on the pine boughs,</samp>
+<samp>the world holds its breath in white</samp>
+<samp>silence under the pines.</samp>
+<samp>&gt; </samp><kbd>What about moonlight?</kbd>
+<samp>Moonlight on the lake,</samp>
+<samp>a silver path across the water;</samp>
+<samp>night cradles the shore.</samp>
+<samp>&gt; </samp><kbd>/quit</kbd>
+</pre>
 <p>
-Run <code>agentctl</code> without arguments for an interactive session, or see the
-<a href="demos/">recorded demos</a> for more examples.
+For actual commands and captured sessions, see the <a href="demos/">recorded demos</a>.
 </p>
 
 <h2>How it is put together</h2>
