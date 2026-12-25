@@ -1256,10 +1256,14 @@ let test_prompt_commit_guidance () =
               with_env_var "AGENTD_NO_AGENTS_MD" "1" (fun () ->
                   with_env_var "AGENTD_NO_SKILLS" "1" (fun () ->
                       let cfg = Config.load () in
-                      check bool "default prompt asks for frequent commits" true
-                        (contains_substring ~sub:"commit each small feature or fix separately"
+                      check bool "default prompt requires eager commits" true
+                        (contains_substring ~sub:"always commit eagerly"
                            Prompt.default_system_prompt
-                        && contains_substring ~sub:"complementing the session output log"
+                        && contains_substring ~sub:"as soon as a small, self-contained change is ready"
+                             Prompt.default_system_prompt
+                        && contains_substring ~sub:"rather than waiting for the whole task to finish"
+                             Prompt.default_system_prompt
+                        && contains_substring ~sub:"follow progress alongside the session output log"
                              Prompt.default_system_prompt
                         && contains_substring ~sub:"Co-authored-by"
                              Prompt.default_system_prompt);
