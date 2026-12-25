@@ -24,6 +24,21 @@ import time
 RESULT_LINES = 8
 
 
+def sibling_binary(name, next_to):
+    """Return the binary called name next to next_to, or None.
+
+    A built or installed agentd-do sits in the same directory as agentctl, so the front end
+    finds it without a PATH entry. The .exe suffix matches the dune build tree.
+    """
+    directory = os.path.dirname(next_to)
+    if not directory:
+        return None
+    for candidate in (os.path.join(directory, name), os.path.join(directory, name + ".exe")):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
 class App:
     def __init__(self, agentd_do, agentctl, cwd):
         self.agentd_do = agentd_do
@@ -581,11 +596,13 @@ def main():
               "opens a\nmodel picker for the current provider (or /model ID selects one; "
               "/model auto\ninfers a model from /models).")
         return 0
-    app = App(
-        os.environ.get("AGENTD_TUI_AGENTD_DO", "agentd-do"),
-        os.environ.get("AGENTD_TUI_AGENTCTL", "agentctl"),
-        os.getcwd(),
+    agentd_do = os.environ.get("AGENTD_TUI_AGENTD_DO", "agentd-do")
+    agentctl = (
+        os.environ.get("AGENTD_TUI_AGENTCTL")
+        or sibling_binary("agentctl", agentd_do)
+        or "agentctl"
     )
+    app = App(agentd_do, agentctl, os.getcwd())
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("agentd-tui: a terminal is required", file=sys.stderr)
         return 1
