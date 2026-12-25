@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Error messages for missing input now suggest the command to try: a missing prompt points at
+  `agentctl do` and `agentctl shell`, an unconfigured provider names the key variables and
+  `AGENTD_PROVIDER`, a missing session points at `agentctl sessions`, and
+  `agentctl attach` with no active run points at `agentctl runs`.
+
 - `agentctl todo` and `agentctl continue` are now subcommands instead of the
   `--todo` and `-c`/`--continue` options, which were behavioral switches rather than
   flags: `agentctl todo [OPTIONS]` processes TODO notes and watches for changes, and
