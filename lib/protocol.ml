@@ -96,15 +96,19 @@ let send conn json =
       with Eio.Io _ | End_of_file | Sys_error _ | Unix.Unix_error _ | Failure _ -> ())
 
 (* Reading returns [None] for a closed or broken connection so callers can distinguish a
-   detached client or daemon from a protocol error. *)
+   detached client or daemon from a protocol error. Cancellation is passed through: a fiber that
+   is being torn down (a switch closing, a timeout firing) must not swallow it. *)
 let rec recv conn : Jsonu.t option =
   match Eio.Buf_read.line conn.reader with
   | line -> (
       if String.trim line = "" then recv conn
       else match Jsonu.parse_opt line with Some json -> Some json | None -> recv conn)
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception End_of_file -> None
   | exception Eio.Io _ -> None
   | exception Unix.Unix_error _ -> None
+  (* A line over the buffer limit, or any other read failure, makes the connection unusable. *)
+  | exception _ -> None
 
 let request ?id ~method_name ~params () =
   Jsonu.obj
