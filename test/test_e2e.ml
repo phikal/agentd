@@ -823,6 +823,30 @@ let test_e2e_resume () =
           in
           check (list string) "both user prompts" [ "one"; "two" ] user_texts))
 
+let test_e2e_parent_daemon () =
+  with_integration
+    ~script_text:"text parent one\nend-turn\ntext parent two\nend-turn\n" "parent-daemon"
+    (fun t ->
+      let nested = Filename.concat t.proj "nested" in
+      Unix.mkdir nested 0o755;
+      write_file (Filename.concat t.root ".git") "";
+      write_file (Filename.concat nested ".git") "";
+      let run cwd args = run_proc ~prog:t.agentctl ~args ~env:(env_of t []) ~cwd () in
+      let started = run t.root [ "do"; "--provider"; "mock"; "first" ] in
+      check int "parent daemon starts" 0 (exit_code started);
+      let follow_up = run nested [ "do"; "--provider"; "mock"; "second" ] in
+      check int "nested prompt exits" 0 (exit_code follow_up);
+      check string "nested prompt answers" "parent one\n" follow_up.stdout;
+      let listed = run nested [ "list" ] in
+      let daemon_lines =
+        String.split_on_char '\n' (String.trim listed.stdout)
+        |> List.filter (fun line -> line <> "")
+      in
+      check int "no nested daemon is created" 1 (List.length daemon_lines);
+      let status = run nested [ "status"; nested ] in
+      check bool "status names the parent root" true
+        (contains_substring ~sub:("root: " ^ Paths.canonical t.root) status.stdout))
+
 let test_e2e_cross_daemon () =
   let root = temp_dir "agentd-int-cross" in
   let home = Filename.concat root "home" in
@@ -1315,6 +1339,7 @@ let tests =
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
     test_case "unsafe runtime directory" `Quick test_e2e_unsafe_runtime_dir;
     test_case "daemon idle timeout" `Quick test_e2e_daemon_idle_timeout;
+    test_case "parent daemon" `Quick test_e2e_parent_daemon;
     test_case "cross daemon" `Quick test_e2e_cross_daemon;
     test_case "stale daemon" `Quick test_e2e_stale_daemon;
     test_case "newer daemon" `Quick test_e2e_newer_daemon;
