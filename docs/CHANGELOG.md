@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The sandbox now applies to `write` and `edit` calls forwarded to another daemon.
+
 - `agentctl --todo` processes TODO files and comments without prompting and rescans
   after each successful run for new notes, including repeated comments in one file.
 

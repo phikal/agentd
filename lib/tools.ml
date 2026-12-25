@@ -252,11 +252,12 @@ let write_tool ctx args =
       | Error e, _ | _, Error e -> e
       | Ok raw_path, Ok content -> (
           let path = Paths.resolve ~cwd:ctx.cwd raw_path in
-          match ctx.remote ~path ~tool:"write" ~args with
-          | Some output -> output
+          (* Check before forwarding: the owning daemon only confines writes to its own root. *)
+          match sandbox_write_denied ctx "write" path with
+          | Some denied -> denied
           | None -> (
-              match sandbox_write_denied ctx "write" path with
-              | Some denied -> denied
+              match ctx.remote ~path ~tool:"write" ~args with
+              | Some output -> output
               | None -> (
               let existed = Sys.file_exists path in
               let old = if existed then Option.value (Paths.read_file_opt path) ~default:"" else "" in
@@ -402,11 +403,12 @@ let edit_tool ctx args =
       | Error e, _ | _, Error e -> e
       | Ok raw_path, Ok edits -> (
           let path = Paths.resolve ~cwd:ctx.cwd raw_path in
-          match ctx.remote ~path ~tool:"edit" ~args with
-          | Some output -> output
+          (* Check before forwarding: the owning daemon only confines writes to its own root. *)
+          match sandbox_write_denied ctx "edit" path with
+          | Some denied -> denied
           | None -> (
-              match sandbox_write_denied ctx "edit" path with
-              | Some denied -> denied
+              match ctx.remote ~path ~tool:"edit" ~args with
+              | Some output -> output
               | None -> (
               match Paths.read_file_opt path with
               | None -> Printf.sprintf "edit: %s: cannot read file" (display_tool_path ctx path)
