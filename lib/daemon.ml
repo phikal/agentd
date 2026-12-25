@@ -98,9 +98,13 @@ let run_summary_json (summary : Runs.summary) =
 
 (* ---- Daemon-to-daemon communication ---- *)
 
-let call_remote ~(env : Eio_unix.Stdenv.base) ~socket ~method_name ~params =
+(* Send one request to the daemon at [socket] and return its result. A peer that is alive but
+   silent must not block the calling daemon, so the exchange is bounded by [timeout]. *)
+let call_remote ?(timeout = 5.0) ~(env : Eio_unix.Stdenv.base) ~socket ~method_name ~params () =
   Eio.Switch.run @@ fun sw ->
+  let clock = Eio.Stdenv.clock env in
   try
+    Eio.Time.with_timeout_exn clock timeout @@ fun () ->
     let flow = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Unix socket) in
     Protocol.with_connection (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t) (fun remote ->
         Protocol.send remote (Protocol.request ~id:1 ~method_name ~params ());
@@ -119,10 +123,12 @@ let call_remote ~(env : Eio_unix.Stdenv.base) ~socket ~method_name ~params =
                 | None -> read ())
         in
         read ())
-  with Eio.Io _ | Unix.Unix_error _ | End_of_file -> Error "daemon unreachable"
+  with
+  | Eio.Time.Timeout -> Error (Printf.sprintf "agentd did not answer within %.0fs" timeout)
+  | Eio.Io _ | Unix.Unix_error _ | End_of_file -> Error "daemon unreachable"
 
 let notify_daemon ~(env : Eio_unix.Stdenv.base) ~socket ~method_name ~params =
-  match call_remote ~env ~socket ~method_name ~params with _ -> ()
+  match call_remote ~env ~socket ~method_name ~params () with _ -> ()
 
 let forward_tool (st : state) ~path ~tool ~args =
   match Registry.owner_of path with
@@ -135,7 +141,7 @@ let forward_tool (st : state) ~path ~tool ~args =
       in
       let params = Jsonu.obj [ Jsonu.field "tool" (`String tool); Jsonu.field "args" (`String args') ] in
       (match
-         call_remote ~env:st.env ~socket:owner.socket ~method_name:"tool" ~params
+         call_remote ~env:st.env ~socket:owner.socket ~method_name:"tool" ~params ()
        with
       | Ok result -> (
           match Jsonu.get_string "output" result with

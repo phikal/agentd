@@ -54,7 +54,7 @@ let prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id ~continue =
 
 (* Ask the daemon to resolve the provider and model for [selection], including model inference,
    so one-shot runs and the REPL can fail before taking a prompt. *)
-let resolve_selection conn ~cwd ~selection ~resume_id ~continue =
+let resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue =
   let params =
     Jsonu.obj
       ([ Jsonu.field "cwd" (`String cwd) ]
@@ -62,7 +62,7 @@ let resolve_selection conn ~cwd ~selection ~resume_id ~continue =
       @ [ Jsonu.field "continue" (`Bool continue) ]
       @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
   in
-  Client.call conn ~method_name:"resolve" ~params
+  Client.call ~env conn ~method_name:"resolve" ~params
 
 (* --json turns stdout into a live JSONL stream framed by two records: this leading
    type=session record (session header fields without timestamp; id omitted when recording is
@@ -308,9 +308,9 @@ let run_once ~env ~sw ~conn ~daemon ~cwd ~opts ~selection ~prompt =
 
 (* ---- Attaching to a run in the daemon ---- *)
 
-let runs_for_cwd conn ~cwd =
+let runs_for_cwd ~env conn ~cwd =
   match
-    Client.call conn ~method_name:"runs"
+    Client.call ~env conn ~method_name:"runs"
       ~params:(Jsonu.obj [ Jsonu.field "cwd" (`String cwd) ])
   with
   | Error e -> Error e
@@ -318,8 +318,8 @@ let runs_for_cwd conn ~cwd =
 
 (* Resolve the run to attach to: the requested id, or the newest running run for this
    directory, falling back to a queued run when nothing is executing. *)
-let resolve_attach_run conn ~cwd requested =
-  match runs_for_cwd conn ~cwd with
+let resolve_attach_run ~env conn ~cwd requested =
+  match runs_for_cwd ~env conn ~cwd with
   | Error e -> Error e
   | Ok runs -> (
       let in_state state (run : Jsonu.t) = Jsonu.get_string "state" run = Some state in
@@ -339,7 +339,7 @@ let resolve_attach_run conn ~cwd requested =
               | None -> Error "no active run for this directory")))
 
 let run_attach ~env ~sw ~conn ~daemon ~cwd ~attach ~(opts : opts) =
-  match resolve_attach_run conn ~cwd attach with
+  match resolve_attach_run ~env conn ~cwd attach with
   | Error message ->
       prerr_endline ("agentctl: " ^ message);
       1
@@ -398,9 +398,9 @@ type repl_state = {
   mutable pending_context : Repl.shell_run list;
 }
 
-let list_sessions conn ~cwd =
+let list_sessions ~env conn ~cwd =
   match
-    Client.call conn ~method_name:"sessions"
+    Client.call ~env conn ~method_name:"sessions"
       ~params:(Jsonu.obj [ Jsonu.field "cwd" (`String cwd) ])
   with
   | Error e -> Error e
@@ -581,7 +581,7 @@ let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
   in
   (match (opts.resume, opts.continue) with
   | Some id, _ when id <> "latest" -> (
-      match list_sessions conn ~cwd with
+      match list_sessions ~env conn ~cwd with
       | Error _ -> ()
       | Ok sessions -> (
           match
@@ -597,7 +597,7 @@ let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
               state.selection <- session_selection session
           | None -> prerr_endline ("no session matching " ^ id)))
   | _, true -> (
-      match list_sessions conn ~cwd with
+      match list_sessions ~env conn ~cwd with
       | Error _ -> ()
       | Ok (session :: _) ->
           state.session_id <- Jsonu.get_string "id" session;
@@ -605,7 +605,7 @@ let repl ~env ~sw ~conn ~daemon ~cwd ~(opts : opts) ~selection =
       | Ok [] -> ())
   | _ -> ());
   match
-    resolve_selection conn ~cwd ~selection:state.selection ~resume_id:state.session_id
+    resolve_selection ~env conn ~cwd ~selection:state.selection ~resume_id:state.session_id
       ~continue:false
   with
   | Error message ->
@@ -684,7 +684,7 @@ let status_command rest =
             Protocol.with_connection
               (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t)
               (fun conn ->
-                match Client.call conn ~method_name:"status" ~params:(Jsonu.obj []) with
+                match Client.call ~env conn ~method_name:"status" ~params:(Jsonu.obj []) with
                 | Error e ->
                     Printf.eprintf "agentctl: %s\n%!" e;
                     1
@@ -737,7 +737,7 @@ let start_command rest =
           0
       | None ->
           let root = match Prompt.git_root dir with Some r -> r | None -> dir in
-          Client.spawn_daemon ~env ~root;
+          let spawned = Client.spawn_daemon ~env ~root in
           let clock = Eio.Stdenv.clock env in
           let rec wait n =
             if n <= 0 then None
@@ -752,9 +752,14 @@ let start_command rest =
           | Some d ->
               print_daemon_info d;
               0
-          | None ->
-              Printf.eprintf "agentctl: daemon did not start for %s\n%!" root;
-              1))
+          | None -> (
+              match spawned with
+              | Error message ->
+                  Printf.eprintf "agentctl: %s\n%!" message;
+                  1
+              | Ok () ->
+                  Printf.eprintf "agentctl: daemon did not start for %s\n%!" root;
+                  1)))
   | _ ->
       prerr_endline "usage: agentctl start [DIR]";
       2
@@ -800,7 +805,7 @@ let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
 let list_sessions_exit ~new_daemon ~env ~cwd =
   let result =
     Eio.Switch.run @@ fun _sw ->
-    Client.with_daemon ~new_daemon ~env ~cwd (fun conn _daemon -> list_sessions conn ~cwd)
+    Client.with_daemon ~new_daemon ~env ~cwd (fun conn _daemon -> list_sessions ~env conn ~cwd)
   in
   match result with
   | Ok (Ok sessions) ->
@@ -845,7 +850,7 @@ let do_main opts rest =
     let resolved =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
-            resolve_selection conn ~cwd ~selection ~resume_id ~continue:opts.continue)
+            resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue:opts.continue)
       with
       | Error e -> Error e
       | Ok result -> result
