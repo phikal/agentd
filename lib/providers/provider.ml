@@ -73,6 +73,8 @@ let discovery_headers ~(cfg : Config.t) (def : Config.provider_def) =
       (match Config.api_key cfg def with Some key -> [ ("authorization", "Bearer " ^ key) ] | None -> [])
 
 let list_models ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def) =
+  if def.kind = Config.Mock then Ok [ Option.value def.default_model ~default:"mock" ]
+  else
   match
     Http_client.get_json ~env ~url:(models_url def) ~headers:(discovery_headers ~cfg def @ def.headers)
       ~timeout_s:5.0
