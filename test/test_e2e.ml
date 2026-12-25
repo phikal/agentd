@@ -161,7 +161,7 @@ for answer in ("first", "second", "recalled"):
 order = text.find("first answer") < text.find("second answer") < text.find("recalled answer")
 print("order=%s" % order)
 print("queued-two=%s" % ("queued: two" in text))
-print("dropped=%s" % ("dropped: dropped-prompt" in text))
+print("dropped-notice=%s" % ("dropped:" in text))
 |};
           let result =
             run_proc ~timeout:40. ~prog:python ~args:[ harness; tui; t.agentctl; t.proj ]
@@ -175,7 +175,8 @@ print("dropped=%s" % ("dropped: dropped-prompt" in text))
             (has "first-answer=True" && has "second-answer=True" && has "recalled-answer=True");
           check bool "answers arrive in the order they were typed" true (has "order=True");
           check bool "prompts were queued, not interleaved" true (has "queued-two=True");
-          check bool "C-u dropped the queued prompt" true (has "dropped=True");
+          check bool "dropping a queued prompt adds no transcript line" true
+            (has "dropped-notice=False");
           check bool "the dropped prompt consumed no script turn" false
             (contains_substring ~sub:"mock script exhausted" out);
           let rec sessions path =

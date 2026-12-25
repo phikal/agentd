@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A small terminal front end for agentd.
 
-Runs `agentctl do --json` in the current directory and draws the record stream
-in a transcript pane above an input line. Prompts typed while the agent is
-working are queued and sent, one at a time, when the run before them finishes,
-each resuming the same session. Plain curses and the standard library only.
+For each prompt it starts two `agentctl` processes: `agentctl do --json` submits
+the prompt (and its own output is discarded), while `agentctl attach --json`
+streams the run's journal into a transcript pane above the input line. The
+run id is found through `agentctl runs --json`. Prompts typed while a run is
+working are queued and shown above the prompt, then sent one at a time when the
+run before them finishes, each resuming the same session. Plain curses and the
+standard library only.
 """
 
 import curses
@@ -33,20 +36,56 @@ class App:
         self.history = []  # submitted prompts, oldest first
         self.history_pos = None  # index while browsing history; None when editing fresh
         self.queue = []
-        self.proc = None
+        self.input_proc = None  # `agentctl do --json`: submits the prompt
+        self.output_proc = None  # `agentctl attach --json`: streams the run's records
+        self.command_active = False
+        self.input_finished = False
+        self.output_finished = False
+        self.run_found = False
+        self.attach_started = False
         self.scroll = 0
         self.inbox = queue.Queue()
 
     # ---- running agentctl ----
 
+    def list_runs(self):
+        try:
+            result = subprocess.run(
+                [self.agentctl, "runs", "--json"],
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        runs = []
+        for line in result.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                runs.append(json.loads(line))
+            except ValueError:
+                pass
+        return runs
+
     def start(self, prompt):
         self.lines.append(("user", "> " + prompt))
+        known = {run.get("run_id") for run in self.list_runs()}
         command = [self.agentctl, "do", "--json"]
         if self.session:
             command += ["--resume", self.session]
         command += ["--", prompt]
+        self.command_active = True
+        self.input_finished = False
+        self.output_finished = False
+        self.run_found = False
+        self.attach_started = False
         try:
-            self.proc = subprocess.Popen(
+            proc = subprocess.Popen(
                 command,
                 cwd=self.cwd,
                 stdin=subprocess.DEVNULL,
@@ -56,12 +95,47 @@ class App:
                 bufsize=1,
             )
         except OSError as error:
-            self.fail(str(error))
+            self.lines.append(("error", str(error)))
+            self.fail_command()
             return
-        threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
-        threading.Thread(target=self.read_errors, args=(self.proc,), daemon=True).start()
+        self.input_proc = proc
+        # The prompt submitter's own record stream is not rendered; a second
+        # `agentctl attach --json` process will list the run's output below.
+        threading.Thread(target=self.discard, args=(proc,), daemon=True).start()
+        threading.Thread(target=self.read_errors, args=(proc,), daemon=True).start()
+        threading.Thread(target=self.wait_input, args=(proc,), daemon=True).start()
+        threading.Thread(target=self.find_run, args=(proc, known), daemon=True).start()
 
-    def read(self, proc):
+    def start_output(self, run_id):
+        self.attach_started = True
+        command = [self.agentctl, "attach", "--json", run_id]
+        try:
+            proc = subprocess.Popen(
+                command,
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+        except OSError as error:
+            self.lines.append(("error", str(error)))
+            self.output_finished = True
+            return
+        self.output_proc = proc
+        threading.Thread(target=self.read_records, args=(proc,), daemon=True).start()
+        threading.Thread(target=self.read_errors, args=(proc,), daemon=True).start()
+        threading.Thread(target=self.wait_output, args=(proc,), daemon=True).start()
+
+    def discard(self, proc):
+        try:
+            for _ in proc.stdout:
+                pass
+        except (OSError, ValueError):
+            pass
+
+    def read_records(self, proc):
         for line in proc.stdout:
             line = line.strip()
             if not line:
@@ -70,21 +144,61 @@ class App:
                 self.inbox.put(("record", json.loads(line)))
             except ValueError:
                 self.inbox.put(("notice", line))
-        proc.wait()
-        self.inbox.put(("done", proc.returncode))
 
     def read_errors(self, proc):
-        for line in proc.stderr:
-            if line.strip():
-                self.inbox.put(("notice", line.rstrip()))
+        try:
+            for line in proc.stderr:
+                if line.strip():
+                    self.inbox.put(("notice", line.rstrip()))
+        except (OSError, ValueError):
+            pass
 
-    def fail(self, message):
-        self.lines.append(("error", message))
-        self.inbox.put(("done", 1))
+    def wait_input(self, proc):
+        proc.wait()
+        self.inbox.put(("input-done", proc.returncode))
+
+    def wait_output(self, proc):
+        proc.wait()
+        self.inbox.put(("output-done", proc.returncode))
+
+    def find_run(self, proc, known):
+        # Wait for the prompt submitter to create a run in the daemon, then
+        # take its id from `agentctl runs --json` so a separate `agentctl
+        # attach --json` can list its output. One last lookup after the
+        # submitter exits catches a run that finished almost immediately.
+        while proc.poll() is None:
+            for run in self.list_runs():
+                run_id = run.get("run_id")
+                if run_id and run_id not in known:
+                    self.inbox.put(("run", run_id))
+                    return
+            time.sleep(0.05)
+        for run in self.list_runs():
+            run_id = run.get("run_id")
+            if run_id and run_id not in known:
+                self.inbox.put(("run", run_id))
+                return
+        self.inbox.put(("run", None))
 
     @property
     def busy(self):
-        return self.proc is not None
+        return self.command_active
+
+    def maybe_finish(self):
+        if not self.command_active or not self.run_found:
+            return
+        if not self.input_finished:
+            return
+        if self.attach_started and not self.output_finished:
+            return
+        self.command_active = False
+        if self.queue:
+            self.start(self.queue.pop(0))
+
+    def fail_command(self):
+        self.command_active = False
+        if self.queue:
+            self.start(self.queue.pop(0))
 
     # ---- applying what the run reported ----
 
@@ -98,10 +212,19 @@ class App:
                 self.record(value)
             elif kind == "notice":
                 self.lines.append(("notice", value))
-            elif kind == "done":
-                self.proc = None
-                if self.queue:
-                    self.start(self.queue.pop(0))
+            elif kind == "input-done":
+                self.input_proc = None
+                self.input_finished = True
+                self.maybe_finish()
+            elif kind == "output-done":
+                self.output_proc = None
+                self.output_finished = True
+                self.maybe_finish()
+            elif kind == "run":
+                self.run_found = True
+                if value:
+                    self.start_output(value)
+                self.maybe_finish()
 
     def record(self, record):
         kind = record.get("kind")
@@ -161,15 +284,13 @@ class App:
         self.scroll = 0
         if self.busy or self.queue:
             self.queue.append(prompt)
-            self.lines.append(("notice", "queued: " + prompt))
         else:
             self.start(prompt)
 
     def drop_queued(self):
         if not self.queue:
             return False
-        dropped = self.queue.pop()
-        self.lines.append(("notice", "dropped: " + dropped))
+        self.queue.pop()
         return True
 
     def recall(self, step):
@@ -192,9 +313,12 @@ class App:
         self.prompt = self.history[self.history_pos]
 
     def interrupt(self):
-        if self.proc is not None:
+        # Cancelling either the submitter or the attached stream cancels the
+        # same run in the daemon; signal the submitter when it is present.
+        proc = self.input_proc if self.input_proc is not None else self.output_proc
+        if proc is not None:
             try:
-                self.proc.send_signal(signal.SIGINT)
+                proc.send_signal(signal.SIGINT)
             except OSError:
                 pass
 
@@ -213,9 +337,21 @@ class App:
                 rows.append(raw)
         return rows
 
+    def queue_lines(self, height):
+        # The pending prompts are drawn at the bottom of the screen, directly
+        # above the input line, leaving one row for the transcript and one for
+        # the prompt and status bar.
+        visible = self.queue[: max(0, height - 3)]
+        lines = ["  queued: " + prompt.replace("\n", " ") for prompt in visible]
+        if len(self.queue) > len(visible):
+            hidden = len(self.queue) - len(visible)
+            lines[-1] = lines[-1] + "  (+%d more)" % hidden if lines else ""
+        return lines
+
     def draw(self, screen, attrs):
         height, width = screen.getmaxyx()
-        body_height = max(1, height - 2)
+        pending = self.queue_lines(height)
+        body_height = max(1, height - 2 - len(pending))
         visual = []
         for tag, text in self.lines:
             for row in self.wrap(text, max(1, width - 1)):
@@ -226,6 +362,9 @@ class App:
         screen.erase()
         for row, (tag, text) in enumerate(visual[start:end]):
             screen.addnstr(row, 0, text, width - 1, attrs[tag])
+        queue_top = height - 2 - len(pending)
+        for offset, text in enumerate(pending):
+            screen.addnstr(queue_top + offset, 0, text, width - 1, attrs["queue"])
         prompt = "> " + self.prompt
         screen.addnstr(height - 2, 0, prompt[-max(1, width - 1):], width - 1)
         left = " %s | %s | %s" % (self.provider or "-", self.model or "-",
@@ -249,6 +388,7 @@ class App:
             "output": curses.A_NORMAL,
             "notice": curses.A_DIM,
             "error": curses.A_BOLD | curses.A_UNDERLINE,
+            "queue": curses.A_DIM,
             "status": curses.A_NORMAL,
         }
         try:
@@ -292,12 +432,18 @@ class App:
                 elif 32 <= key < 127:
                     self.prompt += chr(key)
         finally:
-            if self.proc is not None:
-                self.interrupt()
-                try:
-                    self.proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    self.proc.kill()
+            for proc in (self.input_proc, self.output_proc):
+                if proc is not None:
+                    try:
+                        proc.send_signal(signal.SIGINT)
+                    except OSError:
+                        pass
+            for proc in (self.input_proc, self.output_proc):
+                if proc is not None:
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
 
 
 def main():
