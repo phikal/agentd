@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `agentctl do` without a prompt or standard input now continues the newest session for the
+  current directory instead of reporting a missing prompt.
+
 - `agentctl --todo` no longer starts a replacement daemon after its initial daemon has exited.
   If the daemon disappears while TODO mode is running, the client reports the loss instead of
   silently starting another one; reconnecting an interrupted run follows the same rule.
