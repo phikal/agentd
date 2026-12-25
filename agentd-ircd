@@ -1,24 +1,39 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""A small IRC server for the agentd IRC example.
+"""A localhost IRC server whose channels are agentd sessions.
 
-It intentionally implements only the commands needed by a local demo: registration,
-channels, private messages, invites, capability negotiation, and typing tags. It binds
-to loopback by default and has no authentication unless AGENTD_IRCD_PASSWORD is set.
+Any IRC client can connect to 127.0.0.1:6667 and join a channel.  The server
+runs ``agentctl do --json`` for each channel, resuming its saved session on
+subsequent messages.  Provider and model selection are left to agentctl, so its
+environment variables, provider configuration, and config.sh work unchanged.
 """
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
 import os
+import queue
+import re
+import shlex
+import signal
 import socketserver
+import subprocess
 import sys
 import threading
 
 
 SERVER_NAME = "localhost"
+DEFAULT_PORT = 6667
+MAX_LINE = 400
+
+
+def log(message):
+    print(f"agentd-ircd: {message}", file=sys.stderr, flush=True)
 
 
 def casemap(name):
-    """Use the RFC 1459 case folding for channel and nickname comparisons."""
+    """Use RFC 1459 case folding for channel and nickname comparisons."""
     return name.lower().translate(str.maketrans("[]\\^", "{}|~"))
 
 
@@ -49,6 +64,152 @@ def tag_text(tags):
     return "@" + ";".join(f"{key}={value}" for key, value in tags.items()) + " "
 
 
+def setting(name, default=None):
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return default
+    return value.strip()
+
+
+def int_setting(name, default):
+    raw = setting(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer, got {raw!r}")
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return value
+
+
+def valid_token(value, label):
+    if not value or any(c.isspace() or c in "\x00\r\n:," for c in value):
+        raise ValueError(f"{label} must be a nonempty IRC token without whitespace or punctuation")
+    return value
+
+
+class Config:
+    def __init__(self):
+        self.nick = valid_token(setting("AGENTD_IRC_NICK", "agentd"), "AGENTD_IRC_NICK")
+        self.directory = os.path.abspath(
+            os.path.expanduser(setting("AGENTD_IRC_DIR", "~/agentd-irc"))
+        )
+        allow = setting("AGENTD_IRC_ALLOW", "*")
+        self.allow = [p.strip() for p in allow.split(",") if p.strip()] or ["*"]
+        self.agentctl = setting("AGENTD_IRC_AGENTCTL", "agentctl")
+        self.timeout = int_setting("AGENTD_IRC_TIMEOUT", 120)
+        state_home = setting("XDG_STATE_HOME", os.path.expanduser("~/.local/state"))
+        self.state_file = os.path.abspath(
+            os.path.expanduser(
+                setting(
+                    "AGENTD_IRC_STATE_FILE",
+                    os.path.join(state_home, "agentd", "irc", "sessions.json"),
+                )
+            )
+        )
+
+    def allowed(self, nick):
+        nick = casemap(nick)
+        if "*" in self.allow:
+            return True
+        for pattern in self.allow:
+            pattern = casemap(pattern)
+            if (
+                pattern == nick
+                or (pattern.startswith("*.") and nick.endswith(pattern[1:]))
+                or (pattern.endswith("*") and nick.startswith(pattern[:-1]))
+            ):
+                return True
+        return False
+
+
+class State:
+    """Persistent conversation-to-session mappings, including their workspaces."""
+
+    def __init__(self, path):
+        self.path = path
+        self.conversations = {}
+        self.lock = threading.Lock()
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+            conversations = data.get("conversations") or {}
+            if isinstance(conversations, dict):
+                self.conversations = conversations
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as err:
+            log(f"ignoring unreadable state file {path}: {err}")
+
+    def get(self, key):
+        with self.lock:
+            value = self.conversations.get(key) or {}
+            return dict(value) if isinstance(value, dict) else {}
+
+    def put(self, key, session_id, directory):
+        with self.lock:
+            self.conversations[key] = {"session": session_id, "directory": directory}
+            self.save()
+
+    def save(self):
+        directory = os.path.dirname(self.path)
+        if directory:
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+        temporary = self.path + f".tmp.{os.getpid()}"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump({"conversations": self.conversations}, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(temporary, self.path)
+
+
+def workspace_key(channel=None, sender=None):
+    if channel:
+        return "channel:" + casemap(channel)
+    return "private:" + casemap(sender)
+
+
+def workspace_directory(root, key):
+    readable = re.sub(r"[^A-Za-z0-9_.-]+", "-", key).strip("-") or "conversation"
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    return os.path.join(root, readable + "-" + digest)
+
+
+def sender_nick(prefix):
+    if not prefix:
+        return ""
+    return prefix.split("!", 1)[0]
+
+
+def safe_text(text, limit=MAX_LINE):
+    """Keep model output on one IRC line and prevent CTCP/command injection."""
+    text = re.sub(r"[\x00-\x1f\x7f]", " ", text or "")
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:limit]
+
+
+def action_text(text):
+    return "\x01ACTION " + safe_text(text) + "\x01"
+
+
+def ctcp_action(text):
+    match = re.fullmatch(r"\x01ACTION(?: (.*))?\x01", text or "", re.DOTALL)
+    return match.group(1) if match else None
+
+
+def build_prompt(channel, sender, directory, text):
+    location = f"IRC channel {channel}" if channel else f"IRC private conversation with {sender}"
+    return (
+        f"{location}\n"
+        f"From: {sender}\n"
+        f"Project directory: {directory}\n\n"
+        f"{text}\n\n"
+        "Answer the IRC user in plain text. Your final answer is sent verbatim to the channel "
+        "or private conversation; do not add markdown formatting or a preamble.\n"
+    )
+
+
 class Client:
     def __init__(self, handler):
         self.handler = handler
@@ -58,6 +219,8 @@ class Client:
         self.cap_negotiating = False
         self.channels = set()
         self.caps = set()
+        self.away = None
+        self.quit_reason = None
         self.write_lock = threading.Lock()
 
     @property
@@ -76,34 +239,70 @@ class IrcServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address, handler, password=None):
+    def __init__(self, address, handler, cfg=None, state=None):
         super().__init__(address, handler)
-        self.password = password
+        self.cfg = cfg or Config()
+        self.state = state or State(self.cfg.state_file)
+        self.bot_nick = self.cfg.nick
+        self.bot_prefix = f"{self.bot_nick}!agentd@localhost"
         self.clients = set()
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.channel_names = {}
+        self.bot_channels = set()
+        self.workers = {}
+        self.worker_lock = threading.Lock()
+        self.processes = set()
+        self.process_lock = threading.Lock()
+        self.stopping = threading.Event()
 
     def add(self, client):
         with self.lock:
             self.clients.add(client)
 
+    @staticmethod
+    def channel_set(client):
+        return {casemap(channel) for channel in client.channels}
+
     def remove(self, client):
         with self.lock:
             self.clients.discard(client)
-            clients = list(self.clients)
-        for other in clients:
-            for channel in client.channels:
-                if channel in other.channels:
-                    other.send(f":{client.prefix} QUIT :Client disconnected")
+            others = list(self.clients)
+            channels = self.channel_set(client)
+        for other in others:
+            with self.lock:
+                shared = bool(channels.intersection(self.channel_set(other)))
+            if shared:
+                try:
+                    other.send(f":{client.prefix} QUIT :{client.quit_reason or 'Client disconnected'}")
+                except (OSError, ValueError):
+                    pass
+        for channel in channels:
+            if not self.members(channel):
+                with self.lock:
+                    self.bot_channels.discard(channel)
 
-    def find(self, nick):
+    def find(self, nick, registered_only=True):
         wanted = casemap(nick)
         with self.lock:
-            return next((c for c in self.clients if c.nick and casemap(c.nick) == wanted), None)
+            return next(
+                (
+                    client
+                    for client in self.clients
+                    if client.nick
+                    and casemap(client.nick) == wanted
+                    and (client.registered or not registered_only)
+                ),
+                None,
+            )
 
     def members(self, channel):
         wanted = casemap(channel)
         with self.lock:
-            return [c for c in self.clients if any(casemap(c) == wanted for c in c.channels)]
+            return [
+                client
+                for client in self.clients
+                if client.registered and wanted in self.channel_set(client)
+            ]
 
     def broadcast(self, channel, line, exclude=None):
         for client in self.members(channel):
@@ -113,23 +312,335 @@ class IrcServer(socketserver.ThreadingTCPServer):
                 except (OSError, ValueError):
                     pass
 
+    def note_channel(self, channel):
+        with self.lock:
+            self.channel_names.setdefault(casemap(channel), channel)
+
+    def known_channels(self):
+        with self.lock:
+            return list(self.channel_names.values())
+
+    def ensure_bot(self, channel):
+        """Make the responding identity visible without a second IRC connection."""
+        wanted = casemap(channel)
+        with self.lock:
+            if wanted in self.bot_channels:
+                return
+            self.bot_channels.add(wanted)
+            recipients = self.members(channel)
+        for client in recipients:
+            try:
+                client.send(f":{self.bot_prefix} JOIN :{channel}")
+            except (OSError, ValueError):
+                pass
+
     def register(self, client):
         if client.registered or client.cap_negotiating or not client.nick or not client.user:
             return
         client.registered = True
         nick = client.nick
-        client.send(f":{SERVER_NAME} 001 {nick} :Welcome to the local IRC demo, {nick}")
+        client.send(f":{SERVER_NAME} 001 {nick} :Welcome to agentd IRC, {nick}")
         client.send(f":{SERVER_NAME} 002 {nick} :Your host is {SERVER_NAME}")
         client.send(f":{SERVER_NAME} 003 {nick} :This server was created just now")
         client.send(f":{SERVER_NAME} 004 {nick} {SERVER_NAME} agentd-ircd 1.0")
-        client.send(f":{SERVER_NAME} 375 {nick} :- {SERVER_NAME} Message of the day -")
-        client.send(f":{SERVER_NAME} 372 {nick} :- Local agentd IRC demo")
-        client.send(f":{SERVER_NAME} 376 {nick} :End of /MOTD command")
+        client.send(
+            f":{SERVER_NAME} 005 {nick} CHANTYPES=#& MAXLENGTH=512 :are supported by this server"
+        )
+        self.motd(client)
 
     def names(self, client, channel):
         nicks = [c.nick for c in self.members(channel) if c.nick]
+        with self.lock:
+            if casemap(channel) in self.bot_channels:
+                nicks.insert(0, self.bot_nick)
         client.send(f":{SERVER_NAME} 353 {client.nick} = {channel} :{' '.join(nicks)}")
         client.send(f":{SERVER_NAME} 366 {client.nick} {channel} :End of /NAMES list")
+
+    def motd(self, client):
+        client.send(f":{SERVER_NAME} 375 {client.nick} :- {SERVER_NAME} Message of the day -")
+        client.send(f":{SERVER_NAME} 372 {client.nick} :- Local agentd IRC server")
+        client.send(f":{SERVER_NAME} 376 {client.nick} :End of /MOTD command")
+
+    def join(self, client, channels):
+        for channel in channels.split(","):
+            if not channel or channel[0] not in ("#", "&"):
+                continue
+            wanted = casemap(channel)
+            with self.lock:
+                if wanted in self.channel_set(client):
+                    continue
+                client.channels.add(channel)
+            self.note_channel(channel)
+            self.broadcast(channel, f":{client.prefix} JOIN :{channel}")
+            self.ensure_bot(channel)
+            self.names(client, channel)
+
+    def part(self, client, channels, reason=None):
+        for channel in channels.split(","):
+            wanted = casemap(channel)
+            actual = next((item for item in client.channels if casemap(item) == wanted), None)
+            if actual is None:
+                continue
+            reason = reason or client.nick
+            self.broadcast(actual, f":{client.prefix} PART {actual} :{reason}")
+            with self.lock:
+                client.channels.discard(actual)
+            if not self.members(actual):
+                with self.lock:
+                    self.bot_channels.discard(wanted)
+
+    def message(self, client, command, tags, params):
+        if command == "TAGMSG":
+            if not params:
+                return
+            target = params[0]
+            text = None
+        else:
+            if len(params) < 2:
+                return
+            target, text = params[0], params[1]
+        line = f"{tag_text(tags)}:{client.prefix} {command} {target}"
+        if text is not None:
+            line += f" :{text}"
+        sender = sender_nick(client.prefix)
+        if target.startswith(("#", "&")):
+            self.broadcast(target, line, exclude=client)
+            if command == "PRIVMSG" and self.cfg.allowed(sender):
+                action = ctcp_action(text)
+                self.enqueue(channel=target, sender=sender, text=action if action is not None else text)
+            return
+        if casemap(target) == casemap(self.bot_nick):
+            if command == "PRIVMSG" and self.cfg.allowed(sender):
+                action = ctcp_action(text)
+                self.enqueue(channel=None, sender=sender, text=action if action is not None else text)
+            return
+        recipient = self.find(target)
+        if recipient is not None:
+            try:
+                recipient.send(line)
+            except (OSError, ValueError):
+                pass
+
+    def invite(self, client, params):
+        if len(params) < 2:
+            return
+        invitee, channel = params[0], params[1]
+        recipient = self.find(invitee)
+        if recipient is not None:
+            try:
+                recipient.send(f":{client.prefix} INVITE {invitee} :{channel}")
+            except (OSError, ValueError):
+                pass
+
+    def away(self, client, params):
+        client.away = params[0] if params else None
+        with self.lock:
+            others = list(self.clients)
+            channels = self.channel_set(client)
+        suffix = f" :{client.away}" if client.away is not None else ""
+        for other in others:
+            if other is client:
+                continue
+            with self.lock:
+                shared = bool(channels.intersection(self.channel_set(other)))
+            if shared:
+                try:
+                    other.send(f":{client.prefix} AWAY{suffix}")
+                except (OSError, ValueError):
+                    pass
+
+    def who_line(self, client, person, channel):
+        if person == self.bot_nick:
+            user = "agentd"
+            status = "H"
+        else:
+            user = person.user or "unknown"
+            status = "G" if person.away is not None else "H"
+            nick = person.nick
+        if person == self.bot_nick:
+            nick = self.bot_nick
+        client.send(
+            f":{SERVER_NAME} 352 {client.nick} {channel} {user} localhost "
+            f"{SERVER_NAME} {nick} {status} 0 :0 {nick}"
+        )
+
+    def who(self, client, params):
+        target = params[0] if params else ""
+        if target.startswith(("#", "&")):
+            people = self.members(target)
+            if casemap(target) in self.bot_channels:
+                self.who_line(client, self.bot_nick, target)
+            for person in people:
+                self.who_line(client, person, target)
+        elif target:
+            person = self.find(target)
+            if person is not None:
+                self.who_line(client, person, "*")
+            elif casemap(target) == casemap(self.bot_nick):
+                self.who_line(client, self.bot_nick, "*")
+        else:
+            with self.lock:
+                people = [c for c in self.clients if c.registered]
+            self.who_line(client, self.bot_nick, "*")
+            for person in people:
+                self.who_line(client, person, "*")
+        client.send(f":{SERVER_NAME} 315 {client.nick} {target or '*'} :End of /WHO list")
+
+    def names_command(self, client, params):
+        if params:
+            for channel in params[0].split(","):
+                if channel.startswith(("#", "&")):
+                    self.names(client, channel)
+            return
+        for channel in self.known_channels():
+            self.names(client, channel)
+
+    def lusers(self, client):
+        with self.lock:
+            users = len([c for c in self.clients if c.registered])
+            channels = len(self.channel_names)
+        client.send(f":{SERVER_NAME} 251 {client.nick} :There are {users} users and 0 invisible on 1 servers")
+        client.send(f":{SERVER_NAME} 254 {client.nick} {channels} :channels formed")
+        client.send(f":{SERVER_NAME} 265 {client.nick} {users} :users")
+        client.send(f":{SERVER_NAME} 266 {client.nick} {users} :users")
+
+    # ---- agent sessions -------------------------------------------------
+
+    def send_to_target(self, target, line):
+        if target.startswith(("#", "&")):
+            self.broadcast(target, line)
+            return
+        recipient = self.find(target)
+        if recipient is not None:
+            try:
+                recipient.send(line)
+            except (OSError, ValueError):
+                pass
+
+    def bot_message(self, target, text):
+        self.send_to_target(target, f":{self.bot_prefix} PRIVMSG {target} :{safe_text(text)}")
+
+    def bot_action(self, target, text):
+        self.send_to_target(target, f":{self.bot_prefix} PRIVMSG {target} :{action_text(text)}")
+
+    def enqueue(self, channel, sender, text):
+        key = workspace_key(channel=channel, sender=sender)
+        target = channel or sender
+        try:
+            saved = self.state.get(key)
+            directory = saved.get("directory") or workspace_directory(self.cfg.directory, key)
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            with self.worker_lock:
+                worker = self.workers.get(key)
+                if worker is None:
+                    worker = queue.Queue()
+                    self.workers[key] = worker
+                    thread = threading.Thread(
+                        target=self.worker_loop,
+                        args=(key, channel, worker),
+                        name=f"agentd-irc-{key}",
+                        daemon=True,
+                    )
+                    thread.start()
+            worker.put((sender, text, directory))
+        except OSError as err:
+            log(f"could not start conversation {key}: {err}")
+            self.bot_message(target, "I could not start that conversation; see the local log.")
+
+    def worker_loop(self, key, channel, worker):
+        while True:
+            item = worker.get()
+            if item is None:
+                return
+            sender, text, directory = item
+            target = channel or sender
+            saved = self.state.get(key)
+            session_id = saved.get("session")
+            prompt = build_prompt(channel, sender, directory, text)
+            self.bot_action(target, "thinking with agentd")
+            ok, response, new_session, error = self.run_agent(prompt, session_id, directory)
+            if not ok and session_id and "no session matching" in (error or ""):
+                log(f"session {session_id} no longer exists; starting a new conversation")
+                ok, response, new_session, error = self.run_agent(prompt, None, directory)
+            if not ok:
+                log(f"agent run failed for {key}: {error or 'unknown error'}")
+                self.bot_message(target, "I could not complete that request; see the local log.")
+                continue
+            if new_session:
+                try:
+                    self.state.put(key, new_session, directory)
+                except OSError as err:
+                    log(f"could not save session mapping: {err}")
+            for line in (response or "").splitlines() or [""]:
+                if safe_text(line):
+                    self.bot_message(target, line)
+
+    def run_agent(self, prompt, session_id, directory):
+        # Do not add provider/model flags: agentctl applies its normal selection
+        # and inference rules, including config.sh and resumed-session settings.
+        cmd = [self.cfg.agentctl, "do", "--json"]
+        if session_id:
+            cmd.append("--resume=" + session_id)
+        if self.cfg.verbose:
+            log("running: " + " ".join(shlex.quote(part) for part in cmd))
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=directory,
+            )
+        except OSError as err:
+            return False, "", session_id, str(err)
+        with self.process_lock:
+            self.processes.add(proc)
+        try:
+            if self.stopping.is_set():
+                proc.kill()
+            stdout, stderr = proc.communicate(input=prompt.encode("utf-8"), timeout=self.cfg.timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            stdout, stderr = proc.communicate()
+            return False, "", session_id, f"agent run timed out after {self.cfg.timeout} seconds"
+        except OSError as err:
+            proc.kill()
+            proc.communicate()
+            return False, "", session_id, str(err)
+        finally:
+            with self.process_lock:
+                self.processes.discard(proc)
+        session_id = None
+        result = {}
+        for line in stdout.decode("utf-8", "replace").splitlines():
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if record.get("type") == "session":
+                session_id = record.get("id") or session_id
+            elif record.get("type") == "result":
+                result = record
+        stderr_text = stderr.decode("utf-8", "replace").strip()
+        outcome = result.get("outcome") or ("complete" if proc.returncode == 0 else "error")
+        error = result.get("error") or (stderr_text if proc.returncode else "")
+        ok = proc.returncode == 0 and outcome == "complete"
+        new_session = result.get("session_id") or session_id
+        return ok, result.get("text") or "", new_session, error
+
+    def stop(self):
+        self.stopping.set()
+        with self.worker_lock:
+            workers = list(self.workers.values())
+        for worker in workers:
+            worker.put(None)
+        with self.process_lock:
+            processes = list(self.processes)
+        for proc in processes:
+            try:
+                proc.kill()
+            except OSError:
+                pass
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -147,7 +658,6 @@ class Handler(socketserver.StreamRequestHandler):
             try:
                 raw = self.rfile.readline(8192)
             except ConnectionResetError:
-                # A client disappearing without QUIT is a normal disconnect.
                 return
             if not raw:
                 return
@@ -158,7 +668,10 @@ class Handler(socketserver.StreamRequestHandler):
                 if not self.dispatch(line):
                     return
             except (OSError, ValueError) as err:
-                self.client.send(f":{SERVER_NAME} ERROR :{err}")
+                try:
+                    self.client.send(f":{SERVER_NAME} ERROR :{err}")
+                except (OSError, ValueError):
+                    pass
                 return
 
     def dispatch(self, line):
@@ -168,10 +681,7 @@ class Handler(socketserver.StreamRequestHandler):
             self.capability(params)
             return True
         if command == "PASS":
-            supplied = params[0] if params else ""
-            if self.server.password and supplied != self.server.password:
-                client.send(f":{SERVER_NAME} ERROR :Password incorrect")
-                return False
+            # Loopback is the trust boundary; PASS is accepted for client compatibility.
             return True
         if command == "NICK":
             self.nick(params)
@@ -181,20 +691,52 @@ class Handler(socketserver.StreamRequestHandler):
             token = params[0] if params else ""
             client.send(f":{SERVER_NAME} PONG {SERVER_NAME} :{token}")
             return True
+        elif command == "PONG":
+            return True
+        elif command == "QUIT":
+            client.quit_reason = params[0] if params else "Client disconnected"
+            return False
         elif not client.registered:
             return True
         elif command == "JOIN":
-            self.join(params)
+            if params:
+                if params[0] == "0":
+                    self.server.part(client, ",".join(client.channels))
+                else:
+                    self.server.join(client, params[0])
         elif command == "PART":
-            self.part(params)
+            if params:
+                reason = params[1] if len(params) > 1 else None
+                self.server.part(client, params[0], reason)
         elif command in ("PRIVMSG", "NOTICE", "TAGMSG"):
-            self.message(command, tags, params)
+            self.server.message(client, command, tags, params)
         elif command == "INVITE":
-            self.invite(params)
+            self.server.invite(client, params)
         elif command == "AWAY":
-            self.away(params)
-        elif command == "QUIT":
-            return False
+            self.server.away(client, params)
+        elif command == "WHO":
+            self.server.who(client, params)
+        elif command == "NAMES":
+            self.server.names_command(client, params)
+        elif command == "LUSERS":
+            self.server.lusers(client)
+        elif command == "MOTD":
+            self.server.motd(client)
+        elif command == "MODE":
+            if params:
+                target = params[0]
+                if target.startswith(("#", "&")):
+                    client.send(f":{SERVER_NAME} 324 {client.nick} {target} +nt")
+                else:
+                    client.send(f":{SERVER_NAME} 221 {client.nick} +")
+        elif command == "TOPIC":
+            if params:
+                client.send(f":{SERVER_NAME} 331 {client.nick} {params[0]} :No topic is set")
+        elif command == "VERSION":
+            client.send(f":{SERVER_NAME} 351 {client.nick} agentd-ircd 1.0 {SERVER_NAME}")
+        elif command == "TIME":
+            stamp = datetime.now(timezone.utc).strftime("%a %b %d %H:%M:%S %Y")
+            client.send(f":{SERVER_NAME} 391 {client.nick} {SERVER_NAME} :{stamp}")
         else:
             client.send(f":{SERVER_NAME} 421 {client.nick or '*'} {command} :Unknown command")
         self.server.register(client)
@@ -202,25 +744,34 @@ class Handler(socketserver.StreamRequestHandler):
 
     def capability(self, params):
         client = self.client
-        if params and params[0].upper() not in ("LS", "REQ", "END"):
-            params = params[1:]
         if not params:
             return
-        subcommand = params[0].upper()
+        if params[0].upper() in ("LS", "REQ", "END"):
+            subcommand = params[0].upper()
+            rest = params[1:]
+        elif len(params) > 1:
+            subcommand = params[1].upper()
+            rest = params[2:]
+        else:
+            return
         if subcommand in ("LS", "REQ"):
             client.cap_negotiating = True
         if subcommand == "LS":
             client.send(f":{SERVER_NAME} CAP * LS :away-notify message-tags")
         elif subcommand == "REQ":
-            requested = params[1].split() if len(params) > 1 else []
+            requested = rest[0].split() if rest else []
             supported = {"away-notify", "message-tags"}
             acknowledged = [cap for cap in requested if cap in supported]
             rejected = [cap for cap in requested if cap not in supported]
             if acknowledged:
                 client.caps.update(acknowledged)
-                client.send(f":{SERVER_NAME} CAP {client.nick or '*'} ACK :{' '.join(acknowledged)}")
+                client.send(
+                    f":{SERVER_NAME} CAP {client.nick or '*'} ACK :{' '.join(acknowledged)}"
+                )
             if rejected:
-                client.send(f":{SERVER_NAME} CAP {client.nick or '*'} NAK :{' '.join(rejected)}")
+                client.send(
+                    f":{SERVER_NAME} CAP {client.nick or '*'} NAK :{' '.join(rejected)}"
+                )
         elif subcommand == "END":
             client.cap_negotiating = False
             self.server.register(client)
@@ -230,96 +781,58 @@ class Handler(socketserver.StreamRequestHandler):
         if not params:
             return
         new_nick = params[0]
+        if casemap(new_nick) == casemap(self.server.bot_nick):
+            client.send(f":{SERVER_NAME} 433 * {new_nick} :Nickname is already in use")
+            return
+        other = self.server.find(new_nick, registered_only=False)
+        if other is not None and other is not client:
+            client.send(f":{SERVER_NAME} 433 {client.nick or '*'} {new_nick} :Nickname is already in use")
+            return
         if client.nick is None:
-            if self.server.find(new_nick) is not None:
-                client.send(f":{SERVER_NAME} 433 * {new_nick} :Nickname is already in use")
-                return
             client.nick = new_nick
-        elif casemap(client.nick) != casemap(new_nick):
-            if self.server.find(new_nick) is not None:
-                client.send(f":{SERVER_NAME} 433 {client.nick} {new_nick} :Nickname is already in use")
-                return
+        elif client.nick != new_nick:
             old_prefix = client.prefix
-            old_nick = client.nick
             client.nick = new_nick
-            for channel in client.channels:
+            with self.server.lock:
+                channels = list(client.channels)
+            for channel in channels:
                 self.server.broadcast(channel, f":{old_prefix} NICK :{new_nick}")
-            client.send(f":{old_prefix} NICK :{new_nick}")
-            if old_nick != new_nick:
-                client.caps = set(client.caps)
+            if not channels:
+                client.send(f":{old_prefix} NICK :{new_nick}")
         self.server.register(client)
 
-    def join(self, params):
-        client = self.client
-        if not params:
-            return
-        for channel in params[0].split(","):
-            if not channel or channel[0] not in "#&":
-                continue
-            client.channels.add(channel)
-            self.server.broadcast(channel, f":{client.prefix} JOIN :{channel}")
-            self.server.names(client, channel)
 
-    def part(self, params):
-        client = self.client
-        if not params:
-            return
-        reason = params[1] if len(params) > 1 else client.nick
-        for channel in params[0].split(","):
-            if channel not in client.channels:
-                continue
-            self.server.broadcast(channel, f":{client.prefix} PART {channel} :{reason}")
-            client.channels.discard(channel)
+def install_signal_handlers():
+    def stop(_signum, _frame):
+        raise KeyboardInterrupt
 
-    def message(self, command, tags, params):
-        client = self.client
-        if len(params) < 2:
-            return
-        target, text = params[0], params[1]
-        line = f"{tag_text(tags)}:{client.prefix} {command} {target} :{text}"
-        if target.startswith(("#", "&")):
-            self.server.broadcast(target, line, exclude=client)
-        else:
-            recipient = self.server.find(target)
-            if recipient is not None:
-                try:
-                    recipient.send(line)
-                except (OSError, ValueError):
-                    pass
-
-    def invite(self, params):
-        client = self.client
-        if len(params) < 2:
-            return
-        invitee, channel = params[0], params[1]
-        recipient = self.server.find(invitee)
-        if recipient is not None:
-            recipient.send(f":{client.prefix} INVITE {invitee} :{channel}")
-
-    def away(self, params):
-        client = self.client
-        text = params[0] if params else ""
-        suffix = f" :{text}" if text else ""
-        with self.server.lock:
-            clients = list(self.server.clients)
-        for other in clients:
-            if other is client:
-                continue
-            if any(casemap(c) == casemap(channel) for c in other.channels for channel in client.channels):
-                other.send(f":{client.prefix} AWAY{suffix}")
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Host a small local IRC server for agentd")
-    parser.add_argument("--host", default="127.0.0.1", help="listen address (default: loopback)")
-    parser.add_argument("--port", type=int, default=6667, help="listen port (default: 6667)")
+    parser = argparse.ArgumentParser(description="Serve agentd sessions over local IRC")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="listen port (default: 6667)")
+    parser.add_argument("--verbose", "-v", action="store_true", help="log IRC and agentctl activity")
     args = parser.parse_args(argv)
-    password = os.environ.get("AGENTD_IRCD_PASSWORD") or None
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 and 65535")
     try:
-        server = IrcServer((args.host, args.port), Handler, password=password)
+        cfg = Config()
+        cfg.verbose = args.verbose
+        os.makedirs(cfg.directory, mode=0o700, exist_ok=True)
+    except (ValueError, OSError) as err:
+        log(str(err))
+        return 2
+    if "*" in cfg.allow:
+        log("AGENTD_IRC_ALLOW='*': any local IRC user can drive the agent; set an allowlist")
+    try:
+        # There is intentionally no --host option: this server is loopback-only.
+        server = IrcServer(("127.0.0.1", args.port), Handler, cfg=cfg)
     except OSError as err:
-        print(f"agentd-ircd: {err}", file=sys.stderr)
+        log(str(err))
         return 1
+    install_signal_handlers()
     host, port = server.server_address[:2]
     print(f"agentd-ircd: listening on {host}:{port}", flush=True)
     try:
@@ -327,6 +840,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     finally:
+        server.stop()
         server.server_close()
     return 0
 
