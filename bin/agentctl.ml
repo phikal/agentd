@@ -671,9 +671,6 @@ let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection =
 
 (* ---- Daemon management commands ---- *)
 
-let print_daemon_info (d : Registry.daemon) =
-  Printf.printf "root: %s\npid: %d\nsocket: %s\nid: %s\n%!" d.root d.pid d.socket d.id
-
 let list_command rest =
   match rest with
   | [] ->
@@ -744,51 +741,6 @@ let status_command rest =
             1))
   | _ ->
       prerr_endline "usage: agentctl status [DIR]";
-      2
-
-let start_command rest =
-  match rest with
-  | [] | [ _ ] ->
-      let dir = match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d in
-      Mirage_crypto_rng_unix.use_default ();
-      Eio_main.run @@ fun env ->
-      (match Registry.owner_of dir with
-      | Some d ->
-          print_daemon_info d;
-          print_endline "already running";
-          0
-      | None ->
-          let root = match Prompt.git_root dir with Some r -> r | None -> dir in
-          (match Registry.ensure_runtime_dir () with
-          | Error message ->
-              Printf.eprintf "agentctl: %s\n%!" message;
-              1
-          | Ok () ->
-              let spawned = Client.spawn_daemon ~env ~root in
-              let clock = Eio.Stdenv.clock env in
-              let rec wait n =
-                if n <= 0 then None
-                else
-                  match Registry.find_by_root root with
-                  | Some d -> Some d
-                  | None ->
-                      Eio.Time.sleep clock 0.05;
-                      wait (n - 1)
-              in
-              (match wait 100 with
-              | Some d ->
-                  print_daemon_info d;
-                  0
-              | None -> (
-                  match spawned with
-                  | Error message ->
-                      Printf.eprintf "agentctl: %s\n%!" message;
-                      1
-                  | Ok () ->
-                      Printf.eprintf "agentctl: daemon did not start for %s\n%!" root;
-                      1))))
-  | _ ->
-      prerr_endline "usage: agentctl start [DIR]";
       2
 
 (* ---- Main ---- *)
@@ -1071,7 +1023,6 @@ let run opts =
   | "attach" -> attach_main opts rest
   | "list" -> list_command rest
   | "status" -> status_command rest
-  | "start" -> start_command rest
   | "stop" -> stop_command rest
   | "kill" -> kill_command rest
   | other ->
@@ -1129,8 +1080,8 @@ let effort_term =
 
 let prompt_args_term =
   let doc =
-    "A subcommand (shell, do, attach, list, status, start, stop, kill) followed by its \
-     arguments. With no subcommand, 'shell' is used. The 'do' subcommand takes the prompt text as \
+    "A subcommand (shell, do, attach, list, status, stop, kill) followed by its arguments. With \
+     no subcommand, 'shell' is used. The 'do' subcommand takes the prompt text as \
      its arguments (or on standard input)."
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
@@ -1170,7 +1121,7 @@ let cmd =
              subcommand (or with 'shell') it runs an interactive line-oriented \
              REPL. 'agentctl do <prompt...>' runs a single prompt to completion and exits, \
              'agentctl attach [ID]' follows a run already executing in the daemon, 'agentctl \
-             list' / 'agentctl status [DIR]' / 'agentctl start [DIR]' manage daemons, and \
+             list' / 'agentctl status [DIR]' manage daemons, and \
              'agentctl stop' / 'agentctl kill' shut the closest daemon and its sub-daemons down \
              gracefully or forcefully.";
         ]
