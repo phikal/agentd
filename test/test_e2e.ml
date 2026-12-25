@@ -171,6 +171,106 @@ let test_e2e_emacs_front_end () =
             (has "notes.txt now ends in gamma."))
   | _ -> ()
 
+(* The TUI front end in etc/tui/: prompts typed while a run is still going are queued and
+   sent afterwards, each resuming the session the first one started. Driven through a pty
+   because curses needs a terminal. *)
+let test_e2e_tui_front_end () =
+  match Paths.which "python3" with
+  | Some python ->
+      let tui = Paths.canonical "../etc/tui/agentd-tui" in
+      let script =
+        "delay 400\ntext first answer\nusage in=3 out=2\nend-turn\n\
+         text second answer\nusage in=4 out=2\nend-turn\n\
+         text third answer\nusage in=5 out=2\nend-turn\n"
+      in
+      with_integration ~script_text:script "tui" (fun t ->
+          let harness = Filename.concat t.root "drive.py" in
+          write_file harness
+            {|import fcntl, os, pty, re, select, struct, sys, termios, time
+tui, agentctl, cwd = sys.argv[1], sys.argv[2], sys.argv[3]
+os.chdir(cwd)
+os.environ["TERM"] = "xterm"
+os.environ["AGENTD_TUI_AGENTCTL"] = agentctl
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("python3", ["python3", tui])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+out = b""
+def pump(seconds):
+    global out
+    end = time.time() + seconds
+    while time.time() < end:
+        ready, _, _ = select.select([fd], [], [], 0.05)
+        if ready:
+            try:
+                out += os.read(fd, 65536)
+            except OSError:
+                return
+def plain():
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Za-z0-9]|\x1b[=>]", "\n",
+                  out.decode(errors="replace"))
+pump(0.5)
+os.write(fd, b"one\r")
+os.write(fd, b"two\r")
+pump(0.1)
+os.write(fd, b"three\r")
+deadline = time.time() + 20
+while time.time() < deadline and "third answer" not in plain():
+    pump(0.2)
+os.write(fd, b"\x04")
+status = None
+deadline = time.time() + 5
+while time.time() < deadline:
+    pump(0.1)
+    got, st = os.waitpid(pid, os.WNOHANG)
+    if got:
+        status = os.waitstatus_to_exitcode(st)
+        break
+if status is None:
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+text = plain()
+print("exit=%s" % status)
+for answer in ("first", "second", "third"):
+    print("%s-answer=%s" % (answer, ("%s answer" % answer) in text))
+order = text.find("first answer") < text.find("second answer") < text.find("third answer")
+print("order=%s" % order)
+print("queued-two=%s" % ("queued: two" in text))
+print("queued-three=%s" % ("queued: three" in text))
+|};
+          let result =
+            run_proc ~timeout:40. ~prog:python ~args:[ harness; tui; t.agentctl; t.proj ]
+              ~env:(env_of t [ ("AGENTD_PROVIDER", "mock") ]) ~cwd:t.proj ()
+          in
+          let out = result.stdout in
+          let has line = contains_substring ~sub:line out in
+          check int "tui exits 0" 0 (exit_code result);
+          check bool "the driver reports a clean exit" true (has "exit=0");
+          check bool "each queued prompt was answered" true
+            (has "first-answer=True" && has "second-answer=True" && has "third-answer=True");
+          check bool "answers arrive in the order they were typed" true (has "order=True");
+          check bool "prompts were queued, not interleaved" true
+            (has "queued-two=True" && has "queued-three=True");
+          let rec sessions path =
+            if not (Sys.file_exists path) then []
+            else if Sys.is_directory path then
+              Array.to_list (Sys.readdir path)
+              |> List.concat_map (fun name -> sessions (Filename.concat path name))
+            else if Filename.check_suffix path ".jsonl" then [ path ]
+            else []
+          in
+          let files = sessions (Filename.concat t.state "agentd") in
+          check int "one session holds the conversation" 1 (List.length files);
+          let content = List.hd files |> Paths.read_file in
+          let rec count sub at n =
+            let rest = String.length content - at in
+            if rest < String.length sub then n
+            else if String.sub content at (String.length sub) = sub then count sub (at + 1) (n + 1)
+            else count sub (at + 1) n
+          in
+          check int "three prompts resumed one session" 3 (count {|"kind":"user"|} 0 0))
+  | _ -> ()
+
 let test_e2e_tools () =
   let script =
     "tool write {\"path\": \"a.txt\", \"content\": \"one\\ntwo\\n\"}\n\
@@ -1005,6 +1105,7 @@ let tests =
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "sexp records" `Quick test_e2e_sexp;
     test_case "emacs front end" `Quick test_e2e_emacs_front_end;
+    test_case "tui front end" `Quick test_e2e_tui_front_end;
     test_case "tool loop" `Quick test_e2e_tools;
     test_case "git identity" `Quick test_e2e_git_identity;
     test_case "model attribution" `Quick test_e2e_model_attribution;
