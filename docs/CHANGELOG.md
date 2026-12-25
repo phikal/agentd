@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `agentctl --todo` no longer starts a replacement daemon after its initial daemon has exited.
+  If the daemon disappears while TODO mode is running, the client reports the loss instead of
+  silently starting another one; reconnecting an interrupted run follows the same rule.
+
 - An `etc/irc/` example provides a small local IRC server and bot front end built on `agentctl`.
   Channels and private conversations keep separate sessions and workspaces, with sender filtering,
   invites, and an end-to-end test using the scripted mock provider.
