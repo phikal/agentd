@@ -1,0 +1,731 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A small local web interface for agentd.
+
+The server keeps one conversation for the current directory.  Each prompt
+runs ``agentctl do --json`` (resuming the session of the earlier prompts) and
+its JSON records are appended to a transcript the browser polls for.  Prompts
+sent while a run is working are queued and started one at a time when the run
+before them finishes, like ``etc/tui/agentd-tui``.  It listens on loopback and
+uses only the Python standard library.
+"""
+
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+
+DEFAULT_PORT = 8000
+RESULT_LINES = 8
+
+
+def log(message):
+    print(f"agentd-web: {message}", file=sys.stderr, flush=True)
+
+
+def setting(name, default=None):
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return default
+    return value.strip()
+
+
+def int_setting(name, default):
+    raw = setting(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer, got {raw!r}")
+
+
+class Config:
+    def __init__(self, args):
+        self.agentctl = setting("AGENTD_WEB_AGENTCTL", "agentctl")
+        self.port = args.port if args.port is not None else int_setting("AGENTD_WEB_PORT", DEFAULT_PORT)
+        self.verbose = args.verbose
+
+
+class Conversation:
+    """One queued conversation with agentd, driven through agentctl."""
+
+    def __init__(self, agentctl, cwd, verbose=False):
+        self.agentctl = agentctl
+        self.cwd = cwd
+        self.verbose = verbose
+        self.lock = threading.RLock()
+        self.cond = threading.Condition(self.lock)
+        self.events = []
+        self.seq = 0
+        self.queue = []
+        self.next_id = 1
+        self.session = None
+        self.provider = ""
+        self.model = ""
+        self.running = False
+        self.proc = None
+        self.interrupt_requested = False
+        self.stopping = False
+        self.thread = threading.Thread(target=self.worker, name="agentd-web-worker", daemon=True)
+        self.thread.start()
+
+    # ---- public operations ----
+
+    def submit(self, prompt):
+        prompt = prompt.strip()
+        if not prompt:
+            return None
+        with self.cond:
+            item = {"id": self.next_id, "prompt": prompt}
+            self.next_id += 1
+            self.queue.append(item)
+            self.cond.notify_all()
+            return item
+
+    def drop(self, item_id=None):
+        with self.cond:
+            if not self.queue:
+                return False
+            if item_id is None:
+                self.queue.pop()
+                return True
+            for index, item in enumerate(self.queue):
+                if item["id"] == item_id:
+                    del self.queue[index]
+                    return True
+            return False
+
+    def interrupt(self):
+        with self.lock:
+            self.interrupt_requested = True
+            proc = self.proc
+        if proc is not None:
+            self.send_signal(proc, signal.SIGINT)
+
+    def snapshot(self, since=0):
+        with self.lock:
+            return {
+                "seq": self.seq,
+                "events": [event for event in self.events if event["seq"] > since],
+                "status": "working" if self.running else "idle",
+                "provider": self.provider,
+                "model": self.model,
+                "session": self.session,
+                "queue": [dict(item) for item in self.queue],
+            }
+
+    def stop(self):
+        with self.lock:
+            self.stopping = True
+            self.cond.notify_all()
+            proc = self.proc
+        if proc is not None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    # ---- the worker ----
+
+    def worker(self):
+        while True:
+            with self.cond:
+                while not self.queue and not self.stopping:
+                    self.cond.wait()
+                if self.stopping:
+                    return
+                item = self.queue.pop(0)
+                self.running = True
+                self.interrupt_requested = False
+            self.add_event("user", "> " + item["prompt"])
+            try:
+                self.run_prompt(item["prompt"])
+            finally:
+                with self.lock:
+                    self.running = False
+                    self.proc = None
+                    self.interrupt_requested = False
+                    self.cond.notify_all()
+
+    def run_prompt(self, prompt):
+        with self.lock:
+            session = self.session
+        command = [self.agentctl, "do", "--json"]
+        if session:
+            command += ["--resume", session]
+        command += ["--", prompt]
+        if self.verbose:
+            log("running: " + " ".join(command))
+        try:
+            proc = subprocess.Popen(
+                command,
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+        except OSError as error:
+            self.add_event("error", str(error))
+            return
+        with self.lock:
+            self.proc = proc
+            cancel = self.interrupt_requested
+            self.interrupt_requested = False
+        if cancel:
+            self.send_signal(proc, signal.SIGINT)
+        errors = threading.Thread(target=self.read_errors, args=(proc,), daemon=True)
+        errors.start()
+        try:
+            for line in proc.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    self.add_event("notice", line)
+                    continue
+                self.record(record)
+        finally:
+            proc.wait()
+            errors.join()
+        if self.verbose:
+            log(f"agentctl exited {proc.returncode}")
+
+    @staticmethod
+    def send_signal(proc, signum):
+        try:
+            proc.send_signal(signum)
+        except OSError:
+            pass
+
+    def read_errors(self, proc):
+        try:
+            for line in proc.stderr:
+                line = line.strip()
+                if line:
+                    self.add_event("notice", line)
+        except (OSError, ValueError):
+            pass
+
+    # ---- transcript records ----
+
+    def add_event(self, tag, text):
+        with self.cond:
+            self.seq += 1
+            self.events.append({"seq": self.seq, "tag": tag, "text": text})
+            self.cond.notify_all()
+
+    def record(self, record):
+        kind = record.get("kind")
+        rtype = record.get("type")
+        if rtype == "session":
+            provider = record.get("provider", "")
+            model = record.get("model", "")
+            with self.lock:
+                self.session = record.get("id") or self.session
+                changed = (provider, model) != (self.provider, self.model)
+                self.provider, self.model = provider, model
+            if changed:
+                self.add_event("notice", "agentctl: %s | %s" % (provider, model))
+        elif rtype == "result":
+            outcome = record.get("outcome", "error")
+            # An interrupted run already shows its "[interrupted]" assistant item.
+            if outcome not in ("complete", "running", "interrupted"):
+                self.add_event("error", "[%s] %s" % (outcome, record.get("error", "")))
+        elif kind == "assistant":
+            self.add_event("assistant", record.get("text", ""))
+        elif kind == "tool_call":
+            self.add_event("tool", "[%s] %s" % (self.tool_name(record), self.tool_detail(record)))
+        elif kind == "tool_result":
+            output = record.get("output", "").rstrip()
+            if output:
+                self.add_output(output)
+        elif kind == "user" and record.get("origin") == "task_note":
+            self.add_task_note(record.get("text", ""))
+
+    def add_output(self, output):
+        lines = output.split("\n")
+        for line in lines[:RESULT_LINES]:
+            self.add_event("output", "  " + line)
+        if len(lines) > RESULT_LINES:
+            self.add_event("notice", "  ... %d more lines" % (len(lines) - RESULT_LINES))
+
+    def add_task_note(self, text):
+        head, _separator, rest = text.partition("\n")
+        self.add_event("tool", "[task] " + head)
+        if rest.strip():
+            for line in rest.splitlines():
+                self.add_event("output", "  " + line)
+
+    @staticmethod
+    def tool_name(record):
+        return record.get("tool_name") or "tool"
+
+    @staticmethod
+    def tool_detail(record):
+        arguments = record.get("arguments") or ""
+        try:
+            parsed = json.loads(arguments)
+        except ValueError:
+            return arguments
+        if isinstance(parsed, dict):
+            for field in ("command", "path"):
+                value = parsed.get(field)
+                if value:
+                    return str(value).split("\n")[0]
+        return arguments
+
+
+PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --fg: #1c1c1c;
+    --muted: #6a6a6a;
+    --bg: #fdfdfd;
+    --panel: #f2f2f2;
+    --border: #d0d0d0;
+    --accent: #17548a;
+    --error: #a01919;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e8e8e8;
+      --muted: #9a9a9a;
+      --bg: #161616;
+      --panel: #202020;
+      --border: #3a3a3a;
+      --accent: #7fb8e6;
+      --error: #ff8a8a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.45 system-ui, sans-serif;
+  }
+  main {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 0 1rem;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding: .75rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 {
+    margin: 0;
+    font-size: 1.1rem;
+  }
+  #status {
+    color: var(--muted);
+    font-size: .9rem;
+    text-align: right;
+  }
+  #transcript {
+    flex: 1;
+    overflow-y: auto;
+    padding: .75rem 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13.5px;
+  }
+  .entry {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .entry.user { color: var(--accent); font-weight: 600; }
+  .entry.tool { color: var(--muted); }
+  .entry.output { color: var(--fg); }
+  .entry.notice { color: var(--muted); }
+  .entry.error { color: var(--error); font-weight: 600; }
+  #queue {
+    border-top: 1px solid var(--border);
+    padding: .4rem 0;
+    color: var(--muted);
+    font-size: .9rem;
+  }
+  #queue ul { list-style: none; margin: .2rem 0 0; padding: 0; }
+  #queue li { display: flex; gap: .5rem; align-items: baseline; }
+  #queue li span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+  button {
+    font: inherit;
+    color: var(--fg);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: .35rem .7rem;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  #queue button { padding: .1rem .45rem; font-size: .8rem; }
+  form {
+    display: flex;
+    gap: .5rem;
+    align-items: flex-end;
+    padding: .75rem 0;
+    border-top: 1px solid var(--border);
+  }
+  textarea {
+    flex: 1;
+    resize: none;
+    min-height: 2.5rem;
+    max-height: 12rem;
+    padding: .45rem .55rem;
+    color: var(--fg);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font: inherit;
+  }
+  textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #interrupt { min-width: 5.5rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>agentd</h1>
+    <div id="status" aria-live="polite">loading…</div>
+  </header>
+  <section id="transcript" aria-live="polite"></section>
+  <section id="queue" hidden>
+    <div>queued</div>
+    <ul id="queue-list"></ul>
+  </section>
+  <form id="composer">
+    <textarea id="prompt" rows="1" placeholder="Message agentd…" autofocus></textarea>
+    <button type="submit" id="send">Send</button>
+    <button type="button" id="interrupt" disabled>Interrupt</button>
+  </form>
+</main>
+<script>
+(function () {
+  "use strict";
+  var seq = 0;
+  var history = [];
+  var historyPos = null;
+  var refreshTimer = null;
+  var sending = false;
+  var transcript = document.getElementById("transcript");
+  var promptBox = document.getElementById("prompt");
+  var sendButton = document.getElementById("send");
+  var interruptButton = document.getElementById("interrupt");
+  var queueSection = document.getElementById("queue");
+  var queueList = document.getElementById("queue-list");
+  var statusNode = document.getElementById("status");
+
+  function nearBottom() {
+    return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
+  }
+
+  function appendEvent(event) {
+    var row = document.createElement("div");
+    row.className = "entry " + event.tag;
+    row.textContent = event.text;
+    transcript.appendChild(row);
+  }
+
+  function renderQueue(items) {
+    queueList.textContent = "";
+    if (!items.length) {
+      queueSection.hidden = true;
+      return;
+    }
+    queueSection.hidden = false;
+    items.forEach(function (item) {
+      var li = document.createElement("li");
+      var text = document.createElement("span");
+      text.textContent = item.prompt;
+      var drop = document.createElement("button");
+      drop.type = "button";
+      drop.textContent = "drop";
+      drop.title = "Drop this queued prompt";
+      drop.addEventListener("click", function () {
+        post("/api/drop", { id: item.id });
+      });
+      li.appendChild(text);
+      li.appendChild(drop);
+      queueList.appendChild(li);
+    });
+  }
+
+  function renderState(state) {
+    var parts = [state.provider || "-", state.model || "-", state.status];
+    if (state.queue.length) {
+      parts.push("queued " + state.queue.length);
+    }
+    statusNode.textContent = parts.join(" | ");
+    interruptButton.disabled = state.status !== "working";
+    renderQueue(state.queue);
+  }
+
+  function refresh() {
+    fetch("/api/state?since=" + encodeURIComponent(seq), { cache: "no-store" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (state) {
+        var stick = nearBottom();
+        state.events.forEach(appendEvent);
+        if (state.events.length || state.seq !== seq) {
+          seq = state.seq;
+        }
+        renderState(state);
+        if (stick) transcript.scrollTop = transcript.scrollHeight;
+      })
+      .catch(function () {
+        statusNode.textContent = "disconnected";
+      });
+  }
+
+  function post(path, body) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    })
+      .then(function (response) {
+        return response.json().catch(function () { return {}; });
+      })
+      .catch(function () { return {}; })
+      .then(function () { refresh(); });
+  }
+
+  function resize() {
+    promptBox.style.height = "auto";
+    promptBox.style.height = Math.min(promptBox.scrollHeight, 192) + "px";
+  }
+
+  function submitPrompt() {
+    var text = promptBox.value.trim();
+    if (!text || sending) return;
+    sending = true;
+    if (!history.length || history[history.length - 1] !== text) history.push(text);
+    historyPos = null;
+    promptBox.value = "";
+    resize();
+    post("/api/prompt", { prompt: text }).then(function () {
+      sending = false;
+      if (!promptBox.value) promptBox.focus();
+    });
+  }
+
+  function recall(step) {
+    if (!history.length) return;
+    if (historyPos === null) {
+      if (step > 0) return;
+      historyPos = history.length - 1;
+    } else {
+      var next = historyPos + step;
+      if (next < 0) historyPos = 0;
+      else if (next >= history.length) {
+        historyPos = null;
+        promptBox.value = "";
+        resize();
+        return;
+      } else historyPos = next;
+    }
+    promptBox.value = history[historyPos];
+    resize();
+  }
+
+  document.getElementById("composer").addEventListener("submit", function (event) {
+    event.preventDefault();
+    submitPrompt();
+  });
+  promptBox.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      submitPrompt();
+    } else if (event.key === "ArrowUp" && (promptBox.value === "" || historyPos !== null)) {
+      event.preventDefault();
+      recall(-1);
+    } else if (event.key === "ArrowDown" && historyPos !== null) {
+      event.preventDefault();
+      recall(1);
+    }
+  });
+  promptBox.addEventListener("input", resize);
+  interruptButton.addEventListener("click", function () { post("/api/interrupt", {}); });
+
+  refresh();
+  refreshTimer = setInterval(refresh, 250);
+  window.addEventListener("beforeunload", function () { clearInterval(refreshTimer); });
+})();
+</script>
+</body>
+</html>
+"""
+
+
+class WebServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address, config, conversation):
+        super().__init__(address, Handler)
+        self.config = config
+        self.conversation = conversation
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "agentd-web/1"
+
+    def log_message(self, format, *args):
+        if self.server.config.verbose:
+            super().log_message(format, *args)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/":
+            self.send_bytes(200, "text/html; charset=utf-8", PAGE.encode("utf-8"))
+            return
+        if parsed.path == "/api/state":
+            query = parse_qs(parsed.query)
+            try:
+                since = int(query.get("since", ["0"])[0])
+            except ValueError:
+                since = 0
+            self.send_json(200, self.server.conversation.snapshot(max(0, since)))
+            return
+        self.send_json(404, {"error": "not found"})
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        payload = self.read_json()
+        if payload is None:
+            return
+        conversation = self.server.conversation
+        if parsed.path == "/api/prompt":
+            prompt = payload.get("prompt")
+            if not isinstance(prompt, str) or not prompt.strip():
+                self.send_json(400, {"error": "prompt is required"})
+                return
+            item = conversation.submit(prompt)
+            self.send_json(200, {"ok": True, "item": item, "state": conversation.snapshot()})
+            return
+        if parsed.path == "/api/drop":
+            item_id = payload.get("id")
+            if item_id is not None:
+                try:
+                    item_id = int(item_id)
+                except (TypeError, ValueError):
+                    self.send_json(400, {"error": "id must be an integer"})
+                    return
+            dropped = conversation.drop(item_id)
+            self.send_json(200, {"ok": dropped, "state": conversation.snapshot()})
+            return
+        if parsed.path == "/api/interrupt":
+            conversation.interrupt()
+            self.send_json(200, {"ok": True})
+            return
+        self.send_json(404, {"error": "not found"})
+
+    def read_json(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(length) if length > 0 else b""
+        if not raw:
+            return {}
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            self.send_json(400, {"error": "invalid JSON"})
+            return None
+        if not isinstance(payload, dict):
+            self.send_json(400, {"error": "JSON object expected"})
+            return None
+        return payload
+
+    def send_json(self, status, payload):
+        self.send_bytes(
+            status,
+            "application/json; charset=utf-8",
+            json.dumps(payload).encode("utf-8"),
+        )
+
+    def send_bytes(self, status, content_type, body):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def install_signal_handlers():
+    def stop(_signum, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Serve a local web interface to agentd")
+    parser.add_argument(
+        "--port", type=int, default=None, help="listen port (default: AGENTD_WEB_PORT or 8000)"
+    )
+    parser.add_argument("--verbose", "-v", action="store_true", help="log HTTP and agentctl activity")
+    args = parser.parse_args(argv)
+    if args.port is not None and not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 and 65535")
+    try:
+        config = Config(args)
+    except ValueError as error:
+        log(str(error))
+        return 2
+    if not 0 <= config.port <= 65535:
+        log(f"AGENTD_WEB_PORT must be between 0 and 65535, got {config.port}")
+        return 2
+    conversation = Conversation(config.agentctl, os.getcwd(), verbose=config.verbose)
+    try:
+        # There is intentionally no --host option: this server is loopback-only.
+        server = WebServer(("127.0.0.1", config.port), config, conversation)
+    except OSError as error:
+        conversation.stop()
+        log(str(error))
+        return 1
+    install_signal_handlers()
+    host, port = server.server_address[:2]
+    print(f"agentd-web: listening on http://{host}:{port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        conversation.stop()
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
