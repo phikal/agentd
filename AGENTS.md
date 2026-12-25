@@ -80,9 +80,10 @@ requests use `Types.context_window` starting at the newest `compact_seed`.
 - Configuration and environment variables use the `AGENTD_` prefix; provider credential variables
   keep their upstream names (`OPENAI_API_KEY`, etc.).
 - Record notable user-facing changes in `docs/CHANGELOG.md` under `[Unreleased]`.
-- Commit each small feature or fix separately, with its tests and documentation. Match recent
-  commit subjects, check the staged diff, and exclude unrelated work. Small commits with concise
-  explanations provide a readable record of what changed and why, complementing the session output
+- Commit every small, self-contained change eagerly as soon as it is ready, rather than waiting
+  for the whole task to finish. Commit each feature or fix separately, with its tests and
+  documentation. Match recent commit subjects, check the staged diff, and exclude unrelated or
+  pre-existing user work. Concise commits let the user follow progress alongside the session output
   log when reviewing the agent's background work.
 
 ## Manual checks and debugging

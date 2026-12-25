@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The agent now commits every small, self-contained change eagerly as soon as it is ready, instead
+  of waiting for the whole task to finish, so users can follow its progress in Git history.
+
 - `agentctl do` without a prompt or standard input now continues the newest session for the
   current directory instead of reporting a missing prompt.
 
