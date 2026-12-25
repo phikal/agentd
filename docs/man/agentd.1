@@ -10,10 +10,10 @@
 .Sh DESCRIPTION
 .Nm
 is the server behind
-.Xr agent-do 1 ,
-.Xr agent-shell 1 ,
+.Xr agentd-do 1 ,
+.Xr agentd-shell 1 ,
 and
-.Xr agent-todo 1 ,
+.Xr agentd-todo 1 ,
 with
 .Xr agentctl 1
 provided for administration.
@@ -368,9 +368,9 @@ preferred family, and full-sized over mini or nano tiers.
 .Fl -model Cm auto
 forces that inference.
 Before reading a prompt,
-.Xr agent-do 1
+.Xr agentd-do 1
 and
-.Xr agent-shell 1
+.Xr agentd-shell 1
 check even explicitly selected models against this catalog.
 The inferred model is recorded in the session together with the rest of the
 resolved selection.
@@ -455,9 +455,9 @@ before a model request when estimated context usage crosses
 percent of
 .Ev AGENTD_CONTEXT_LIMIT .
 The same records appear in the
-.Xr agent-do 1
+.Xr agentd-do 1
 and
-.Xr agent-todo 1
+.Xr agentd-todo 1
 .Fl -json
 streams and in output replayed by
 .Xr agentctl 1 .
@@ -539,9 +539,9 @@ The protocol between clients and daemons, newline-delimited JSON over Unix
 domain sockets, is documented at the top of
 .Pa lib/protocol.ml .
 .Sh SEE ALSO
-.Xr agent-do 1 ,
-.Xr agent-shell 1 ,
-.Xr agent-todo 1 ,
+.Xr agentd-do 1 ,
+.Xr agentd-shell 1 ,
+.Xr agentd-todo 1 ,
 .Xr agentctl 1 ,
 .Xr bwrap 1
 .Pp

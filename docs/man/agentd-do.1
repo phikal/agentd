@@ -1,8 +1,8 @@
 .Dd December 25, 2026
-.Dt AGENT-DO 1
+.Dt AGENTD-DO 1
 .Os
 .Sh NAME
-.Nm agent-do
+.Nm agentd-do
 .Nd run one prompt to completion and exit
 .Sh SYNOPSIS
 .Nm
@@ -37,9 +37,9 @@ Use
 to resume the newest session explicitly, including when supplying a follow-up
 prompt.
 Use
-.Xr agent-shell 1
+.Xr agentd-shell 1
 for an interactive conversation and
-.Xr agent-todo 1
+.Xr agentd-todo 1
 to process TODO notes.
 .Pp
 All output is strictly line-oriented: complete plain-text lines with no cursor
@@ -218,7 +218,7 @@ and
 .Cm [max_turns]
 and the error message of a failed run are written to standard error.
 Queue notices
-.Pq Ql agent-do: queued
+.Pq Ql agentd-do: queued
 and retry notices
 .Pq Ql retrying
 are written to standard error as they happen; in a record stream they are also
@@ -336,23 +336,23 @@ It exits 2 on command-line usage errors.
 .Sh EXAMPLES
 Run a one-shot prompt:
 .Bd -literal -offset indent
-agent-do "fix the failing test"
+agentd-do "fix the failing test"
 .Ed
 .Pp
 Review piped changes:
 .Bd -literal -offset indent
-git diff | agent-do "review these changes"
+git diff | agentd-do "review these changes"
 .Ed
 .Pp
 Continue the newest session, then update its recorded selection explicitly:
 .Bd -literal -offset indent
-agent-do --resume=latest "then update the changelog"
-agent-do --resume=SESSION_ID "use this exact session"
+agentd-do --resume=latest "then update the changelog"
+agentd-do --resume=SESSION_ID "use this exact session"
 .Ed
 .Pp
 Start a run, detach, and follow it later from another shell:
 .Bd -literal -offset indent
-agent-do --json "update the documentation"
+agentd-do --json "update the documentation"
 agentctl runs          # find the run id
 agentctl attach run-id
 .Ed
@@ -360,10 +360,10 @@ agentctl attach run-id
 Extract fields from the JSONL stream with
 .Xr jq 1 :
 .Bd -literal -offset indent
-agent-do --json "summarize this" |
+agentd-do --json "summarize this" |
     jq -r 'select(.type == "result") | .text' > summary.txt
 
-printf "explain x" | agent-do --json |
+printf "explain x" | agentd-do --json |
     jq -r 'select(.type == "result") | .session_id'
 .Ed
 .Pp
@@ -371,11 +371,11 @@ Write
 .Sq --
 before a prompt that begins with a dash:
 .Bd -literal -offset indent
-agent-do -- "-x is broken"
+agentd-do -- "-x is broken"
 .Ed
 .Sh SEE ALSO
-.Xr agent-shell 1 ,
-.Xr agent-todo 1 ,
+.Xr agentd-shell 1 ,
+.Xr agentd-todo 1 ,
 .Xr agentctl 1 ,
 .Xr agentd 1
 .Pp

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A small terminal front end for agentd.
 
-For each prompt it starts two client processes: `agent-do --json` submits
+For each prompt it starts two client processes: `agentd-do --json` submits
 the prompt (and its own output is discarded), while `agentctl attach --json`
 streams the run's journal into a transcript pane above the input line. The
 run id is found through `agentctl runs --json`. Prompts typed while a run is
@@ -25,8 +25,8 @@ RESULT_LINES = 8
 
 
 class App:
-    def __init__(self, agent_do, agentctl, cwd):
-        self.agent_do = agent_do
+    def __init__(self, agentd_do, agentctl, cwd):
+        self.agentd_do = agentd_do
         self.agentctl = agentctl
         self.cwd = cwd
         self.session = None
@@ -37,7 +37,7 @@ class App:
         self.history = []  # submitted prompts, oldest first
         self.history_pos = None  # index while browsing history; None when editing fresh
         self.queue = []
-        self.input_proc = None  # `agent-do --json`: submits the prompt
+        self.input_proc = None  # `agentd-do --json`: submits the prompt
         self.output_proc = None  # `agentctl attach --json`: streams the run's records
         self.command_active = False
         self.input_finished = False
@@ -76,7 +76,7 @@ class App:
     def start(self, prompt):
         self.lines.append(("user", "> " + prompt))
         known = {run.get("run_id") for run in self.list_runs()}
-        command = [self.agent_do, "--json"]
+        command = [self.agentd_do, "--json"]
         if self.session:
             command += ["--resume", self.session]
         command += ["--", prompt]
@@ -233,7 +233,7 @@ class App:
             self.session = record.get("id") or self.session
             provider, model = record.get("provider", ""), record.get("model", "")
             if (provider, model) != (self.provider, self.model):
-                self.lines.append(("notice", "agent-do: %s | %s" % (provider, model)))
+                self.lines.append(("notice", "agentd-do: %s | %s" % (provider, model)))
             self.provider, self.model = provider, model
         elif record.get("type") == "result":
             outcome = record.get("outcome", "error")
@@ -455,7 +455,7 @@ def main():
               "C-c interrupts a\nrun or quits, C-d quits when idle.")
         return 0
     app = App(
-        os.environ.get("AGENTD_TUI_AGENT_DO", "agent-do"),
+        os.environ.get("AGENTD_TUI_AGENTD_DO", "agentd-do"),
         os.environ.get("AGENTD_TUI_AGENTCTL", "agentctl"),
         os.getcwd(),
     )

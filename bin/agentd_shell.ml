@@ -9,7 +9,7 @@ let make_opts verbose new_daemon resume provider model effort =
 
 let cmd =
   let info =
-    Cmd.info "agent-shell" ~version:Version.version
+    Cmd.info "agentd-shell" ~version:Version.version
       ~doc:"run the interactive line-oriented read-eval-print loop"
       ~man:
         [
@@ -19,7 +19,7 @@ let cmd =
              by line when standard input is not a terminal. The session can be resumed with \
              --resume=ID or --resume=latest.";
           `S Manpage.s_see_also;
-          `P "agent-do(1), agent-todo(1), agentctl(1), agentd(1)";
+          `P "agentd-do(1), agentd-todo(1), agentctl(1), agentd(1)";
         ]
   in
   let opts_term =

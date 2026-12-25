@@ -45,11 +45,11 @@ inspects and administers the closest
 daemon and its recorded state.
 It does not submit prompts.
 Use
-.Xr agent-do 1
+.Xr agentd-do 1
 for one-shot prompts,
-.Xr agent-shell 1
+.Xr agentd-shell 1
 for an interactive REPL, and
-.Xr agent-todo 1
+.Xr agentd-todo 1
 for TODO processing.
 The old
 .Cm agentctl do ,
@@ -126,7 +126,7 @@ attaching is not lost; in
 .Fl -json
 mode the session header is replayed first.
 Plain output uses the annotations described in
-.Xr agent-do 1 .
+.Xr agentd-do 1 .
 .It Cm sessions Op Ar directory
 List recorded sessions for
 .Ar directory
@@ -214,10 +214,10 @@ Print the version.
 .El
 .Sh RUNS AND RE-ATTACHMENT
 Prompts submitted through
-.Xr agent-do 1 ,
-.Xr agent-shell 1 ,
+.Xr agentd-do 1 ,
+.Xr agentd-shell 1 ,
 or
-.Xr agent-todo 1
+.Xr agentd-todo 1
 become runs owned by the daemon.
 A run continues even if its client disconnects, and its events and final result
 are kept in a daemon-side journal.
@@ -279,7 +279,7 @@ agentctl stop /path/to/project
 agentctl kill /path/to/project
 .Ed
 .Sh SEE ALSO
-.Xr agent-do 1 ,
-.Xr agent-shell 1 ,
-.Xr agent-todo 1 ,
+.Xr agentd-do 1 ,
+.Xr agentd-shell 1 ,
+.Xr agentd-todo 1 ,
 .Xr agentd 1

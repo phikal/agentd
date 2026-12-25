@@ -14,7 +14,7 @@ let prompt_args_term =
 
 let cmd =
   let info =
-    Cmd.info "agent-do" ~version:Version.version
+    Cmd.info "agentd-do" ~version:Version.version
       ~doc:"run one prompt to completion and exit"
       ~man:
         [
@@ -25,7 +25,7 @@ let cmd =
              Use --resume=latest to continue the newest session, and agentctl attach ID to \
              replay a run.";
           `S Manpage.s_see_also;
-          `P "agent-shell(1), agent-todo(1), agentctl(1), agentd(1)";
+          `P "agentd-shell(1), agentd-todo(1), agentctl(1), agentd(1)";
         ]
   in
   let term =

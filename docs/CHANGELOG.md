@@ -2,13 +2,13 @@
 
 ## [Unreleased]
 
-- The prompt user interfaces are now separate executables: `agent-do` replaces `agentctl do`,
-  `agent-shell` replaces `agentctl shell`, and `agent-todo` replaces `agentctl todo`.
-  Continue a conversation with `agent-do --resume=latest` instead of `agentctl continue`.
+- The prompt user interfaces are now separate executables: `agentd-do` replaces `agentctl do`,
+  `agentd-shell` replaces `agentctl shell`, and `agentd-todo` replaces `agentctl todo`.
+  Continue a conversation with `agentd-do --resume=latest` instead of `agentctl continue`.
   `agentctl` is now administration-only (`attach`, `sessions`, `list`, `status`, `runs`, `stop`,
   `kill`, `help`, and `version`) and directs removed prompting commands to their replacements.
-  The mail, web, and IRC front ends use the new `AGENTD_MAIL_AGENT_DO`, `AGENTD_WEB_AGENT_DO`,
-  and `AGENTD_IRC_AGENT_DO` settings; the TUI adds `AGENTD_TUI_AGENT_DO` and retains
+  The mail, web, and IRC front ends use the new `AGENTD_MAIL_AGENTD_DO`, `AGENTD_WEB_AGENTD_DO`,
+  and `AGENTD_IRC_AGENTD_DO` settings; the TUI adds `AGENTD_TUI_AGENTD_DO` and retains
   `AGENTD_TUI_AGENTCTL` for attachment and run inspection. Manual pages, installation rules,
   and the website document the split. The command spellings in the older entries below describe
   the interfaces before this change.

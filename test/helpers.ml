@@ -90,16 +90,16 @@ let find_binaries () =
       let dir = Filename.dirname agentctl in
       let binary name = Filename.concat dir (name ^ ".exe") in
       let binaries =
-        (agentctl, binary "agentd", binary "agent_do", binary "agent_shell", binary "agent_todo")
+        (agentctl, binary "agentd", binary "agentd_do", binary "agentd_shell", binary "agentd_todo")
       in
       let missing =
         List.filter
           (fun (_, path) -> not (Sys.file_exists path))
           [
             ("agentd", binary "agentd");
-            ("agent_do", binary "agent_do");
-            ("agent_shell", binary "agent_shell");
-            ("agent_todo", binary "agent_todo");
+            ("agentd_do", binary "agentd_do");
+            ("agentd_shell", binary "agentd_shell");
+            ("agentd_todo", binary "agentd_todo");
           ]
       in
       match missing with

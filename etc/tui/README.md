@@ -1,9 +1,9 @@
 # Terminal front end
 
-`etc/tui/agentd-tui` is a small full-screen front end for agentd, built on `agent-do --json`.
+`etc/tui/agentd-tui` is a small full-screen front end for agentd, built on `agentd-do --json`.
 It shows the transcript of a conversation above an input line and a status bar, and it queues
 prompts: anything typed while the agent is still working on the previous prompt is sent after it,
-resuming the same session. Nothing in the core is TUI-aware: each prompt is one `agent-do`
+resuming the same session. Nothing in the core is TUI-aware: each prompt is one `agentd-do`
 process, and its records are rendered as they arrive. `agentctl attach` replays the run journal
 and `agentctl runs` locates new runs.
 
@@ -32,12 +32,12 @@ agentd-tui                     # in the directory the agent should work on
 
 While a run is in flight, submitted prompts are appended to a queue and drawn on their own
 rows directly above the input line, with the depth in the status bar. When the current run
-finishes, the next queued prompt starts with `agent-do --json --resume SESSION`, so the whole
+finishes, the next queued prompt starts with `agentd-do --json --resume SESSION`, so the whole
 terminal session is one agentd session and the model sees the earlier exchange.
 
 ```
 > write and run a hello world script
-agent-do: mock | mock
+agentd-do: mock | mock
 [write] hello.py
   created hello.py (1 line, 22 bytes)
 Wrote hello.py.
@@ -49,7 +49,7 @@ The demo page on the website shows the full screen captured from this session.
 
 ## Environment
 
-`AGENTD_TUI_AGENT_DO` overrides the prompt executable (default `agent-do` on `PATH`), and
+`AGENTD_TUI_AGENTD_DO` overrides the prompt executable (default `agentd-do` on `PATH`), and
 `AGENTD_TUI_AGENTCTL` overrides the administration executable used for `attach` and `runs`
 (default `agentctl`). Session, configuration, and daemon state are the user's usual XDG
 directories, so the daemon it starts is shared with the other clients for that directory.

@@ -2,7 +2,7 @@
 
 `etc/irc/` contains one localhost IRC server for agentd. Any IRC client can connect;
 each channel you join is a separate agentd session and workspace. The server answers
-messages through `agent-do --json` and resumes the channel's session on follow-up
+messages through `agentd-do --json` and resumes the channel's session on follow-up
 messages. Private messages to the server nickname use separate per-sender sessions.
 
 The only program to install is `agentd-ircd`; there is no separate bot to start. A recorded
@@ -38,7 +38,7 @@ listen address is always loopback.
 Provider credentials and selection use agentd's normal configuration. In particular,
 `AGENTD_PROVIDER`, `AGENTD_MODEL`, provider credential variables, and
 `$XDG_CONFIG_HOME/agentd/config.sh` (or `~/.config/agentd/config.sh`) are inherited by
-each `agent-do` run. No IRC-specific provider or model setting is needed.
+each `agentd-do` run. No IRC-specific provider or model setting is needed.
 
 ## Configuration
 
@@ -49,11 +49,11 @@ The optional IRC settings use the `AGENTD_IRC_` prefix:
 | `AGENTD_IRC_NICK` | `agentd` | Responding IRC nickname. |
 | `AGENTD_IRC_ALLOW` | `*` | Comma-separated sender nick patterns; `*` accepts everyone. |
 | `AGENTD_IRC_DIR` | `~/agentd-irc` | Root for per-channel workspaces. |
-| `AGENTD_IRC_AGENT_DO` | `agent-do` | Prompt client executable to run. |
+| `AGENTD_IRC_AGENTD_DO` | `agentd-do` | Prompt client executable to run. |
 | `AGENTD_IRC_TIMEOUT` | `120` | Seconds allowed for one agent run. |
 | `AGENTD_IRC_STATE_FILE` | `$XDG_STATE_HOME/agentd/irc/sessions.json` | Channel-to-session mappings. |
 
-Use `--verbose` for agent-do diagnostics.
+Use `--verbose` for agentd-do diagnostics.
 
 ## Security
 
