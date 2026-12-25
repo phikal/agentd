@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd demos: the web front end</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="home" href="../index.html">
+<link rel="up" href="index.html">
+<link rel="prev" href="tui.html">
+<link rel="next" href="irc.html">
+</head>
+<body>
+
+<header>
+<nav>
+<a href="../index.html">agentd</a> |
+<a href="index.html">demos</a>: <strong>web front end</strong> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</nav>
+</header>
+
+<hr>
+
+<main>
+
+<p>
+<code>etc/web/agentd-web</code> is a small local web interface built on the same
+<code>agentctl do --json</code> records as the <a href="tui.html">terminal front end</a>. It
+serves one conversation for the directory it was started in: the transcript, an input box, an
+interrupt button, and a prompt queue that the browser polls for and updates as runs progress.
+Nothing in the core is web-aware.
+</p>
+
+<p>
+The prompts below were typed while the first run was still working, so the second waited in
+the queue and then started as a run resuming the same session. These are the transcript pane
+and the queue section captured with the scripted <code>mock</code> provider, with the status
+line from the page header:
+</p>
+
+<pre><samp>&gt; <kbd>write and run a hello world script</kbd>
+agentctl: mock | mock
+[write] hello.py
+  created hello.py (1 line, 22 bytes)
+
+queued:
+what does hello.py print?                 [drop]
+
+mock | mock | working | queued 1</samp></pre>
+
+<pre><samp>&gt; <kbd>write and run a hello world script</kbd>
+agentctl: mock | mock
+[write] hello.py
+  created hello.py (1 line, 22 bytes)
+[bash] python3 hello.py
+  hello, world
+Wrote hello.py and ran it: it prints hello, world.
+&gt; <kbd>what does hello.py print?</kbd>
+hello.py prints hello, world.
+
+mock | mock | idle</samp></pre>
+
+<p>
+The first screen shows the queue above the input box while the first run is in flight, with
+the second prompt waiting and the status line naming the queue depth. The second screen is
+the finished conversation: the queued prompt started with
+<code>agentctl do --json --resume <var>SESSION</var></code>, so the model still has
+<code>hello.py</code> and its own earlier answer in context.
+</p>
+
+<h2>Setup</h2>
+
+<pre>
+    make
+    install -Dm755 etc/web/agentd-web ~/.local/bin/agentd-web
+    agentd-web
+</pre>
+
+<p>
+Run it in the directory the agent should work on, then open
+<a href="http://127.0.0.1:8000/">http://127.0.0.1:8000/</a>. <code>--port</code> selects
+another port, the listen address is always loopback, and <code>AGENTD_WEB_AGENTCTL</code>
+overrides the <code>agentctl</code> executable. Provider selection, credentials,
+<code>AGENTD_MOCK_SCRIPT</code>, and <code>config.sh</code> are read by <code>agentctl</code>
+as usual.
+</p>
+
+<h2>How it is put together</h2>
+
+<ul>
+<li><code>[write] hello.py</code> -- a tool call rendered from the record stream, with its
+    result indented underneath; the page renders the same records as the TUI and the REPL.</li>
+<li><code>queued: what does hello.py print?</code> -- a prompt submitted while the first run
+    was in flight. The <code>drop</code> button beside it removes it from the queue before it
+    runs.</li>
+<li><code>Interrupt</code> -- sends <code>SIGINT</code> to the running <code>agentctl</code>,
+    which cancels the run in the daemon and reports it as <code>[interrupted]</code>; a later
+    prompt resumes the same session.</li>
+<li>the status line -- names the provider and model and reads <code>working</code> or
+    <code>idle</code>, with the queue depth on the right when prompts are waiting.</li>
+</ul>
+
+<p>
+The page polls <code>/api/state?since=<var>SEQ</var></code> for the transcript after sequence
+number <var>SEQ</var>; <code>POST /api/prompt</code> starts or queues a prompt,
+<code>POST /api/drop</code> drops a queued prompt, and <code>POST /api/interrupt</code>
+cancels the running one. Typing <kbd>Enter</kbd> sends, <kbd>Shift+Enter</kbd> inserts a
+newline, and <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts while the input is empty.
+The script and its API table are in
+<a href="https://github.com/phikal/agentd/blob/master/etc/web/README.md">etc/web/README.md</a>.
+</p>
+
+<h2>Security</h2>
+
+<p>
+Like the other front ends, <code>agentd-web</code> has no authentication and no encryption,
+and it gives whoever can reach the port the agent's tools and permissions. It listens on
+<code>127.0.0.1</code> only; do not put it in front of an untrusted network.
+</p>
+
+<h2>The end-to-end test</h2>
+
+<p>
+<code>python3 etc/web/test_web.py</code> drives the real <code>agentctl</code> with the
+scripted mock provider through the HTTP API and checks queueing, dropping a queued prompt,
+answers arriving in order, interruption, resuming after an interrupt, and the single shared
+session. It prints:
+</p>
+
+<pre>
+ok: the page serves the chat interface
+ok: the server starts idle
+ok: the first prompt is accepted
+ok: the second prompt is accepted while the first runs
+ok: a prompt sent during a run is queued
+ok: the first answer is streamed to the transcript
+ok: the queued prompt runs after the first completes
+ok: answers arrive in the order submitted
+ok: both prompts are queued behind the active run
+ok: a queued prompt can be dropped
+ok: the dropped prompt leaves the queue
+ok: the remaining queued prompt still runs
+ok: the dropped prompt adds no transcript line
+ok: an interrupt request is accepted
+ok: interrupting a run reports the interrupted outcome
+ok: a later prompt resumes the conversation after an interrupt
+ok: incremental polling returns only new events
+ok: all prompts share one session
+ok: the session has one user item per executed prompt
+ok: status reports provider, model, and session
+all web example checks passed
+</pre>
+
+</main>
+
+<hr>
+
+<footer>
+<p>
+<a href="tui.html">previous: the terminal front end</a>
+</p>
+<p>
+<a href="irc.html">next: the IRC front end</a>
+</p>
+</footer>
+
+</body>
+</html>
