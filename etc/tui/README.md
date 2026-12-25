@@ -29,15 +29,14 @@ agentd-tui                     # in the directory the agent should work on
 
 ## Queueing
 
-While a run is in flight, submitted prompts are appended to a queue and shown as
-`queued: PROMPT` in the transcript, with the depth in the status bar. When the current run
+While a run is in flight, submitted prompts are appended to a queue and drawn on their own
+rows directly above the input line, with the depth in the status bar. When the current run
 finishes, the next queued prompt starts with `agentctl do --json --resume SESSION`, so the whole
 terminal session is one agentd session and the model sees the earlier exchange.
 
 ```
 > write and run a hello world script
 agentctl: mock | mock
-queued: what does hello.py print?
 [write] hello.py
   created hello.py (1 line, 22 bytes)
 Wrote hello.py.
