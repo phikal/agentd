@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Plain one-shot output (`agentctl do` without `--json` or `--sexp`) now streams tool call
+  annotations and background task reports as they happen, matching the interactive REPL and
+  `--todo`; `--verbose` still adds the contents `read` returns.
+
 - REPL color, bell, and notifications now depend on standard output being a terminal, so
   redirecting stdout to a file no longer writes escape sequences and BEL characters into it
   even when stderr is still a terminal.
