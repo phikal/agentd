@@ -166,8 +166,20 @@ let editor_lock path =
     let version =
       String.sub file_name prefix_length (String.length file_name - prefix_length - 1)
     in
-    String.for_all
-      (fun c -> (c >= '0' && c <= '9') || c = '.' || c = '-' || c = ':') version
+    let version_char c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || String.contains "-:#@^._" c
+    in
+    let digits string =
+      String.for_all (fun c -> c >= '0' && c <= '9') string
+    in
+    match String.index_opt version '~' with
+    | None -> String.for_all version_char version
+    | Some tilde ->
+        tilde > 0 && tilde + 1 < String.length version
+        && String.for_all version_char (String.sub version 0 tilde)
+        && digits
+             (String.sub version (tilde + 1) (String.length version - tilde - 1))
   in
   let direct = emacs_name name || vim_name name in
   if direct then true
