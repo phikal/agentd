@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""End-to-end checks for the local IRC server and agentd IRC client.
+"""End-to-end checks for the single localhost IRC/agentd server.
 
 Run after `make` from the repository root:
     python3 etc/irc/test_irc.py
@@ -9,28 +9,19 @@ Run after `make` from the repository root:
 import glob
 import json
 import os
+import selectors
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-BOT = os.path.join(HERE, "agentd-irc")
 SERVER = os.path.join(HERE, "agentd-ircd")
 AGENTCTL = os.path.join(ROOT, "_build", "default", "bin", "agentctl.exe")
-
-def load_server():
-    from importlib.machinery import SourceFileLoader
-
-    return SourceFileLoader("agentd_ircd", SERVER).load_module()
-
-
-ircd = load_server()
 
 
 def check(condition, message):
@@ -76,11 +67,28 @@ class TestClient:
         self.sock.close()
 
 
-def start_server():
-    server = ircd.IrcServer(("127.0.0.1", 0), ircd.Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server
+def start_server(env):
+    proc = subprocess.Popen(
+        [sys.executable, SERVER, "--port", "0", "--verbose"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    selector = selectors.DefaultSelector()
+    selector.register(proc.stdout, selectors.EVENT_READ)
+    if not selector.select(timeout=15):
+        proc.kill()
+        out, err = proc.communicate()
+        raise AssertionError(f"server did not start; stdout={out!r} stderr={err!r}")
+    line = proc.stdout.readline().strip()
+    selector.close()
+    if not line.startswith("agentd-ircd: listening on 127.0.0.1:"):
+        proc.kill()
+        out, err = proc.communicate()
+        raise AssertionError(f"unexpected server startup: {line!r}; stdout={out!r} stderr={err!r}")
+    port = int(line.rsplit(":", 1)[1])
+    return proc, port
 
 
 def main():
@@ -99,8 +107,12 @@ def main():
         # Each new session starts at the first scripted turn; resuming advances it.
         for answer in ("first answer", "second answer"):
             handle.write(f"text {answer}\nend-turn\n")
-    server = start_server()
-    port = server.server_address[1]
+    # No IRC-specific provider variable is needed: agentctl reads this just like
+    # it does for any other client.
+    config_dir = os.path.join(config, "agentd")
+    os.makedirs(config_dir, exist_ok=True)
+    with open(os.path.join(config_dir, "config.sh"), "w", encoding="utf-8") as handle:
+        handle.write("export AGENTD_PROVIDER=mock\n")
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": home,
@@ -108,27 +120,17 @@ def main():
         "XDG_STATE_HOME": state,
         "XDG_RUNTIME_DIR": run,
         "AGENTD_MOCK_SCRIPT": mock_script,
-        "AGENTD_IRC_HOST": "127.0.0.1",
-        "AGENTD_IRC_PORT": str(port),
         "AGENTD_IRC_NICK": "agentd",
-        "AGENTD_IRC_CHANNEL": "#room",
         "AGENTD_IRC_ALLOW": "alice",
         "AGENTD_IRC_DIR": work,
         "AGENTD_IRC_AGENTCTL": AGENTCTL,
-        "AGENTD_IRC_PROVIDER": "mock",
         "AGENTD_IRC_STATE_FILE": os.path.join(state, "irc.json"),
     }
-    bot = None
+    server = None
     alice = None
     mallory = None
     try:
-        bot = subprocess.Popen(
-            [sys.executable, BOT, "--verbose"],
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        server, port = start_server(env)
         alice = TestClient(port, "alice")
         alice.send("JOIN #room")
         alice.until(" 366 ")
@@ -153,28 +155,31 @@ def main():
         mallory.send("PRIVMSG agentd :not allowed")
         time.sleep(0.5)
         check(not any(" PRIVMSG mallory :" in line for line in mallory.lines), "disallowed sender gets no answer")
-        # /invite is a local control command; the bot joins the requested channel.
-        alice.send("PRIVMSG agentd :/invite #other")
-        alice.until(" INVITE alice :#other")
+        # Joining a new channel automatically creates another agent session.
         alice.send("JOIN #other")
         alice.until(" 366 ")
-        alice.send("@+typing=alice PRIVMSG #other :invited task")
+        alice.send("@+typing=alice PRIVMSG #other :new channel task")
         other = alice.until(" PRIVMSG #other :first answer")
-        check(
-            other is not None,
-            "invite joins a channel and its new session starts at the first scripted turn",
-        )
-        print("all IRC example checks passed")
+        check(other is not None, "a newly joined channel gets its own session")
+        # Basic commands used by IRC clients during connection and channel setup.
+        alice.send("WHO #room")
+        alice.until(" 315 ")
+        alice.send("NAMES #room")
+        alice.until(" 366 ")
+        print("all IRC server checks passed")
     finally:
-        if bot is not None:
-            bot.terminate()
+        for client in (alice, mallory):
+            if client is not None:
+                client.close()
+        if server is not None:
+            server.terminate()
             try:
-                _out, bot_err = bot.communicate(timeout=10)
+                _out, server_err = server.communicate(timeout=10)
             except subprocess.TimeoutExpired:
-                bot.kill()
-                _out, bot_err = bot.communicate()
-            if bot.returncode not in (0, -15):
-                print("BOT STDERR:\n" + bot_err, file=sys.stderr)
+                server.kill()
+                _out, server_err = server.communicate()
+            if server.returncode not in (0, -15):
+                print("SERVER STDERR:\n" + server_err, file=sys.stderr)
         for directory in [work] + glob.glob(os.path.join(work, "*")):
             if os.path.isdir(directory):
                 subprocess.run(
@@ -185,11 +190,6 @@ def main():
                     stderr=subprocess.DEVNULL,
                     timeout=30,
                 )
-        for client in (alice, mallory):
-            if client is not None:
-                client.close()
-        server.shutdown()
-        server.server_close()
         shutil.rmtree(temp, ignore_errors=True)
 
 
