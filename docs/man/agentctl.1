@@ -100,10 +100,14 @@ With
 the environment decides: NO_COLOR, CLICOLOR=0, and
 .Ev TERM Ns = Ns dumb
 disable color, CLICOLOR_FORCE and FORCE_COLOR enable it even off a terminal,
-and otherwise color is only used when the output is a terminal.
+and otherwise color is only used when standard output is a terminal.
 The REPL reads complete lines with a plain
 .Ql >\&
 prompt and never enters raw mode.
+The prompt is printed only when standard input is a terminal, so piping lines into
+.Cm shell
+leaves standard output free of prompt text; terminal control sequences in an input line
+(such as the bytes an arrow key produces) are removed before the line becomes a prompt.
 The final assistant message goes to standard output.
 Queue and retry notices go to standard error as they happen; the provider banner,
 usage statistics, and the resume and re-attach hints go to standard error and are
@@ -270,6 +274,8 @@ attaching replays the run's journal from the beginning.
 .It Cm shell
 Run the interactive read-eval-print loop.
 This is the default when no subcommand is given.
+Each line of standard input is one prompt or shell escape; when standard input is not a
+terminal, no prompt is printed and the input is processed line by line.
 .It Cm do Op Ar prompt ...
 Run a single prompt to completion and exit.
 The final assistant message goes to standard output; the provider banner,
