@@ -13,6 +13,12 @@
   and the website document the split. The command spellings in the older entries below describe
   the interfaces before this change.
 
+- Provider keys are now refreshed by the client on each resolve and prompt over the user-only
+  local RPC, so a long-lived daemon no longer authenticates with a stale startup key after the
+  user's key changes. This fixes HTTP 401 failures such as `unknown user` in the interactive
+  shell without requiring a daemon restart. The key is used only for that request and is not
+  written to sessions, run journals, or provider traces. The RPC protocol generation is now 4.
+
 - The website's demo section now covers every example front end: new web and IRC demo pages
   show recorded mock-provider sessions of `etc/web/agentd-web` and `etc/irc/agentd-ircd`
   alongside the existing mail, TUI, REPL, one-shot, and task pages, and the example READMEs

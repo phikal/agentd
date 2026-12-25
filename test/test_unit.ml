@@ -295,6 +295,39 @@ let test_text () =
   check string "incomplete UTF-8 is discarded at EOF" "a"
     (Text.sanitize_terminal_text "a\240\159\152")
 
+let test_request_credentials () =
+  let cfg =
+    { Config.env = [ ("OPENROUTER_API_KEY", "stale"); ("UNRELATED", "kept") ] }
+  in
+  let params =
+    Jsonu.obj
+      [
+        Jsonu.field "api_key_env" (`String "OPENROUTER_API_KEY");
+        Jsonu.field "api_key" (`String "current");
+      ]
+  in
+  let updated = Daemon.with_request_credentials ~cfg params in
+  check (option string) "current key overrides the daemon key" (Some "current")
+    (Config.getenv updated "OPENROUTER_API_KEY");
+  check (option string) "other settings are retained" (Some "kept")
+    (Config.getenv updated "UNRELATED");
+  check (option string) "the original configuration is unchanged" (Some "stale")
+    (Config.getenv cfg "OPENROUTER_API_KEY");
+  let missing_key =
+    Jsonu.obj [ Jsonu.field "api_key_env" (`String "OPENROUTER_API_KEY") ]
+  in
+  check (option string) "older requests keep the daemon key" (Some "stale")
+    (Config.getenv (Daemon.with_request_credentials ~cfg missing_key) "OPENROUTER_API_KEY");
+  let empty_key =
+    Jsonu.obj
+      [
+        Jsonu.field "api_key_env" (`String "OPENROUTER_API_KEY");
+        Jsonu.field "api_key" (`String "");
+      ]
+  in
+  check (option string) "an empty key does not erase the daemon key" (Some "stale")
+    (Config.getenv (Daemon.with_request_credentials ~cfg empty_key) "OPENROUTER_API_KEY")
+
 let test_protocol () =
   let request =
     Protocol.request ~id:7 ~method_name:"resolve"
@@ -1456,6 +1489,7 @@ let tests =
     test_case "paths" `Quick test_paths;
     test_case "text helpers" `Quick test_text;
     test_case "protocol messages" `Quick test_protocol;
+    test_case "request credentials" `Quick test_request_credentials;
     test_case "diff" `Quick test_diff;
     test_case "config and selection" `Quick test_config;
     test_case "selection resolution" `Quick test_selection;

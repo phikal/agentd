@@ -41,9 +41,9 @@ itself and its dependencies are unchanged. Nothing in the core is email-aware: t
    ```
 
    `AGENTD_MAIL_ADDRESS`, `AGENTD_MAIL_IMAP_HOST`, and a password are required; the rest have
-   defaults. Provider credentials (`OPENAI_API_KEY`, ...) are read by the agentd daemon, as
-   usual, so export them in the environment the poller runs with (the systemd unit uses
-   `~/.config/agentd/mail.env` for both).
+   defaults. Provider credentials (`OPENAI_API_KEY`, ...) are read from the poller's environment
+   and sent to the daemon over the local RPC, so export them where the poller runs (the systemd
+   unit uses `~/.config/agentd/mail.env` for both).
 
 4. Give the agent a workspace and reply etiquette:
 

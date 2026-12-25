@@ -32,6 +32,18 @@ let selection_of_params params =
       effort = Jsonu.get_string "effort" params;
     }
 
+(* A client's current provider key takes precedence over the daemon's startup environment for
+   one request. Both fields are required so an older client, or a provider without a key, keeps
+   the daemon's existing configuration unchanged. *)
+let with_request_credentials ~cfg params =
+  match (Jsonu.get_string "api_key_env" params, Jsonu.get_string "api_key" params) with
+  | Some name, Some key when name <> "" && key <> "" ->
+      { Config.env = (name, key) :: cfg.Config.env }
+  | _ -> cfg
+
+let config_of_params params =
+  with_request_credentials ~cfg:(Config.load ()) params
+
 let daemon_json (d : Registry.daemon) =
   Jsonu.obj
     [
@@ -213,7 +225,7 @@ let follow_run conn ~id (run : Runs.run) ~after =
    worker fiber for that directory when none is running. Events are appended to the run
    journal; attached clients render them. *)
 let start_run (st : state) (run : Runs.run) ~cwd ~params =
-  let cfg = Config.load () in
+  let cfg = config_of_params params in
   let on_event event =
     (match event with
     | Agent.Started { session_id; provider; model; _ } ->
@@ -298,7 +310,7 @@ let handle_resolve (st : state) conn ~id ~params =
   | Some owner when owner.id <> st.daemon.id ->
       forward_request st conn ~id ~method_name:"resolve" ~params ~target_socket:owner.socket
   | _ ->
-      let cfg = Config.load () in
+      let cfg = config_of_params params in
       let requested = selection_of_params params in
       let resume_id = Jsonu.get_string "resume_id" params in
       let continue_session =

@@ -4,8 +4,9 @@
    A shell script at ~/.config/agentd/config.sh (or $XDG_CONFIG_HOME/agentd/config.sh), when
    present, is sourced in a shell inheriting the process environment and the variables it
    exports are used as configuration. Explicit process environment variables override the
-   script, and the script overrides compiled-in defaults. Explicit selection flags and resumed
-   session headers are layered above by [Selection].
+   script, and the script overrides compiled-in defaults. A provider key supplied by the client
+   overrides both for one request. Explicit selection flags and resumed session headers are
+   layered above by [Selection].
 
    Provider, model, and effort selection resolves field by field from, highest first: the
    explicit request (--provider/--model/--effort), the resumed session's recorded selection,

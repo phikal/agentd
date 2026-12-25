@@ -309,7 +309,11 @@ see the configuration documentation in
 .Xr agentd 1
 for the full list.
 .It Ev OPENAI_API_KEY , Ev ANTHROPIC_API_KEY , Ev OPENROUTER_API_KEY , Ev OPENCODE_API_KEY , Ev DEEPSEEK_API_KEY
-Export the key for your provider before the daemon starts.
+Export the key for your provider before running the client.
+The current key is sent to the daemon over the user-only local socket for each
+resolve and prompt, so changing it takes effect even when an existing daemon
+remains running.
+The key is not written to sessions, run journals, or provider traces.
 Both OpenCode providers use
 .Ev OPENCODE_API_KEY .
 Custom compatible endpoints use
