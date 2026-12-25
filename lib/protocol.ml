@@ -84,16 +84,21 @@ let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -
       f conn)
 
 (* Send one JSON message. Write failures (the peer disconnected) are swallowed: callers only care
-   that the run finished and persisted. *)
+   that the run finished and persisted.
+   A write that fails leaves the writer unusable, and a fiber that waited on the flush is woken
+   with [Eio.Buf_write.Flush_aborted] when the connection's switch closes. Both must stay inside
+   the critical section: an exception escaping an [Eio.Mutex.use_rw] disables the mutex for good,
+   and every later [send] on that connection would then raise [Poisoned] into its caller. The
+   critical section is protected from cancellation for the same reason. *)
 let send conn json =
-  Eio.Mutex.use_rw ~protect:false conn.write_mutex (fun () ->
+  Eio.Mutex.use_rw ~protect:true conn.write_mutex (fun () ->
       try
         if not (Eio.Buf_write.is_closed conn.writer) then begin
           Eio.Buf_write.string conn.writer (Jsonu.to_string json);
           Eio.Buf_write.string conn.writer "\n";
           Eio.Buf_write.flush conn.writer
         end
-      with Eio.Io _ | End_of_file | Sys_error _ | Unix.Unix_error _ | Failure _ -> ())
+      with _ -> ())
 
 (* Reading returns [None] for a closed or broken connection so callers can distinguish a
    detached client or daemon from a protocol error. Cancellation is passed through: a fiber that
