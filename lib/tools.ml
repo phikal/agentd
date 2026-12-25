@@ -556,7 +556,9 @@ let bash_tool ctx args =
                 | Error message -> message
                 | Ok (executable, argv) ->
                 let task = Task.create_task ~registry:ctx.tasks ~session_id:ctx.session_id ?name ~command () in
-                Task.launch ~executable ~argv ~env_overrides:(git_author_env ~model:ctx.model ctx.cfg) ~env:ctx.env ~daemon_sw:ctx.sw ~cwd:ctx.cwd ~task;
+                Task.launch ~cfg:ctx.cfg ~executable ~argv
+                  ~env_overrides:(git_author_env ~model:ctx.model ctx.cfg)
+                  ~env:ctx.env ~daemon_sw:ctx.sw ~cwd:ctx.cwd ~task;
                 let registered = ref false in
                 let register () =
                   if not !registered then begin

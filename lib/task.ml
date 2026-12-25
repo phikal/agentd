@@ -109,20 +109,24 @@ let shell_command () =
       let shell = Paths.shell () in
       (shell, [| shell; "-c" |])
 
-(* Build an explicit environment with [overrides] replacing inherited values. Returns [None] when
-   there is nothing to override so the child simply inherits the daemon environment. *)
-let environment_with overrides =
-  if overrides = [] then None
-  else
-    let overridden = List.map fst overrides in
-    let inherited =
-      Array.to_list (Unix.environment ())
-      |> List.filter (fun entry ->
-             match String.index_opt entry '=' with
-             | Some i -> not (List.mem (String.sub entry 0 i) overridden)
-             | None -> true)
-    in
-    Some (Array.of_list (inherited @ List.map (fun (k, v) -> k ^ "=" ^ v) overrides))
+(* Tool commands need the user's build environment, not the daemon's provider keys. *)
+let environment_with ~cfg overrides =
+  let keys =
+    Config.all_providers cfg |> List.filter_map (fun (d : Config.provider_def) -> d.api_key_env)
+  in
+  let excluded = keys @ List.map fst overrides in
+  let inherited =
+    Unix.environment () |> Array.to_list
+    |> List.filter (fun entry ->
+           match String.index_opt entry '=' with
+           | Some i ->
+               let name = String.sub entry 0 i in
+               not (List.mem name excluded
+                    || (String.starts_with ~prefix:Config.provider_env_prefix name
+                        && String.ends_with ~suffix:"_HEADERS" name))
+           | None -> true)
+  in
+  Array.of_list (inherited @ List.map (fun (k, v) -> k ^ "=" ^ v) overrides)
 
 (* Resolve the executable and argv for a shell command, wrapping it in the configured
    filesystem sandbox when available. *)
@@ -131,9 +135,9 @@ let prepare_command ~(cfg : Config.t) ~cwd ~command =
   let argv = Array.to_list argv_prefix @ [ command ] in
   Sandbox.command cfg ~cwd ~shell ~argv
 
-let launch ~env_overrides ~(env : Eio_unix.Stdenv.base) ~(daemon_sw : Switch.t) ~cwd
+let launch ~cfg ~env_overrides ~(env : Eio_unix.Stdenv.base) ~(daemon_sw : Switch.t) ~cwd
     ~executable ~argv ~(task : t) =
-  let child_env = environment_with env_overrides in
+  let child_env = environment_with ~cfg env_overrides in
   Fiber.fork ~sw:daemon_sw (fun () ->
       try
         Switch.run @@ fun task_sw ->
@@ -147,7 +151,7 @@ let launch ~env_overrides ~(env : Eio_unix.Stdenv.base) ~(daemon_sw : Switch.t) 
           Eio_unix.Process.spawn_unix ~sw:task_sw mgr ~cwd:cwd_path ~pgid:0
             ~fds:
               [ (0, null, `Blocking); (1, w_fd, `Blocking); (2, w_fd, `Blocking) ]
-            ?env:child_env ~executable argv
+            ~env:child_env ~executable argv
         in
         Eio.Mutex.use_rw ~protect:false task.mutex (fun () ->
             task.pid <- Some (Eio.Process.pid proc));
