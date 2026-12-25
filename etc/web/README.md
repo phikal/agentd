@@ -19,7 +19,9 @@ agentd-web                    # in the directory the agent should work on
 
 Then open <http://127.0.0.1:8000/>. `--port` selects another port; the listen address is always
 loopback. `AGENTD_WEB_AGENTD_DO` overrides the `agentd-do` executable (default `agentd-do` on
-`PATH`), and `AGENTD_WEB_PORT` sets the default port.
+`PATH`), `AGENTD_WEB_AGENTCTL` overrides the `agentctl` executable used for provider and
+model discovery (default: sibling of `agentd-do`, else `agentctl` on `PATH`), and
+`AGENTD_WEB_PORT` sets the default port.
 
 The first prompt starts a session; each later prompt runs
 `agentd-do --json --resume SESSION` in the same directory, so the whole page is one
@@ -42,9 +44,18 @@ API is:
 | --- | --- |
 | `GET /` | the single-page interface |
 | `GET /api/state?since=N` | state and events after sequence number `N` |
+| `GET /api/providers` | configured providers from `agentctl providers --json` |
+| `GET /api/models?provider=ID` | model ids from `agentctl models --json` (default: the selected provider) |
 | `POST /api/prompt` | `{"prompt": "..."}`; starts or queues a prompt |
 | `POST /api/drop` | `{"id": N}` drops a queued prompt (no id: the newest) |
 | `POST /api/interrupt` | cancels the running prompt |
+| `POST /api/selection` | `{"provider": "...", "model": "..."}` sets the next prompt's selection |
+
+Selecting a provider resets the model to automatic, because a model id from the old provider
+rarely exists on the new one. Empty or `auto` selections return to the provider and model
+`agentd-do` resolves from configuration and the resumed session. The provider and model
+dropdowns above the transcript read these endpoints and pass `--provider`/`--model` to
+`agentd-do` for subsequent prompts.
 
 ## Security
 
