@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- An `etc/tui/` example is a small curses front end for `agentctl`: a transcript pane, an input
+  line, and a status bar with the provider, model, and queue depth. Prompts typed while a run is
+  still going are queued and sent afterwards with `agentctl do --json --resume SESSION`, so the
+  whole terminal session is one agentd session. The script is Python 3 and the standard library
+  only, like `etc/mail/`, and an end-to-end test drives it through a pty to cover queueing.
+
 - Git-style executable hooks are gone, with their documentation, their `before-prompt`,
   `after-prompt`, `before-tool`, and `after-tool` events, the `hooks.timeout` and `no_hooks`
   settings, and `AGENTD_NO_HOOKS`. Everything a host program needs from a run is already

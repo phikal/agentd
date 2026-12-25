@@ -26,7 +26,8 @@ Core functionality
 - Automation: a `--json` record stream, the same records as s-expressions
   for `--sexp` readers such as the example Emacs client in `etc/emacs/`,
   and newline-delimited JSON over Unix sockets for scripts, mail, and
-  orchestrators.
+  orchestrators. `etc/tui/` is a curses front end with a prompt queue
+  built on `--json`.
 
 [OpenAI]: https://platform.openai.com/docs
 [Anthropic]: https://docs.anthropic.com/
