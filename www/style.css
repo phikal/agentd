@@ -6,7 +6,7 @@
 }
 
 code, kbd, pre, samp {
-  font-family: inherit;
+  font-family: monospace, monospace;
 }
 kbd {
   font-weight: bold;
