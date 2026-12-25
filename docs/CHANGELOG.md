@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The redundant `agentctl start` subcommand is removed; prompts start the required daemon
+  automatically, and `--new` selects a daemon rooted at the current directory.
+
 - `write` and `edit` refuse Emacs interlock, autosave, and backup files and Vim swap siblings,
   including dangling symlinks, before forwarding the request to another daemon. Shell commands
   are not affected.

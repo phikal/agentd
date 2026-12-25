@@ -89,7 +89,7 @@ requests use `Types.context_window` starting at the newest `compact_seed`.
 - `AGENTD_TRANSCRIPT=path` appends the model-facing conversation.
 - Point `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_RUNTIME_DIR` at scratch directories when
   testing so the user's own sessions and daemons stay untouched.
-- `agentctl list|status|start|stop` inspects daemons. Stop only daemons you started.
+- `agentctl list|status|stop` inspects or stops daemons. Stop only daemons you started.
 
 ## Tests
 

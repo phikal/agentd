@@ -600,8 +600,8 @@ let test_e2e_client_stops_reading () =
         let result = agentctl t [ "status"; t.proj ] [] in
         (exit_code result, field "pid: " result.stdout, field "socket: " result.stdout)
       in
-      let started = agentctl t [ "start"; t.proj ] [] in
-      check int "daemon started" 0 (exit_code started);
+      let started = agentctl t [ "do"; "--provider"; "mock"; "start" ] [] in
+      check int "daemon started by a prompt" 0 (exit_code started);
       let code, pid, socket = status () in
       check int "status exit 0" 0 code;
       let pid = Option.get pid in
@@ -1165,10 +1165,10 @@ let test_e2e_unsafe_runtime_dir () =
         (contains_substring ~sub:"has mode 0755; expected 0700" result.stderr);
       check int "startup leaves the unsafe mode untouched" 0o755
         (Unix.stat runtime).st_perm;
-      let started = agentctl t [ "start"; t.proj ] [] in
-      check int "agentctl start reports the unsafe directory" 1 (exit_code started);
-      check bool "agentctl start explains the required mode" true
-        (contains_substring ~sub:"has mode 0755; expected 0700" started.stderr);
+      let removed = agentctl t [ "start"; t.proj ] [] in
+      check int "agentctl start is removed" 2 (exit_code removed);
+      check bool "removed command is reported as unknown" true
+        (contains_substring ~sub:"unknown command: start" removed.stderr);
       let prompted = agentctl t [ "do"; "--provider"; "mock"; "hello" ] [] in
       check int "automatic startup reports the unsafe directory" 1 (exit_code prompted);
       check bool "automatic startup explains the required mode" true

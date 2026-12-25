@@ -34,9 +34,6 @@
 .Cm status
 .Op Ar directory
 .Nm
-.Cm start
-.Op Ar directory
-.Nm
 .Cm stop
 .Op Ar directory
 .Nm
@@ -62,10 +59,9 @@ runs an interactive, line-oriented read-eval-print loop.
 runs a single prompt to completion and exits.
 .Cm agentctl attach
 follows a run already executing in the daemon.
-.Cm agentctl list ,
-.Cm agentctl status ,
+.Cm agentctl list
 and
-.Cm agentctl start
+.Cm agentctl status
 manage daemons, and
 .Cm agentctl stop
 and
@@ -271,10 +267,6 @@ List running daemons and their sockets.
 Show the daemon owning
 .Ar directory
 (default: current directory).
-.It Cm start Op Ar directory
-Start a daemon for
-.Ar directory Ns 's
-Git root (or the directory itself) and wait for it to claim the root.
 .It Cm stop Op Ar directory
 Gracefully stop the closest daemon owning
 .Ar directory
