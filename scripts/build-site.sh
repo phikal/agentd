@@ -40,16 +40,6 @@ render() {
     echo "build-site.sh: missing $src" >&2
     exit 1
   fi
-  agentctl_ref='<a href="agentctl.1.html">agentctl(1)</a>'
-  agentd_ref='<a href="agentd.1.html">agentd(1)</a>'
-  if [ "$name" = agentctl ]; then
-    agentctl_ref='<strong>agentctl(1)</strong>'
-  else
-    agentd_ref='<strong>agentd(1)</strong>'
-  fi
-  nav='<nav><a href="../index.html">agentd</a> | <a href="../demos/index.html">demos</a> | '"$agentctl_ref"' | '"$agentd_ref"' | <a href="https://github.com/phikal/agentd">source</a></nav>'
-  links='<link rel="home" href="../index.html">'
-  # -O style=/dev/null keeps mandoc from embedding its default stylesheet and man=%N.%S.html
   # turns Xr cross references between the manuals into links. The remaining post-processing:
   #   - drop the <link> that pointed at the stylesheet,
   #   - unwrap cross references to manuals this site does not render (bwrap(1)), so the set
@@ -60,8 +50,7 @@ render() {
   #     presentational <b class="Sy">,
   #   - point <head> at the site's home with rel=home,
   #   - put the site navigation bar under the manual's own title table.
-  mandoc -T html -O style=/dev/null,man=%N.%S.html "$src" |
-    awk -v nav="$nav" -v links="$links" '
+  mandoc -T html -O man=%N.%S.html "$src" | awk '
       function fix_xr(line,    out, seg, inner) {
         out = ""
         while (match(line, /<a class="Xr" href="[^"]*"[^>]*>[^<]*<\/a>/)) {
@@ -90,11 +79,6 @@ render() {
         }
         return out line
       }
-      function fix_emphasis(line) {
-        gsub(/<b class=/, "<strong class=", line)
-        gsub(/<\/b>/, "</strong>", line)
-        return line
-      }
       {
         lines[NR] = $0
         rest = $0
@@ -110,7 +94,7 @@ render() {
           line = lines[i]
           if (line ~ /<link rel="stylesheet"/)
             continue
-          line = fix_emphasis(fix_fragment(fix_xr(line)))
+          line = fix_fragment(fix_xr(line))
           if (line == "</head>")
             print links
           if (line == "<div class=\"manual-text\">") {
