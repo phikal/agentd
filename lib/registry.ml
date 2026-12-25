@@ -55,6 +55,7 @@ let with_lock f =
   Paths.mkdir_p dir;
   (try Unix.chmod dir 0o700 with Unix.Unix_error _ -> ());
   let fd = Unix.openfile (lock_file ()) [ Unix.O_CREAT; Unix.O_RDWR ] 0o600 in
+  (try Unix.fchmod fd 0o600 with Unix.Unix_error _ -> ());
   Fun.protect
     ~finally:(fun () -> Unix.close fd)
     (fun () ->
@@ -117,7 +118,9 @@ let list () = with_read_lock (fun () -> clean_locked (); read_entries ())
 (* Write an entry while the caller holds the registry lock. *)
 let write_entry_locked (d : daemon) =
   Paths.mkdir_p (registry_dir ());
-  Paths.write_file_atomic (entry_file_for_root d.root) (Jsonu.to_string (to_json d))
+  (try Unix.chmod (registry_dir ()) 0o700 with Unix.Unix_error _ -> ());
+  Paths.write_file_atomic (entry_file_for_root d.root) (Jsonu.to_string (to_json d));
+  (try Unix.chmod (entry_file_for_root d.root) 0o600 with Unix.Unix_error _ -> ())
 
 let register (d : daemon) =
   with_lock (fun () ->

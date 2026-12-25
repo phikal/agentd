@@ -5,7 +5,10 @@
 
 let append path text =
   try
-    let oc = open_out_gen [ Open_append; Open_creat; Open_binary ] 0o600 path in
+    let fd = Unix.openfile path [ Unix.O_WRONLY; Unix.O_APPEND; Unix.O_CREAT ] 0o600 in
+    Unix.fchmod fd 0o600;
+    let oc = Unix.out_channel_of_descr fd in
+    set_binary_mode_out oc true;
     Fun.protect
       ~finally:(fun () -> close_out_noerr oc)
       (fun () ->

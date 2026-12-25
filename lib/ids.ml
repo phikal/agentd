@@ -1,12 +1,13 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
-let rng = lazy (Random.State.make_self_init ())
+let rng = lazy (Mirage_crypto_rng_unix.use_default ())
 
-(* A version 4 UUID (RFC 4122) formatted as 8-4-4-4-12 hex digits. Ids only label sessions,
-   runs, and tool calls, so [Random] is enough and no extra dependency is needed. *)
+(* A version 4 UUID (RFC 4122) formatted as 8-4-4-4-12 hex digits. Run and daemon ids are
+   capability-like handles, so they need unpredictable cryptographic randomness. *)
 let uuid () =
-  let state = Lazy.force rng in
-  let bytes = Array.init 16 (fun _ -> Random.State.int state 256) in
+  Lazy.force rng;
+  let random = Mirage_crypto_rng.generate 16 in
+  let bytes = Array.init 16 (fun i -> Char.code random.[i]) in
   bytes.(6) <- (bytes.(6) land 0x0F) lor 0x40;
   bytes.(8) <- (bytes.(8) land 0x3F) lor 0x80;
   let hex = "0123456789abcdef" in
