@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `agentd` takes its root directory as a positional argument instead of the `--root` flag.
+
 - `agentctl` gains a `--new` flag that starts a sub-agent in the current directory instead of
   using the closest owning agent; the single-letter `-n`, `-p`, `-w`, `-b`, and `-j` flags are
   gone, leaving their long forms (`--no-session`, `--provider`, `--raw`, `--bare`, `--json`).
