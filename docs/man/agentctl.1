@@ -447,8 +447,14 @@ Configuration variables such as
 and
 .Ev AGENTD_SANDBOX ;
 see the configuration documentation for the full list.
-.It Ev OPENAI_API_KEY , Ev ANTHROPIC_API_KEY , ...
-Provider credentials, resolved by the daemon process.
+.It Ev OPENAI_API_KEY , Ev ANTHROPIC_API_KEY , Ev OPENROUTER_API_KEY , Ev OPENCODE_API_KEY , Ev DEEPSEEK_API_KEY
+Export the key for your provider before the daemon starts.
+Both OpenCode providers use
+.Ev OPENCODE_API_KEY .
+Custom compatible endpoints use
+.Ev AGENTD_API_KEY
+by default; see
+.Xr agentd 1 .
 .El
 .Sh FILES
 .Bl -tag -width Ds
