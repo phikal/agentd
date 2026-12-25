@@ -220,6 +220,46 @@ def main():
             "incremental polling returns only new events",
         )
 
+        # Provider and model selection: agentctl provides the catalog without a daemon
+        # round-trip, and the selection feeds the next agentd-do prompt.
+        providers = api.get("/api/providers")["providers"]
+        mock = next((p for p in providers if p["id"] == "mock"), None)
+        check(
+            mock is not None and mock["available"],
+            "the providers endpoint reports the mock provider",
+        )
+        models = api.get("/api/models?provider=mock")
+        check(
+            models["provider"] == "mock" and "mock" in models["models"],
+            "the models endpoint lists the provider's models",
+        )
+        status, response = api.post("/api/selection", {"provider": "mock", "model": "auto"})
+        check(
+            status == 200
+            and response["selection"]["provider"] == "mock"
+            and response["state"]["selected_provider"] == "mock",
+            "a provider can be selected for later prompts",
+        )
+        models = api.get("/api/models")
+        check(
+            "mock" in models["models"],
+            "models without a provider falls back to the selection",
+        )
+        status, response = api.post("/api/selection", {"provider": "ollama"})
+        check(
+            status == 200
+            and response["selection"]["provider"] == "ollama"
+            and response["selection"]["model"] == "",
+            "changing the provider clears the old provider's model",
+        )
+        status, _ = api.post("/api/selection", {"model": 5})
+        check(status == 400, "a non-string model is rejected")
+        status, response = api.post("/api/selection", {"provider": "auto"})
+        check(
+            status == 200 and response["selection"]["provider"] == "",
+            "selecting auto returns to the configured provider",
+        )
+
         files = []
         for dirpath, _dirnames, filenames in os.walk(os.path.join(env["XDG_STATE_HOME"], "agentd")):
             files.extend(

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `agentd-web` gains provider and model dropdowns backed by new `/api/providers`, `/api/models`,
+  and `/api/selection` endpoints, passing `--provider`/`--model` to the next prompt and resetting
+  the model when the provider changes.
+
 - `agentd-tui` gains `/provider` and `/model` pickers (or `ID`/`auto` arguments) listing the
   result of `agentctl providers` and `agentctl models`; the selection reaches the next prompt
   as `--provider`/`--model`, and changing the provider resets the model to automatic.
