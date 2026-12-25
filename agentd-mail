@@ -114,7 +114,6 @@ class Config:
         self.agentctl = setting("AGENTD_MAIL_AGENTCTL", "agentctl")
         self.provider = setting("AGENTD_MAIL_PROVIDER")
         self.model = setting("AGENTD_MAIL_MODEL")
-        self.preset = setting("AGENTD_MAIL_PRESET")
 
         state_home = setting("XDG_STATE_HOME", os.path.expanduser("~/.local/state"))
         self.state_file = os.path.expanduser(
@@ -338,8 +337,6 @@ def run_agent(cfg, prompt, session_id, verbose):
         cmd += ["--provider", cfg.provider]
     if cfg.model:
         cmd += ["--model", cfg.model]
-    if cfg.preset:
-        cmd += ["--preset", cfg.preset]
     if session_id:
         cmd.append(f"--resume={session_id}")
     ok, text, new_session, error = run_agentctl(cfg, cmd, prompt, verbose)
