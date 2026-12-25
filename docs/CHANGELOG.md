@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The agent's commit guidance now explains that small, focused commits with concise rationales
+  complement the session output log when reviewing its background work.
+
 - Daemon startup no longer depends on a shell or `setsid`: `agentctl` waits for the detached
   launcher's exec to succeed and reports launcher errors, while the daemon starts in a new session
   with standard streams attached to `/dev/null`.

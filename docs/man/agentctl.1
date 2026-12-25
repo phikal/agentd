@@ -431,8 +431,12 @@ and
 overriding the author when set; the repository's configured Git user remains
 the committer.
 The base prompt tells the model to commit aggressively, landing each small
-change as its own commit, and the Environment section names the model's commit
-author plus the user's Git identity as a
+change as its own commit with a concise explanation of what changed and why.
+This readable history complements the session output log when reviewing the
+agent's background work.
+.Pp
+The Environment section names the model's commit author plus the user's Git
+identity as a
 .Cm Co-authored-by:
 trailer for the model to add to every commit message.
 .Pp
