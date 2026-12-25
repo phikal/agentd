@@ -353,8 +353,11 @@ let run_once ~on_interrupt ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~pr
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id:!session ~continue:opts.continue
   in
+  (* Plain output streams the same annotations as the REPL and --todo, so tool calls and
+     background task reports are visible as they happen; structured record modes stream
+     records instead. *)
   let render, flush_line =
-    if opts.todo && mode = Plain then
+    if mode = Plain then
       let render, flush_line = stream_renderer ~verbose:opts.verbose () in
       (Some render, flush_line)
     else (None, fun () -> ())
@@ -389,7 +392,7 @@ let run_once ~on_interrupt ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~pr
       let outcome = Jsonu.get_string "outcome" result in
       let code =
         report_run_result ~mode ~verbose:opts.verbose
-          ~streamed:(opts.todo && mode = Plain) ~was_interrupted ~run_id result
+          ~streamed:(mode = Plain) ~was_interrupted ~run_id result
       in
       if was_interrupted && outcome = Some "interrupted" then on_interrupt ();
       code
