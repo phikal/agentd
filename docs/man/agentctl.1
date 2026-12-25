@@ -84,15 +84,15 @@ One-shot and
 output never contains escape sequences.
 Only the interactive REPL may emit SGR color attributes,
 the completion bell, and OSC 9 job-finished notifications, controlled by the
-.Cm ui.color
+.Ev AGENTD_UI_COLOR
 ( auto by default, always, or never),
-.Cm ui.bell ,
+.Ev AGENTD_UI_BELL ,
 and
-.Cm ui.notify
+.Ev AGENTD_UI_NOTIFY
 settings.
 Notifications are sent only on terminals known to support OSC 9
 (iTerm2, WezTerm, and kitty) unless
-.Cm ui.notify
+.Ev AGENTD_UI_NOTIFY
 is set to
 .Cm on .
 With
@@ -296,12 +296,12 @@ for any daemon that has not exited after a short grace period.
 Lines beginning with
 .Sq \&!
 run the rest of the line in a shell configured by
-.Cm bash.shell
+.Ev AGENTD_BASH_SHELL
 from the session directory and print its combined output and any nonzero exit
 status or terminating signal.
 .Cm \&! Ns Ar command
 adds the command and its output, truncated to
-.Cm tool_output_cap ,
+.Ev AGENTD_TOOL_OUTPUT_CAP ,
 to the next prompt as context;
 .Cm \&!\&! Ns Ar command
 runs the command without adding anything to the prompt.
@@ -347,9 +347,7 @@ A compaction seed replaced the older context.
 .It Cm [interrupted]
 The run was cancelled; completed work is kept and the session stays resumable.
 .It Cm [max_turns]
-The run stopped after the configured
-.Cm max_turns
-limit.
+The run stopped after the configured provider round-trip limit.
 .It Cm [exit Ar n ]
 A command run by
 .Cm bash
@@ -402,9 +400,9 @@ nearer directories shadow wider ones, and only the YAML
 and
 .Cm description
 front matter fields are shown to the model.
-.Cm no_agents_md , no_skills ,
+.Ev AGENTD_NO_AGENTS_MD , Ev AGENTD_NO_SKILLS ,
 and
-.Cm no_env
+.Ev AGENTD_NO_ENV
 switch the sections off.
 .Sh TOOLS AND BACKGROUND TASKS
 The model can call
@@ -434,9 +432,9 @@ Background tasks started in a session are bound to that session.
 Git commits created through
 .Cm bash
 are authored by the model that made them, with
-.Cm git.author_name
+.Ev AGENTD_GIT_AUTHOR_NAME
 and
-.Cm git.author_email
+.Ev AGENTD_GIT_AUTHOR_EMAIL
 overriding the author when set; the repository's configured Git user remains
 the committer.
 The base prompt tells the model to commit aggressively, landing each small
@@ -456,7 +454,7 @@ existing work and ask before destructive actions.
 Use the sandbox described in the SANDBOX section of
 .Xr agentd 1
 as a guardrail,
-.Cm max_turns
+.Ev AGENTD_MAX_TURNS
 to bound unattended runs, and a container or virtual machine for untrusted
 input.
 .Sh ENVIRONMENT

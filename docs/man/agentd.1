@@ -47,32 +47,9 @@ It exits cleanly on
 or
 .Dv SIGTERM
 after removing its registry entry, and on its own once it has been idle for
-.Cm daemon.idle_timeout
+.Ev AGENTD_DAEMON_IDLE_TIMEOUT
 (default 30 minutes), so a daemon does not outlive the work it was started
 for.
-.Sh INSTALLATION
-.Nm
-and
-.Xr agentctl 1
-are written in OCaml 5 and built with dune and opam, which along with the
-libraries pinned in
-.Pa agentd.opam
-are the whole dependency set: there is no C code and no second language.
-.Cm make
-installs the opam dependencies, creating a local switch in
-.Pa ./_opam
-when none is selected, and builds both binaries.
-.Bd -literal -offset indent
-make                  # install opam deps as needed, then dune build
-make install          # /usr/local when writable, else ~/.local
-make install PREFIX=~/.local
-make tests            # unit and end-to-end tests
-.Ed
-.Pp
-The manual pages are installed with the binaries.
-There is no service to enable:
-.Xr agentctl 1
-starts the daemon it needs.
 .Sh CONFIGURATION
 Configuration is optional.
 Settings are
@@ -92,13 +69,10 @@ first: the explicit request
 the resumed session's recorded selection, then environment and script
 settings.
 .Pp
-Dotted setting names map to upper-case environment variables: for example
-.Cm compact.threshold
-is
-.Ev AGENTD_COMPACT_THRESHOLD ,
-and a provider overlay field is
-.Ev AGENTD_PROVIDERS_ Ns Ar ID Ns _ Ns Ar FIELD .
-Provider names are uppercased with hyphens written as underscores
+Provider overlays use
+.Ev AGENTD_PROVIDERS_ Ns Ar ID Ns _ Ns Ar FIELD
+variables;
+provider names are uppercased with hyphens written as underscores
 in a variable name, and lowercased with underscores turned into hyphens when
 read back.
 Durations accept the
@@ -114,128 +88,128 @@ and
 and
 .Cm on/off .
 .Ss Settings
-.Bl -tag -width session_retention_days
-.It Cm provider Pq Ev AGENTD_PROVIDER
+.Bl -tag -width AGENTD_SESSION_RETENTION_DAYS
+.It Ev AGENTD_PROVIDER
 Selected provider id; a provider is auto-selected when unset.
-.It Cm model Pq Ev AGENTD_MODEL
+.It Ev AGENTD_MODEL
 Model id; an unset value or
 .Cm auto
 infers one from the provider's
 .Pa /models
 listing.
-.It Cm effort Pq Ev AGENTD_EFFORT
+.It Ev AGENTD_EFFORT
 Reasoning effort sent to the provider.
-.It Cm system_prompt Pq Ev AGENTD_SYSTEM_PROMPT
+.It Ev AGENTD_SYSTEM_PROMPT
 Base system prompt; built in by default.
 .Ql @path
 reads a file and
 .Ql (none)
 omits the prompt.
-.It Cm system_prompt_append Pq Ev AGENTD_SYSTEM_PROMPT_APPEND
+.It Ev AGENTD_SYSTEM_PROMPT_APPEND
 Text or
 .Ql @path
 appended to the system prompt.
-.It Cm max_turns Pq Ev AGENTD_MAX_TURNS
+.It Ev AGENTD_MAX_TURNS
 Abort after this many provider round-trips; default
 .Cm 0
 is unlimited.
-.It Cm compact.auto Pq Ev AGENTD_COMPACT_AUTO
+.It Ev AGENTD_COMPACT_AUTO
 Compact automatically near the context limit; default
 .Cm 1 .
-.It Cm compact.threshold Pq Ev AGENTD_COMPACT_THRESHOLD
+.It Ev AGENTD_COMPACT_THRESHOLD
 Context usage percent that triggers auto compaction; default
 .Cm 85 .
-.It Cm context_limit Pq Ev AGENTD_CONTEXT_LIMIT
+.It Ev AGENTD_CONTEXT_LIMIT
 Context window in tokens used for compaction decisions; default
 .Cm 128000 .
-.It Cm daemon.idle_timeout Pq Ev AGENTD_DAEMON_IDLE_TIMEOUT
+.It Ev AGENTD_DAEMON_IDLE_TIMEOUT
 Exit after this long with no client connection, live run, or running task;
 default
 .Cm 30m .
 .Cm 0
 keeps the daemon running until it is stopped.
-.It Cm session_retention_days Pq Ev AGENTD_SESSION_RETENTION_DAYS
+.It Ev AGENTD_SESSION_RETENTION_DAYS
 Delete sessions idle for this many days; default
 .Cm 30 .
-.It Cm no_agents_md Pq Ev AGENTD_NO_AGENTS_MD
+.It Ev AGENTD_NO_AGENTS_MD
 Skip
 .Pa AGENTS.md
 discovery; default
 .Cm 0 .
-.It Cm no_env Pq Ev AGENTD_NO_ENV
+.It Ev AGENTD_NO_ENV
 Skip the Environment prompt section; default
 .Cm 0 .
-.It Cm no_skills Pq Ev AGENTD_NO_SKILLS
+.It Ev AGENTD_NO_SKILLS
 Skip skill discovery; default
 .Cm 0 .
-.It Cm no_tasks Pq Ev AGENTD_NO_TASKS
+.It Ev AGENTD_NO_TASKS
 Disable background tasks and
 .Cm wait ;
 default
 .Cm 0 .
-.It Cm tool_output_cap Pq Ev AGENTD_TOOL_OUTPUT_CAP
+.It Ev AGENTD_TOOL_OUTPUT_CAP
 Maximum tool output bytes returned to the model; default
 .Cm 50k .
-.It Cm bash.timeout Pq Ev AGENTD_BASH_TIMEOUT
+.It Ev AGENTD_BASH_TIMEOUT
 Default bash timeout before the command detaches as a background task;
 default
 .Cm 2m .
-.It Cm bash.timeout_max Pq Ev AGENTD_BASH_TIMEOUT_MAX
+.It Ev AGENTD_BASH_TIMEOUT_MAX
 Upper bound for a requested bash timeout; default
 .Cm 30m .
-.It Cm bash.shell Pq Ev AGENTD_BASH_SHELL
+.It Ev AGENTD_BASH_SHELL
 Shell used by the bash tool; default
 .Cm bash ,
 else
 .Cm sh .
-.It Cm sandbox Pq Ev AGENTD_SANDBOX
+.It Ev AGENTD_SANDBOX
 Confine tool writes to the session directory with
 .Xr bwrap 1 ;
 default
 .Cm auto .
 See
 .Sx Sandbox .
-.It Cm sandbox.bwrap Pq Ev AGENTD_SANDBOX_BWRAP
+.It Ev AGENTD_SANDBOX_BWRAP
 Explicit path to the bubblewrap binary; default
 .Cm bwrap
 on
 .Ev PATH .
-.It Cm sandbox.writable Pq Ev AGENTD_SANDBOX_WRITABLE
+.It Ev AGENTD_SANDBOX_WRITABLE
 Colon-separated directories kept writable inside the sandbox in addition to the
 session directory;
 .Pa /tmp
 is always included; default
 .Cm /tmp .
-.It Cm git.author_name Pq Ev AGENTD_GIT_AUTHOR_NAME
+.It Ev AGENTD_GIT_AUTHOR_NAME
 Author name for Git commits created by tools; default the model that made the
 commit.
-.It Cm git.author_email Pq Ev AGENTD_GIT_AUTHOR_EMAIL
+.It Ev AGENTD_GIT_AUTHOR_EMAIL
 Author email for Git commits created by tools; default
 .Ar name Ns @localhost
 for the resolved author name.
-.It Cm task.wait_timeout Pq Ev AGENTD_WAIT_TIMEOUT
+.It Ev AGENTD_WAIT_TIMEOUT
 Default
 .Cm wait
 timeout; default
 .Cm 10m .
-.It Cm task.max_running Pq Ev AGENTD_TASK_MAX_RUNNING
+.It Ev AGENTD_TASK_MAX_RUNNING
 Maximum running background tasks; default
 .Cm 32 .
-.It Cm http.max_retries Pq Ev AGENTD_HTTP_MAX_RETRIES
+.It Ev AGENTD_HTTP_MAX_RETRIES
 Retries for transient HTTP failures; default
 .Cm 4 .
-.It Cm http.retry_base Pq Ev AGENTD_HTTP_RETRY_BASE
+.It Ev AGENTD_HTTP_RETRY_BASE
 Base delay for exponential backoff; default
 .Cm 1s .
-.It Cm http.timeout Pq Ev AGENTD_HTTP_TIMEOUT
+.It Ev AGENTD_HTTP_TIMEOUT
 HTTP request and read timeout; default
 .Cm 10m .
-.It Cm transcript Pq Ev AGENTD_TRANSCRIPT
+.It Ev AGENTD_TRANSCRIPT
 Append the model-facing transcript to this file; unset by default.
-.It Cm trace Pq Ev AGENTD_TRACE
+.It Ev AGENTD_TRACE
 Append each provider request body and every SSE line received to this file;
 unset by default, and request headers including credentials are never logged.
-.It Cm ui.color Pq Ev AGENTD_UI_COLOR
+.It Ev AGENTD_UI_COLOR
 Color interactive REPL output:
 .Cm auto
 (default),
@@ -264,10 +238,10 @@ wins over the force variables, while an explicit
 .Cm always
 wins over
 .Ev NO_COLOR .
-.It Cm ui.bell Pq Ev AGENTD_UI_BELL
+.It Ev AGENTD_UI_BELL
 Ring the terminal bell when an interactive prompt finishes; default
 .Cm 1 .
-.It Cm ui.notify Pq Ev AGENTD_UI_NOTIFY
+.It Ev AGENTD_UI_NOTIFY
 Show an OSC 9 job-finished notification on terminals that support it:
 .Cm auto
 (default; iTerm2, WezTerm, and kitty),
@@ -292,21 +266,21 @@ export AGENTD_PROVIDERS_VLLM_API_KEY_ENV=
 export AGENTD_PROVIDERS_VLLM_CONTEXT_LIMIT=65536
 .Ed
 .Pp
-Fields are
-.Cm type
+The recognized overlay suffixes are
+.Cm TYPE
 .Pq Cm openai No or Cm anthropic ,
-.Cm base_url , display_name , api_key_env , default_model ,
-.Cm headers
+.Cm BASE_URL , DISPLAY_NAME , API_KEY_ENV , DEFAULT_MODEL ,
+.Cm HEADERS
 (newline-separated
 .Ql Name: value
 lines, sent with every request, with
 .Ql {session_id}
 replaced by the session id),
-.Cm extra_body
+.Cm EXTRA_BODY
 (a JSON object string, merged into the request body),
-.Cm context_limit , max_tokens , local ,
+.Cm CONTEXT_LIMIT , MAX_TOKENS , LOCAL ,
 and
-.Cm port
+.Cm PORT
 for
 .Cm llamacpp
 and
@@ -347,23 +321,24 @@ Local OpenAI Chat Completions servers at
 and
 .Sy http://127.0.0.1:11434/v1 ,
 no credential; ports are set with
-.Cm providers.llamacpp.port
+.Ev AGENTD_PROVIDERS_LLAMACPP_PORT
 and
-.Cm providers.ollama.port
-.Pq Ev AGENTD_LLAMACPP_PORT , AGENTD_OLLAMA_PORT .
+.Ev AGENTD_PROVIDERS_OLLAMA_PORT ,
+or their historical aliases
+.Ev AGENTD_LLAMACPP_PORT
+and
+.Ev AGENTD_OLLAMA_PORT .
 .It Cm openai-compatible , anthropic-compatible
 Custom endpoints that require
-.Cm base_url
+.Ev AGENTD_PROVIDERS_ Ns Ar ID Ns _ Ns Ar BASE_URL
 and name their credential variable with
-.Cm api_key_env
+.Ev AGENTD_PROVIDERS_ Ns Ar ID Ns _ Ns Ar API_KEY_ENV
 .Pq default Ev AGENTD_API_KEY ;
 they also read
 .Ev AGENTD_OPENAI_BASE_URL
 and
 .Ev AGENTD_ANTHROPIC_BASE_URL
-when no
-.Cm base_url
-field is set.
+when no base URL is set.
 .It Cm mock
 The internal scripted provider for tests and offline demos, selected with
 .Fl -provider Cm mock
@@ -377,8 +352,8 @@ picks the first available public hosted provider in that order; local providers
 are used only when selected explicitly, and an explicitly selected provider
 that cannot start is an error.
 .Pp
-When no model is selected (no flag, resumed session, config, or
-.Cm default_model ) ,
+When no model is selected (no flag, resumed session, environment setting, or
+provider default) ,
 .Nm
 asks the provider's
 .Pa /models
@@ -392,7 +367,7 @@ Before reading a prompt,
 checks even explicitly selected models against this catalog.
 The inferred model is recorded in the session together with the rest of the
 resolved selection.
-.Cm effort
+Reasoning effort
 is sent as
 .Ql reasoning_effort
 for OpenAI-shaped requests; Anthropic requests do not enable extended thinking.
@@ -425,7 +400,7 @@ and
 provided, and the session directory,
 .Pa /tmp ,
 and any directories in
-.Cm sandbox.writable
+.Ev AGENTD_SANDBOX_WRITABLE
 bound writable, while the native
 write and edit tools refuse paths outside that directory, including symlinked
 parents.
@@ -436,8 +411,7 @@ daemon-to-daemon Unix sockets stay outside the sandbox, and commands inside
 .Cm bash
 can still read the filesystem and connect to the daemon socket.
 .Pp
-.Cm sandbox
-.Pq Ev AGENTD_SANDBOX
+.Ev AGENTD_SANDBOX
 controls it:
 .Cm auto
 (default) enables the sandbox when
@@ -447,11 +421,9 @@ is found,
 requires it, and
 .Cm off
 disables it.
-.Cm sandbox.bwrap
-.Pq Ev AGENTD_SANDBOX_BWRAP
+.Ev AGENTD_SANDBOX_BWRAP
 selects a specific binary, and
-.Cm sandbox.writable
-.Pq Ev AGENTD_SANDBOX_WRITABLE
+.Ev AGENTD_SANDBOX_WRITABLE
 names additional writable directories.
 The daemon resolves the setting on each request, so restart a daemon for
 environment-variable changes to take effect, while a
@@ -467,14 +439,14 @@ A session is resumed by id or unique prefix, or continued as the most recent
 session for its directory; the selection it recorded is reused field by field
 unless the request overrides it.
 Sessions untouched for more than
-.Cm session_retention_days
+.Ev AGENTD_SESSION_RETENTION_DAYS
 (default 30) days are pruned when a new session is created in their directory.
 .Pp
 Automatic compaction summarizes older context into a compaction seed; it runs
 before a model request when estimated context usage crosses
-.Cm compact.threshold
+.Ev AGENTD_COMPACT_THRESHOLD
 percent of
-.Cm context_limit .
+.Ev AGENTD_CONTEXT_LIMIT .
 The same records appear in the
 .Xr agentctl 1
 .Fl -json
