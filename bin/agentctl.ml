@@ -476,13 +476,24 @@ type repl_state = {
   mutable pending_context : Repl.shell_run list;
 }
 
-let list_sessions ~env conn ~cwd =
-  match
-    Client.call ~env conn ~method_name:"sessions"
-      ~params:(Jsonu.obj [ Jsonu.field "cwd" (`String cwd) ])
-  with
-  | Error e -> Error e
-  | Ok result -> Ok (Option.value (Jsonu.get_list "sessions" result) ~default:[])
+(* Session files live under XDG state, so listing and finding the newest session is a local
+   read: it must work without a daemon and must not start one. *)
+let local_session_json ~cwd =
+  Session.list ~cwd
+  |> List.map (fun (loaded : Session.loaded) ->
+         let selection = loaded.last_selection in
+         let _, cost = Session.total_usage loaded.items in
+         Jsonu.obj
+           [
+             Jsonu.field "id" (`String loaded.header.id);
+             Jsonu.field "timestamp" (`String loaded.header.timestamp);
+             Jsonu.f_string "provider" (Selection.nonempty selection.provider);
+             Jsonu.f_string "model" (Selection.nonempty selection.model);
+             Jsonu.f_string "effort" (Selection.nonempty selection.effort);
+             Jsonu.field "items" (`Int (List.length loaded.items));
+             Jsonu.f_float "cost" cost;
+             Jsonu.field "cwd" (`String loaded.header.cwd);
+           ])
 
 let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
@@ -813,32 +824,21 @@ let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
       effort = opts.effort;
     }
 
-let list_sessions_exit ~new_daemon ~env ~cwd =
-  let result =
-    Eio.Switch.run @@ fun _sw ->
-    Client.with_daemon ~new_daemon ~env ~cwd (fun conn _daemon -> list_sessions ~env conn ~cwd)
-  in
-  match result with
-  | Ok (Ok sessions) ->
-      if sessions = [] then print_endline "no sessions for this directory"
-      else
-        List.iter
-          (fun (session : Jsonu.t) ->
-            print_endline
-              (Printf.sprintf "%s  %s  %s/%s  %d msgs"
-                 (Option.value (Jsonu.get_string "id" session) ~default:"?")
-                 (Option.value (Jsonu.get_string "timestamp" session) ~default:"?")
-                 (Option.value (Jsonu.get_string "provider" session) ~default:"?")
-                 (Option.value (Jsonu.get_string "model" session) ~default:"?")
-                 (Option.value (Jsonu.get_int "items" session) ~default:0)))
-          sessions;
-      0
-  | Ok (Error e) ->
-      prerr_plain_line ("agentctl: " ^ e);
-      1
-  | Error e ->
-      prerr_plain_line ("agentctl: " ^ e);
-      1
+let list_sessions_exit ~cwd =
+  let sessions = local_session_json ~cwd in
+  if sessions = [] then print_endline "no sessions for this directory"
+  else
+    List.iter
+      (fun (session : Jsonu.t) ->
+        print_endline
+          (Printf.sprintf "%s  %s  %s/%s  %d msgs"
+             (Option.value (Jsonu.get_string "id" session) ~default:"?")
+             (Option.value (Jsonu.get_string "timestamp" session) ~default:"?")
+             (Option.value (Jsonu.get_string "provider" session) ~default:"?")
+             (Option.value (Jsonu.get_string "model" session) ~default:"?")
+             (Option.value (Jsonu.get_int "items" session) ~default:0)))
+      sessions;
+  0
 
 (* Map a resume request to a concrete session id. [Some ""] means "list sessions" and is
    handled by the caller; [Some "latest"] resolves to the newest session for [cwd]. A leading
@@ -848,18 +848,12 @@ let normalize_resume_id = function
       Some (String.sub id 1 (String.length id - 1))
   | other -> other
 
-let resolved_resume_id ~env ~new_daemon ~cwd ~resume_id =
+let resolved_resume_id ~cwd ~resume_id =
   match resume_id with
   | Some "latest" -> (
-      match
-        Eio.Switch.run @@ fun _sw ->
-        Client.with_daemon ~new_daemon ~auto_spawn:false ~env ~cwd (fun conn _daemon ->
-            list_sessions ~env conn ~cwd)
-      with
-      | Ok (Ok (session :: _)) -> Ok (Jsonu.get_string "id" session)
-      | Ok (Ok []) -> Error "no session to resume for this directory"
-      | Ok (Error e) -> Error e
-      | Error e -> Error e)
+      match Session.newest ~cwd with
+      | Some loaded -> Ok (Some loaded.Session.header.id)
+      | None -> Error "no session to resume for this directory")
   | other -> Ok other
 
 (* 'agentctl do': run one prompt to completion and exit. *)
@@ -879,22 +873,16 @@ let do_main opts rest =
   in
   let implicit_resume =
     if not opts.todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then
-      match
-        Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:false ~env ~cwd (fun conn _daemon ->
-            list_sessions ~env conn ~cwd)
-      with
-      | Ok (Ok sessions) ->
-          (match sessions with session :: _ -> Jsonu.get_string "id" session | [] -> None)
-      | Ok (Error _) | Error _ -> None
+      Option.map (fun (loaded : Session.loaded) -> loaded.header.id) (Session.newest ~cwd)
     else None
   in
-  if resume_opt = Some "" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
+  if resume_opt = Some "" then list_sessions_exit ~cwd
   else if implicit_resume = None && not opts.todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
     prerr_endline "agentctl: no prompt provided";
     2
   end
   else
-    match resolved_resume_id ~env ~new_daemon:opts.new_daemon ~cwd ~resume_id:resume_opt with
+    match resolved_resume_id ~cwd ~resume_id:resume_opt with
     | Error e ->
         prerr_plain_line ("agentctl: " ^ e);
         1
@@ -904,6 +892,18 @@ let do_main opts rest =
       | Some id, _ -> Some id
       | None, id -> id
     in
+    (* Preflight locally, without a daemon: a missing provider or an unusable selection must
+       fail before anything spawns an idle daemon. Model inference (the /models listing) is
+       left to the daemon below. *)
+    let local =
+      Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume_id
+        ~continue_session:opts.continue ~inherited_session_id:None
+    in
+    (match local with
+    | Error e ->
+        prerr_plain_line ("agentctl: " ^ e);
+        1
+    | Ok _ ->
     let resolved =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
@@ -970,7 +970,7 @@ let do_main opts rest =
               2
           | a, "" -> submit a
           | "", s -> submit s
-          | a, s -> submit (a ^ "\n\n" ^ s))
+          | a, s -> submit (a ^ "\n\n" ^ s)))
 
 (* 'agentctl shell' (the default with no subcommand): interactive REPL. *)
 let shell_main opts =
@@ -985,11 +985,9 @@ let shell_main opts =
     let cwd = Paths.canonical (Sys.getcwd ()) in
     let selection = selection_from_opts ~cfg ~opts in
     let resume_opt = normalize_resume_id opts.resume in
-    if resume_opt = Some "" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
+    if resume_opt = Some "" then list_sessions_exit ~cwd
     else
-      match
-        resolved_resume_id ~env ~new_daemon:opts.new_daemon ~cwd ~resume_id:resume_opt
-      with
+      match resolved_resume_id ~cwd ~resume_id:resume_opt with
       | Error e ->
           prerr_plain_line ("agentctl: " ^ e);
           1
@@ -1014,7 +1012,7 @@ let attach_main opts rest =
         Eio_main.run @@ fun env ->
         let cwd = Paths.canonical (Sys.getcwd ()) in
         (match
-           Client.with_daemon ~env ~cwd (fun conn daemon ->
+           Client.with_daemon ~auto_spawn:false ~env ~cwd (fun conn daemon ->
                run_attach ~env ~conn ~daemon ~cwd ~attach ~opts)
          with
         | Ok code -> code
