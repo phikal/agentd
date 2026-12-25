@@ -13,6 +13,8 @@
      delay MS                         sleep before the next directive (interruptible)
      usage in=N out=N cached=N cache_write=N cost=F
                                       set usage for the turn
+     model NAME                       report NAME as the served model, as a router that
+                                      answers with a different model than the one requested
      error MESSAGE                    emit a provider error
      overflow [limit=N]               emit a context-overflow error with the estimated request size
      end-turn                         finish the turn
@@ -166,6 +168,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
           | None -> Error (error ~message:"mock script exhausted" ~http_status:None ~retryable:(false))
           | Some directives ->
               let usage = ref Types.empty_usage in
+              let served = ref model in
               let stop = ref false in
               List.iter
                 (fun (directive, argument, line) ->
@@ -205,6 +208,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
                             on_event (Tool_call_delta { id; args_delta = args });
                             on_event (Tool_call_end { id })))
                     | "usage" -> usage := parse_usage argument
+                    | "model" -> if argument <> "" then served := argument
                     | "error" ->
                         on_event
                           (Error
@@ -249,7 +253,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
                        stop_reason = Some "end_turn";
                        usage = !usage;
                        response_id = Some ("mock-" ^ string_of_int turn_index);
-                       served_model = Some model;
+                       served_model = (if !served = "" then None else Some !served);
                        route = None;
                      });
               Ok ()))

@@ -11,6 +11,13 @@
   (`AGENTD_DAEMON_IDLE_TIMEOUT`, 30 minutes by default): no client connection, no live run,
   and no running background task keeps it alive. `0` disables the timer.
 
+- A provider's answer names the model that actually served it. Attribution now follows that
+  served model rather than the requested one, which matters behind a router such as
+  OpenRouter: the model the provider reports replaces the requested model in the prompt's
+  Environment section, in the author of the commits the bash tool makes, and in the
+  `model_label` and `served_model` fields of the turn's `turn_usage` record. The scripted
+  `mock` provider gains a `model NAME` directive to exercise this.
+
 - A client that stops reading (an interactive session with prompts typed ahead, or any client
   killed mid-stream) no longer takes the daemon down with it. Writing into a connection the
   daemon had given up on failed inside a mutex-protected section, which disabled that connection's

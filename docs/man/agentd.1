@@ -394,6 +394,19 @@ resolved selection.
 is sent as
 .Ql reasoning_effort
 for OpenAI-shaped requests; Anthropic requests do not enable extended thinking.
+.Pp
+A provider's answer names the model that actually served it, which can differ
+from the one requested when the provider is a router such as
+.Cm openrouter .
+Once a turn reports one, that model is what the run is attributed to: it
+replaces the requested model in the Environment section the model reads, in the
+author of the commits the bash tool makes, and in the
+.Ql model_label
+and
+.Ql served_model
+fields of the turn's
+.Ql turn_usage
+record.
 .Sh SANDBOX
 When
 .Xr bwrap 1

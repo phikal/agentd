@@ -125,6 +125,53 @@ let test_e2e_git_identity () =
              contains_substring ~sub:"mock|mock@localhost|Repo User|repo@example.com" o)
            outputs))
 
+(* A router such as OpenRouter answers with a model other than the one requested. Attribution
+   then follows the served model: commits the agent makes are authored by it and the turn's
+   usage record names it. *)
+let test_e2e_model_attribution () =
+  let script =
+    "model vendor/actual-model\n\
+     tool bash {\"command\": \"true\"}\n\
+     end-turn\n\
+     model vendor/actual-model\n\
+     tool bash {\"command\": \"echo $GIT_AUTHOR_NAME\"}\n\
+     end-turn\n\
+     model vendor/actual-model\n\
+     text done\n\
+     end-turn\n"
+  in
+  with_integration ~script_text:script "attribution" (fun t ->
+      let result =
+        agentctl t [ "do"; "--provider"; "mock"; "--model"; "requested"; "--json"; "go" ] []
+      in
+      check int "run exit 0" 0 (exit_code result);
+      let records = json_lines result.stdout in
+      let outputs =
+        List.filter_map
+          (fun j ->
+            if Jsonu.get_string "kind" j = Some "tool_result" then
+              Jsonu.get_string "output" j
+            else None)
+          records
+      in
+      check bool "commit author is the served model" true
+        (List.exists (fun o -> contains_substring ~sub:"vendor/actual-model" o) outputs);
+      with_env_var "XDG_STATE_HOME" t.state (fun () ->
+          let loaded = Option.get (Session.newest ~cwd:t.proj) in
+          let labels =
+            List.filter_map
+              (function
+                | Types.Turn_usage { usage; _ } ->
+                    Some (usage.Types.provenance.Types.model_label, usage.Types.provenance.Types.served_model)
+                | _ -> None)
+              loaded.items
+          in
+          check bool "turn usage is attributed to the served model" true
+            (List.exists
+               (fun (label, served) ->
+                 label = Some "vendor/actual-model" && served = Some "vendor/actual-model")
+               labels)))
+
 (* Wait until the daemon has created a session file for the project directory. *)
 let wait_for_session t =
   with_env_var "XDG_STATE_HOME" t.state (fun () ->
@@ -861,6 +908,7 @@ let tests =
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "tool loop" `Quick test_e2e_tools;
     test_case "git identity" `Quick test_e2e_git_identity;
+    test_case "model attribution" `Quick test_e2e_model_attribution;
     test_case "attach follow" `Quick test_e2e_attach_follow;
     test_case "queued requests" `Quick test_e2e_queue;
     test_case "client stops reading" `Quick test_e2e_client_stops_reading;
