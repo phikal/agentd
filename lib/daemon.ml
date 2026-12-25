@@ -25,7 +25,6 @@ let selection_of_params params =
       provider = Jsonu.get_string "provider" params;
       model = Jsonu.get_string "model" params;
       effort = Jsonu.get_string "effort" params;
-      preset = Jsonu.get_string "preset" params;
     }
 
 let daemon_json (d : Registry.daemon) =
@@ -39,7 +38,7 @@ let daemon_json (d : Registry.daemon) =
     ]
 
 let agent_event_json = function
-  | Agent.Started { session_id; provider; model; effort; preset; auto_selected; resumed } ->
+  | Agent.Started { session_id; provider; model; effort; auto_selected; resumed } ->
       Some
         [
           Jsonu.field "kind" (`String "started");
@@ -47,7 +46,6 @@ let agent_event_json = function
           Jsonu.field "provider" (`String provider);
           Jsonu.field "model" (`String model);
           Jsonu.f_string "effort" effort;
-          Jsonu.f_string "preset" preset;
           Jsonu.field "auto_selected" (`Bool auto_selected);
           Jsonu.field "resumed" (`Bool resumed);
         ]
@@ -81,7 +79,6 @@ let result_fields (r : Agent.result) : (string * Jsonu.t) list list =
     Jsonu.field "provider" (`String r.provider);
     Jsonu.field "model" (`String r.model);
     Jsonu.f_string "effort" r.effort;
-    Jsonu.f_string "preset" r.preset;
   ]
 
 let run_summary_json (summary : Runs.summary) =
@@ -220,9 +217,6 @@ let start_run (st : state) (run : Runs.run) ~cwd ~params =
       cwd;
       prompt = Option.value (Jsonu.get_string "prompt" params) ~default:"";
       selection = selection_of_params params;
-      raw = Option.value (Jsonu.get_bool "raw" params) ~default:false;
-      bare = Option.value (Jsonu.get_bool "bare" params) ~default:false;
-      no_session = Option.value (Jsonu.get_bool "no_session" params) ~default:false;
       resume_id = Jsonu.get_string "resume_id" params;
       continue_session = Option.value (Jsonu.get_bool "continue" params) ~default:false;
       on_event;
@@ -246,7 +240,6 @@ let start_run (st : state) (run : Runs.run) ~cwd ~params =
         provider = "";
         model = "";
         effort = None;
-        preset = None;
       }
   in
   Hashtbl.replace st.jobs run.id job;
@@ -270,7 +263,7 @@ let start_run (st : state) (run : Runs.run) ~cwd ~params =
                     Hashtbl.remove st.jobs next.Runs.id;
                     job ()
                 | None ->
-                    Agent.empty_result ~provider:"" ~model:"" ~effort:None ~preset:None
+                    Agent.empty_result ~provider:"" ~model:"" ~effort:None
                       ~outcome:`Interrupted ()
               in
               Runs.finish next (result_fields result);
@@ -307,7 +300,6 @@ let handle_resolve (st : state) conn ~id ~params =
                    (`String resolved.Agent.provider_def.Config.id);
                  Jsonu.field "model" (`String resolved.model);
                  Jsonu.f_string "effort" resolved.effort;
-                 Jsonu.f_string "preset" resolved.preset;
                  Jsonu.field "auto_selected" (`Bool resolved.auto_selected);
                  Jsonu.f_string "session_id"
                    (Option.map
@@ -489,7 +481,6 @@ let session_json (loaded : Session.loaded) =
       Jsonu.f_string "provider" (Selection.nonempty selection.provider);
       Jsonu.f_string "model" (Selection.nonempty selection.model);
       Jsonu.f_string "effort" (Selection.nonempty selection.effort);
-      Jsonu.f_string "preset" (Selection.nonempty selection.preset);
       Jsonu.field "items" (`Int (List.length loaded.items));
       Jsonu.f_float "cost" cost;
       Jsonu.field "cwd" (`String loaded.header.cwd);
@@ -553,7 +544,7 @@ let handle_config (st : state) conn ~id ~params =
   | Some key ->
       let value =
         match key with
-        | "provider" | "model" | "effort" | "preset" -> Config.string cfg key
+        | "provider" | "model" | "effort" -> Config.string cfg key
         | _ -> Option.value (Config.string_opt cfg key) ~default:""
       in
       Protocol.send conn
@@ -587,7 +578,7 @@ let cancel_run (st : state) run_id =
       | Some queued ->
           Hashtbl.remove st.jobs run_id;
           let result =
-            Agent.empty_result ~provider:"" ~model:"" ~effort:None ~preset:None
+            Agent.empty_result ~provider:"" ~model:"" ~effort:None
               ~outcome:`Interrupted ()
           in
           Runs.finish queued (result_fields result)

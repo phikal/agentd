@@ -7,9 +7,9 @@ written in memory-safe OCaml 5 with a small dependency set.
 
 - **Build useful things directly; skip questionable features.** The core loop is a conversation
   log, provider streaming, a handful of tools, sessions, and configuration.
-- **Extensibility comes from substrates already present:** config blocks, presets, plain-text
-  `AGENTS.md` and skills, text files, and subprocesses. There is no plugin runtime or embedded
-  scripting language.
+- **Extensibility comes from substrates already present:** config blocks, plain-text `AGENTS.md`
+  and skills, text files, and subprocesses. There is no plugin runtime or embedded scripting
+  language.
 - **Compose as Unix tools.** One-shot mode (`agentctl do`) with clean stdout and resumable
   sessions is the extension point. `agentctl --json` streams records for orchestrators.
 - **Tell the model rather than building machinery around it.** A convention in `AGENTS.md` or a

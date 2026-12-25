@@ -2,11 +2,9 @@
 
 (* System prompt assembly: base prompt, environment section, AGENTS.md, and skills.
 
-   Unless --raw is used, the model receives the base prompt (plus configured additions and
-   system_prompt_append), an Environment section (working directory, home, OS, shell, model, Git
-   root, available command-line tools), discovered AGENTS.md instructions and skill descriptions,
-   and the tools. --bare keeps the base prompt, environment, and tools but omits AGENTS.md and
-   skills.
+   The model receives the base prompt (plus configured additions and system_prompt_append), an
+   Environment section (working directory, home, OS, shell, model, Git root, available
+   command-line tools), discovered AGENTS.md instructions and skill descriptions, and the tools.
 
    AGENTS.md loads from ~/.config/agentd/AGENTS.md first, then from the Git repository root down
    to the current directory (outside Git, only ./AGENTS.md). Skills are discovered at
@@ -253,75 +251,64 @@ let skills_section ~cwd =
       skills;
     Buffer.contents buf
 
-let build ?(preset : Config.preset option) ~(cfg : Config.t) ~cwd ~model ~raw ~bare () =
-  if raw then None
-  else
-    let base_value =
-      match preset with
-      | Some p when p.Config.system_prompt <> None -> p.Config.system_prompt
-      | _ -> Config.string_opt cfg "system_prompt"
-    in
-    match base_value with
-    | Some "(none)" -> None
-    | _ ->
-        let base =
-          match base_value with
-          | Some v -> (
-              match Config.expand_prompt_value v with
-              | Ok text -> text
-              | Error _ -> default_system_prompt)
-          | None -> default_system_prompt
-        in
-        let append_value =
-          match preset with
-          | Some p when p.Config.system_prompt_append <> None -> p.Config.system_prompt_append
-          | _ -> Config.string_opt cfg "system_prompt_append"
-        in
-        let append =
-          match append_value with
-          | Some v -> ( match Config.expand_prompt_value v with Ok text -> Some text | Error _ -> None)
-          | None -> None
-        in
-        let buf = Buffer.create 4096 in
-        let add_part part =
-          if String.trim part <> "" then begin
-            if Buffer.length buf > 0 then Buffer.add_string buf "\n\n";
-            Buffer.add_string buf part
-          end
-        in
-        add_part base;
-        Option.iter add_part append;
-        if not (Config.bool cfg "no_env") then
-          add_part
-            (environment_section ~cwd ~model:(if model = "" then None else Some model)
-               ~shell:(Paths.shell ()) ~cfg);
-        if (not bare) && not (Config.bool cfg "no_agents_md") then begin
-          let files = agents_files ~cwd in
-          if files <> [] then begin
-            let sections =
-              List.filter_map
-                (fun path ->
-                  match read_capped path 65536 with
-                  | None -> None
-                  | Some content ->
-                      let shown =
-                        match git_root cwd with
-                        | Some root when Paths.is_subpath ~root path ->
-                            let rel =
-                              String.sub path (String.length root) (String.length path - String.length root)
-                            in
-                            (if rel = "" then "." else rel)
-                        | _ -> Paths.display_path path
-                      in
-                      Some (Printf.sprintf "## %s\n\n%s" shown (String.trim content)))
-                files
-            in
-            if sections <> [] then
-              add_part
-                ("Project Context\n\nProject guidance below overrides the assistant defaults \
-                  above.\n\n"
-                ^ String.concat "\n\n" sections)
-          end
-        end;
-        if (not bare) && not (Config.bool cfg "no_skills") then add_part (skills_section ~cwd);
-        if Buffer.length buf = 0 then None else Some (Buffer.contents buf)
+let build ~(cfg : Config.t) ~cwd ~model () =
+  let base_value = Config.string_opt cfg "system_prompt" in
+  match base_value with
+  | Some "(none)" -> None
+  | _ ->
+      let base =
+        match base_value with
+        | Some v -> (
+            match Config.expand_prompt_value v with
+            | Ok text -> text
+            | Error _ -> default_system_prompt)
+        | None -> default_system_prompt
+      in
+      let append =
+        match Config.string_opt cfg "system_prompt_append" with
+        | Some v -> ( match Config.expand_prompt_value v with Ok text -> Some text | Error _ -> None)
+        | None -> None
+      in
+      let buf = Buffer.create 4096 in
+      let add_part part =
+        if String.trim part <> "" then begin
+          if Buffer.length buf > 0 then Buffer.add_string buf "\n\n";
+          Buffer.add_string buf part
+        end
+      in
+      add_part base;
+      Option.iter add_part append;
+      if not (Config.bool cfg "no_env") then
+        add_part
+          (environment_section ~cwd ~model:(if model = "" then None else Some model)
+             ~shell:(Paths.shell ()) ~cfg);
+      if not (Config.bool cfg "no_agents_md") then begin
+        let files = agents_files ~cwd in
+        if files <> [] then begin
+          let sections =
+            List.filter_map
+              (fun path ->
+                match read_capped path 65536 with
+                | None -> None
+                | Some content ->
+                    let shown =
+                      match git_root cwd with
+                      | Some root when Paths.is_subpath ~root path ->
+                          let rel =
+                            String.sub path (String.length root) (String.length path - String.length root)
+                          in
+                          (if rel = "" then "." else rel)
+                      | _ -> Paths.display_path path
+                    in
+                    Some (Printf.sprintf "## %s\n\n%s" shown (String.trim content)))
+              files
+          in
+          if sections <> [] then
+            add_part
+              ("Project Context\n\nProject guidance below overrides the assistant defaults \
+                above.\n\n"
+              ^ String.concat "\n\n" sections)
+        end
+      end;
+      if not (Config.bool cfg "no_skills") then add_part (skills_section ~cwd);
+      if Buffer.length buf = 0 then None else Some (Buffer.contents buf)

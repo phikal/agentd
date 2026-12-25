@@ -189,7 +189,7 @@ let with_daemon ?(new_daemon = false) ~(env : Eio_unix.Stdenv.base) ~cwd
               Error
                 (Printf.sprintf
                    "the agentd owning %s speaks protocol %d, this agentctl speaks %d; restart it \
-                    with: agentctl daemon stop %s"
+                    with: agentctl stop %s"
                    stale.Registry.root protocol Protocol.version stale.Registry.root)
             else begin
               stop_daemon ~env stale;
@@ -198,7 +198,7 @@ let with_daemon ?(new_daemon = false) ~(env : Eio_unix.Stdenv.base) ~cwd
                   Error
                     (Printf.sprintf
                        "the agentd owning %s (pid %d) speaks protocol %d and did not stop; stop it \
-                        with: agentctl daemon stop %s"
+                        with: agentctl stop %s"
                        stale.Registry.root stale.pid protocol stale.Registry.root)
               | _ ->
                   spawn ();

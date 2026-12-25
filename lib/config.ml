@@ -1,32 +1,28 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
-(* Configuration settings, provider definitions, and presets. Options come from environment
-   variables. A shell script at ~/.config/agentd/config.sh (or
-   $XDG_CONFIG_HOME/agentd/config.sh), when present, is sourced in a shell inheriting the
-   process environment and the variables it exports are used as configuration. Explicit
-   process environment variables override the script, and the script overrides compiled-in
-   defaults. Explicit selection flags and resumed session headers are layered above by
-   [Selection].
+(* Configuration settings and provider definitions. Options come from environment variables.
+   A shell script at ~/.config/agentd/config.sh (or $XDG_CONFIG_HOME/agentd/config.sh), when
+   present, is sourced in a shell inheriting the process environment and the variables it
+   exports are used as configuration. Explicit process environment variables override the
+   script, and the script overrides compiled-in defaults. Explicit selection flags and resumed
+   session headers are layered above by [Selection].
 
    Provider, model, and effort selection resolves field by field from, highest first: the
-   explicit request (--provider/--model/--effort), the requested preset, the resumed session's
-   recorded selection, environment and script settings, then the configured preset.
+   explicit request (--provider/--model/--effort), the resumed session's recorded selection,
+   then environment and script settings.
 
    Dotted keys map to AGENTD_<KEY> environment variables: settings such as compact.threshold
-   use AGENTD_COMPACT_THRESHOLD, a provider overlay field uses
-   AGENTD_PROVIDERS_<ID>_<FIELD> (for example AGENTD_PROVIDERS_VLLM_BASE_URL), and a preset
-   field uses AGENTD_PRESETS_<NAME>_<FIELD>. Provider and preset names are uppercased as they
-   appear in a variable name, with hyphens written as underscores, and are lowercased again
-   with underscores turned into hyphens when read back. Durations take ms/s/m/h suffixes, byte
-   sizes k and m (1024-based), and booleans 1/0, true/false, yes/no, or on/off. The [settings]
-   list below is the authoritative key, environment variable, default, and description
-   registry.
+   use AGENTD_COMPACT_THRESHOLD, and a provider overlay field uses
+   AGENTD_PROVIDERS_<ID>_<FIELD> (for example AGENTD_PROVIDERS_VLLM_BASE_URL). Provider names
+   are uppercased as they appear in a variable name, with hyphens written as underscores, and
+   are lowercased again with underscores turned into hyphens when read back. Durations take
+   ms/s/m/h suffixes, byte sizes k and m (1024-based), and booleans 1/0, true/false, yes/no, or
+   on/off. The [settings] list below is the authoritative key, environment variable, default,
+   and description registry.
 
    A provider overlay (type, base_url, display_name, api_key_env, default_model, headers as
    newline-separated "Name: value" lines, extra_body as a JSON object string, context_limit,
-   max_tokens, port, local) overlays a built-in provider or defines a custom one. A preset
-   overlay names a provider/model/effort selection plus description, system_prompt, and
-   system_prompt_append overrides. *)
+   max_tokens, port, local) overlays a built-in provider or defines a custom one. *)
 
 
 type provider_kind = Openai | Anthropic | Mock
@@ -44,16 +40,6 @@ type provider_def = {
   max_tokens : int option;
   local : bool;
   internal : bool;
-}
-
-type preset = {
-  name : string;
-  provider : string option;
-  model : string option;
-  effort : string option;
-  description : string option;
-  system_prompt : string option;
-  system_prompt_append : string option;
 }
 
 type setting_kind = [`String | `Bool | `Int | `Duration | `Size]
@@ -74,8 +60,6 @@ let settings : setting list =
       description = "Selected model" };
     { key = "effort"; env = "AGENTD_EFFORT"; default = ""; value_kind = `String;
       description = "Reasoning effort level" };
-    { key = "preset"; env = "AGENTD_PRESET"; default = ""; value_kind = `String;
-      description = "Selected preset" };
     { key = "system_prompt"; env = "AGENTD_SYSTEM_PROMPT"; default = ""; value_kind = `String;
       description = "Base system prompt (or @path; (none) disables)" };
     { key = "system_prompt_append"; env = "AGENTD_SYSTEM_PROMPT_APPEND"; default = ""; value_kind = `String;
@@ -88,8 +72,6 @@ let settings : setting list =
       description = "Context usage percentage that triggers auto compaction" };
     { key = "context_limit"; env = "AGENTD_CONTEXT_LIMIT"; default = "128000"; value_kind = `Int;
       description = "Context window in tokens used for compaction decisions" };
-    { key = "no_session"; env = "AGENTD_NO_SESSION"; default = "0"; value_kind = `Bool;
-      description = "Do not record conversations" };
     { key = "session_retention_days"; env = "AGENTD_SESSION_RETENTION_DAYS"; default = "30";
       value_kind = `Int; description = "Delete sessions idle for this many days" };
     { key = "no_agents_md"; env = "AGENTD_NO_AGENTS_MD"; default = "0"; value_kind = `Bool;
@@ -131,8 +113,8 @@ let settings : setting list =
       value_kind = `String;
       description =
         "Author email for Git commits created by tools (default: <author name>@localhost)" };
-    { key = "task.wait_timeout"; env = "AGENTD_TASK_WAIT_TIMEOUT"; default = "10m";
-      value_kind = `Duration; description = "Default task_wait timeout" };
+    { key = "task.wait_timeout"; env = "AGENTD_WAIT_TIMEOUT"; default = "10m";
+      value_kind = `Duration; description = "Default wait timeout" };
     { key = "task.max_running"; env = "AGENTD_TASK_MAX_RUNNING"; default = "32"; value_kind = `Int;
       description = "Maximum concurrently running background tasks" };
     { key = "http.max_retries"; env = "AGENTD_HTTP_MAX_RETRIES"; default = "4"; value_kind = `Int;
@@ -204,7 +186,7 @@ let env_token value =
       | _ -> '_')
     value
 
-(* Inverse of [env_token] for a provider id or preset name segment. *)
+(* Inverse of [env_token] for a provider id segment. *)
 let env_token_name token =
   String.map
     (fun c -> if c = '_' then '-' else Char.lowercase_ascii c)
@@ -279,11 +261,9 @@ let getenv cfg name =
   | Some v -> Some v
 
 let provider_env_prefix = "AGENTD_PROVIDERS_"
-let preset_env_prefix = "AGENTD_PRESETS_"
 
 (* Candidate environment variables for a dotted key: registered settings use their own
-   variable, provider and preset overlays synthesize one, and a few historical aliases stay
-   readable. *)
+   variable, provider overlays synthesize one, and a few historical aliases stay readable. *)
 let env_binding key =
   match setting_of_key key with
   | Some s -> [ s.env ]
@@ -296,8 +276,6 @@ let env_binding key =
              | "llamacpp", "port" -> [ "AGENTD_LLAMACPP_PORT" ]
              | "ollama", "port" -> [ "AGENTD_OLLAMA_PORT" ]
              | _ -> [])
-      | [ "presets"; name; field ] ->
-          [ preset_env_prefix ^ env_token name ^ "_" ^ env_token field ]
       | _ -> [])
 
 let raw_value cfg key =
@@ -412,8 +390,8 @@ let dedup values =
     [] values
   |> List.rev
 
-(* Environment variable field suffixes for provider and preset overlays, longest first so a
-   suffix cannot shadow a longer field name. *)
+(* Environment variable field suffixes for provider overlays, longest first so a suffix cannot
+   shadow a longer field name. *)
 let provider_fields =
   [
     ("_DISPLAY_NAME", "display_name");
@@ -428,16 +406,6 @@ let provider_fields =
     ("_PORT", "port");
     ("_TYPE", "type");
     ("_API", "api");
-  ]
-
-let preset_fields =
-  [
-    ("_SYSTEM_PROMPT_APPEND", "system_prompt_append");
-    ("_SYSTEM_PROMPT", "system_prompt");
-    ("_DESCRIPTION", "description");
-    ("_PROVIDER", "provider");
-    ("_MODEL", "model");
-    ("_EFFORT", "effort");
   ]
 
 (* Names whose prefixed variables set at least one known overlay field. *)
@@ -597,24 +565,6 @@ let context_limit cfg def =
 
 let max_tokens def = def.max_tokens
 
-(* ---- Presets ---- *)
-
-let presets cfg : preset list =
-  overlay_names cfg ~prefix:preset_env_prefix ~fields:preset_fields
-  |> List.map (fun name ->
-         let field key = string_opt cfg ("presets." ^ name ^ "." ^ key) in
-         {
-           name;
-           provider = field "provider";
-           model = field "model";
-           effort = field "effort";
-           description = field "description";
-           system_prompt = field "system_prompt";
-           system_prompt_append = field "system_prompt_append";
-         })
-
-let find_preset cfg name = List.find_opt (fun p -> p.name = name) (presets cfg)
-
 (* ---- Prompt values ---- *)
 
 (* Expand a prompt setting that may name a file as @path. Missing files fall back. *)
@@ -627,13 +577,11 @@ let expand_prompt_value value =
   else Ok value
 
 let resolved_selection cfg =
-  let preset_name = string_opt cfg "preset" in
-  let preset = Option.bind preset_name (find_preset cfg) in
   let pick key = match string_opt cfg key with Some v -> Some v | None -> None in
-  let provider = match pick "provider" with Some p -> Some p | None -> Option.bind preset (fun p -> p.provider) in
-  let model = match pick "model" with Some m -> Some m | None -> Option.bind preset (fun p -> p.model) in
-  let effort = match pick "effort" with Some e -> Some e | None -> Option.bind preset (fun p -> p.effort) in
-  (preset, provider, model, effort)
+  let provider = pick "provider" in
+  let model = pick "model" in
+  let effort = pick "effort" in
+  (provider, model, effort)
 
 let config_summary cfg : (string * string) list =
   List.map

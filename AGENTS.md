@@ -28,8 +28,8 @@ Modules under `lib/`:
 
 - `types.ml`: canonical `item` log, usage accounting, and item JSON conversion.
 - `session.ml`: JSONL session files, selection records, listing, and resume handles.
-- `config.ml` and `selection.ml`: setting registry, provider definitions, presets, and
-  precedence (request > preset > resumed session > config/env).
+- `config.ml` and `selection.ml`: setting registry, provider definitions, and precedence
+  (request > resumed session > config/env).
 - `prompt.ml`: system prompt, environment section, `AGENTS.md`, and skills.
 - `llm.ml` and `turn.ml`: provider-independent stream events and the pure turn state machine.
 - `providers/`: per-provider model code: the dispatch/retry layer and model inference
@@ -38,7 +38,7 @@ Modules under `lib/`:
   HTTP/HTTPS client (`http_client.ml`).
 - `agent.ml` and `compact.ml`: the turn loop, tool dispatch, session persistence, and context
   compaction.
-- `tools.ml` and `task.ml`: read/write/edit/bash/task_wait tools and background process tasks.
+- `tools.ml` and `task.ml`: read/write/edit/bash/wait tools and background process tasks.
 - `hooks.ml`: Git-style executable lifecycle hooks (`before-prompt`, `after-prompt`,
   `before-tool`, `after-tool`) with JSON stdin, environment variables, and timeouts.
 - `daemon.ml`, `registry.ml`, `protocol.ml`, `client.ml`: daemon, directory ownership registry,
@@ -90,7 +90,7 @@ requests use `Types.context_window` starting at the newest `compact_seed`.
   use `AGENTD_NO_HOOKS=1` to disable them while testing.
 - Point `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_RUNTIME_DIR` at scratch directories when
   testing so the user's own sessions and daemons stay untouched.
-- `agentctl daemon list|status|start|stop` inspects daemons. Stop only daemons you started.
+- `agentctl list|status|start|stop` inspects daemons. Stop only daemons you started.
 
 ## Tests
 

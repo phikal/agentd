@@ -1,14 +1,14 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
-(* Tool definitions and local execution: read, write, edit, bash, and task_wait.
+(* Tool definitions and local execution: read, write, edit, bash, and wait.
 
    File tools resolve relative paths against the session directory; when another daemon owns the
    target path, the serving daemon forwards the call to that daemon instead of touching the file
    itself. [bash] runs commands in the session directory with combined stdout and stderr. A
    command that outlives its timeout detaches into a background task rather than being killed;
-   [task_wait] collects its output or kills it, and background
+   [wait] collects its output or kills it, and background
    tasks are bound to the session that started them. [no_tasks] disables background tasks and
-   task_wait. *)
+   wait. *)
 
 type param_kind = String | Integer | Boolean | Array of param list
 
@@ -584,7 +584,7 @@ let bash_tool ctx args =
                       | Some n -> Printf.sprintf "%s (%s)" n task.id
                       | None -> task.id
                     in
-                    Printf.sprintf "started background task %s; use task_wait to collect output" label
+                    Printf.sprintf "started background task %s; use wait to collect output" label
                   else begin
                     let result = format_bash_result task in
                     Task.unregister ctx.tasks task;
@@ -601,7 +601,7 @@ let bash_tool ctx args =
                     register ();
                     let seconds = Printf.sprintf "%.0fs" (float_of_int timeout_ms /. 1000.) in
                     Printf.sprintf
-                      "command still running after %s; started background task %s (use task_wait to collect output)"
+                      "command still running after %s; started background task %s (use wait to collect output)"
                       seconds task.id
                   end
                   else format_bash_result task
@@ -657,9 +657,9 @@ let bash_params ~tasks =
        ]
      else [])
 
-(* ---- task_wait ---- *)
+(* ---- wait ---- *)
 
-let task_wait_tool ctx args =
+let wait_tool ctx args =
   if Config.bool ctx.cfg "no_tasks" then "background tasks are disabled"
   else
     match parse_args args with
@@ -706,7 +706,7 @@ let task_wait_tool ctx args =
                   Task.format_report task output
                 end))
 
-let task_wait_description =
+let wait_description =
   "Wait on one background task; returns the output it produced since you last saw it plus its \
    status.\n\nReturns immediately for an already-finished task (this is also how you collect a \
    task announced as finished), and returns early when a different task finishes so you can \
@@ -715,7 +715,7 @@ let task_wait_description =
    its final output is returned; add `timeout_seconds` to first give the task that long to \
    finish on its own."
 
-let task_wait_params =
+let wait_params =
   [
     param ~required:true "id" String "Task id to wait on (e.g. \"t1\").";
     param ~minimum:0 "timeout_seconds" Integer
@@ -749,10 +749,10 @@ let definitions cfg =
     base
     @ [
         {
-          name = "task_wait";
-          description = task_wait_description;
-          params = task_wait_params;
-          run = task_wait_tool;
+          name = "wait";
+          description = wait_description;
+          params = wait_params;
+          run = wait_tool;
         };
       ]
   else base

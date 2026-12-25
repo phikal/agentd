@@ -18,9 +18,9 @@
                                                 availability, reason, default_model
      config          key?                       value, or the settings list
      sessions        cwd                        sessions: id, timestamp, provider, model,
-                                                effort, preset, items, cost
+                                                effort, items, cost
      session_info    cwd, session_id            session
-     resolve         cwd, selection, resume?   provider, model, effort, preset,
+     resolve         cwd, selection, resume?   provider, model, effort,
                                                session_id (fails if no model resolves)
      prompt          cwd, prompt, run_id, ...   streams events, then a result
      attach          cwd, run_id, after?        streams events after [after], then the result
@@ -32,12 +32,12 @@
      shutdown        -                          stopping
      cancel          run_id?                    no response
 
-   [resolve] accepts provider, model, effort, preset, resume_id, and continue, and returns the
+   [resolve] accepts provider, model, effort, resume_id, and continue, and returns the
    resolved selection without running a prompt.
 
-   [prompt] also accepts after, provider, model, effort, preset, raw, bare, no_session,
-   resume_id, and continue; a [prompt] whose [run_id] already exists attaches to that run instead
-   of starting a second one. [prompt] and [attach] events: queued (with [ahead], the number of
+   [prompt] also accepts after, provider, model, effort, resume_id, and continue; a [prompt]
+   whose [run_id] already exists attaches to that run instead of starting a second one. [prompt]
+   and [attach] events: queued (with [ahead], the number of
    runs ahead), started (session id, resolved selection, auto-selected and resumed flags),
    text_delta, item (a session record as it is appended), and retry (a transient provider failure
    and its backoff). Their final result carries outcome, text, error, session_id, turns,
@@ -75,7 +75,7 @@ type conn = {
 
 (* Wire protocol generation reported by [hello] and [status] and checked by every client before it
    sends a request. Daemons built before the field existed report nothing, which reads as 0. *)
-let version = 2
+let version = 3
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
   let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in

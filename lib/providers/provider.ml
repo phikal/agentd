@@ -3,8 +3,8 @@
 (* Provider dispatch: retry policy and model resolution around the per-wire adapters.
 
    Effort is forwarded as [reasoning_effort] on OpenAI-shaped requests; Anthropic requests do not
-   enable extended thinking. When no model is selected (no explicit flag, preset, resumed
-   session, config, or provider default_model), [resolve_model] asks the provider's GET /models
+   enable extended thinking. When no model is selected (no explicit flag, resumed session,
+   config, or provider default_model), [resolve_model] asks the provider's GET /models
    endpoint and ranks the catalog: chat models only, stable releases over previews, newer
    versions, the provider's preferred family (for Anthropic: sonnet, opus, haiku), and
    full-sized over mini/nano tiers. An explicit [auto] skips default_model; when discovery fails

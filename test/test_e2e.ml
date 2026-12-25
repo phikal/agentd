@@ -159,28 +159,6 @@ let detached_run t script_name =
   ignore (Unix.waitpid [] pid);
   rm_rf io_dir
 
-let test_e2e_attach_review () =
-  let script = "text first\ndelay 2000\ntext second\nend-turn\n" in
-  with_integration ~script_text:script "attach-review" (fun t ->
-      detached_run t "attach-review";
-      let result = agentctl t [ "attach"; "--review" ] [] in
-      check int "attach exit 0" 0 (exit_code result);
-      check bool "review replays intermediate output" true
-        (contains_substring ~sub:"first" result.stdout
-        && contains_substring ~sub:"second" result.stdout);
-      (* The run finished and persisted its assistant text despite the detached client. *)
-      with_env_var "XDG_STATE_HOME" t.state (fun () ->
-          let loaded = Option.get (Session.newest ~cwd:t.proj) in
-          let assistant =
-            List.filter_map
-              (function Types.Assistant { text; _ } -> Some text | _ -> None)
-              loaded.items
-            |> String.concat ""
-          in
-          check bool "run completed in the daemon" true
-            (contains_substring ~sub:"first" assistant
-            && contains_substring ~sub:"second" assistant)))
-
 (* A second prompt for the same directory waits in the queue while the active run finishes
    its turn; a queued request can be cancelled before it ever starts. *)
 let test_e2e_queue () =
@@ -265,19 +243,21 @@ let test_e2e_attach_follow () =
       in
       check (option string) "attach outcome" (Some "complete")
         (Option.bind result_record (fun j -> Jsonu.get_string "outcome" j));
-      (* Without --review the output produced before attaching was not replayed. *)
-      check bool "no backlog without --review" false
+      (* Output produced before attaching is not replayed. *)
+      check bool "no backlog on attach" false
         (List.exists (fun j -> Jsonu.get_string "kind" j = Some "user") records);
       let run_id =
         Option.get
           (Option.bind result_record (fun j -> Jsonu.get_string "run_id" j))
       in
-      (* A finished run can still be revisited by ID to review its journal. *)
-      let replay = agentctl t [ "attach"; "--review"; "--json"; run_id ] [] in
+      (* A finished run can still be attached to by ID: it reports the result only. *)
+      let replay = agentctl t [ "attach"; "--json"; run_id ] [] in
       check int "attach to finished run exit 0" 0 (exit_code replay);
       let replayed = json_lines replay.stdout in
-      check bool "review replays the journal" true
-        (List.exists (fun j -> Jsonu.get_string "kind" j = Some "user") replayed));
+      check bool "a finished run does not replay its journal" false
+        (List.exists (fun j -> Jsonu.get_string "kind" j = Some "user") replayed);
+      check bool "the finished run still reports its result" true
+        (List.exists (fun j -> Jsonu.get_string "type" j = Some "result") replayed));
   ()
 
 let test_e2e_sandbox () =
@@ -287,7 +267,7 @@ let test_e2e_sandbox () =
       let agentctl_path, _ = find_binaries () in
       let script =
         Printf.sprintf
-          "tool bash {\"command\": \"printf in > inside.txt; (printf out > ../outside.txt 2>/dev/null || echo write-denied); %s daemon status >/dev/null 2>&1 && echo ipc-ok || echo ipc-failed\"}\n\
+          "tool bash {\"command\": \"printf in > inside.txt; (printf out > ../outside.txt 2>/dev/null || echo write-denied); %s status >/dev/null 2>&1 && echo ipc-ok || echo ipc-failed\"}\n\
            end-turn\n\
            tool write {\"path\": \"../outside-native.txt\", \"content\": \"no\"}\n\
            end-turn\n\
@@ -407,11 +387,11 @@ let test_e2e_cross_daemon () =
       check int "parent exit" 0 (exit_code parent_run);
       check string "forwarded write" "forwarded\n"
         (Option.get (Paths.read_file_opt (Filename.concat sub "from-parent.txt")));
-      let listed = run_in parent parent_script [ "daemon"; "list" ] in
+      let listed = run_in parent parent_script [ "list" ] in
       check bool "lists both daemons" true
         (String.contains listed.stdout '\n'
         && List.length (String.split_on_char '\n' (String.trim listed.stdout)) = 2);
-      let status = run_in parent parent_script [ "daemon"; "status"; parent ] in
+      let status = run_in parent parent_script [ "status"; parent ] in
       check bool "parent reports child" true
         (String.contains status.stdout '1' && String.starts_with ~prefix:"root: " status.stdout))
 
@@ -753,10 +733,8 @@ let test_e2e_newer_daemon () =
                    true
                  with Unix.Unix_error _ -> false))))
 
-(* A piped prompt becomes the prompt, and --no-session keeps a run out of the session files.
-   The mock provider keys its script cursor by session id, so the unrecorded run sees the first
-   turn again. *)
-let test_e2e_stdin_and_no_session () =
+(* A piped prompt becomes the prompt. *)
+let test_e2e_stdin_prompt () =
   with_integration ~script_text:"text stdin answer\nend-turn\n" "stdin" (fun t ->
       let prompt_file = Filename.concat t.root "prompt.txt" in
       write_file prompt_file "explain this\n";
@@ -775,25 +753,8 @@ let test_e2e_stdin_and_no_session () =
         (Jsonu.get_string "text" result_record);
       check bool "stdin run records a session" true
         (Jsonu.get_string "session_id" result_record <> None);
-      let quiet =
-        agentctl t [ "do"; "--provider"; "mock"; "--json"; "--no-session"; "no record" ] []
-      in
-      check int "no-session exit 0" 0 (exit_code quiet);
-      let quiet_records = json_lines quiet.stdout in
-      let session_record =
-        List.find (fun j -> Jsonu.get_string "type" j = Some "session") quiet_records
-      in
-      check (option string) "no session id in the session record" None
-        (Jsonu.get_string "id" session_record);
-      let quiet_result =
-        List.find (fun j -> Jsonu.get_string "type" j = Some "result") quiet_records
-      in
-      check (option string) "no session id in the result" None
-        (Jsonu.get_string "session_id" quiet_result);
-      check (option string) "no-session still answers" (Some "stdin answer")
-        (Jsonu.get_string "text" quiet_result);
       with_env_var "XDG_STATE_HOME" t.state (fun () ->
-          check int "only the recorded run has a session file" 1
+          check int "the run has a session file" 1
             (List.length (Session.list ~cwd:t.proj))))
 
 (* A provider error ends the run with outcome=error and a nonzero exit status. *)
@@ -835,26 +796,18 @@ let test_e2e_max_turns () =
       check bool "the tool call ran before the stop" true
         (List.exists (fun j -> Jsonu.get_string "kind" j = Some "tool_result") records))
 
-(* A first positional argument naming a preset selects it, and -c resumes the same session
-   with the selection it recorded. *)
-let test_e2e_preset_continue () =
+(* -c resumes the same session with the selection it recorded. *)
+let test_e2e_continue () =
   with_integration
-    ~script_text:"text preset answer\nend-turn\ntext continued answer\nend-turn\n" "preset" (fun t ->
-      write_file (Filename.concat t.config "agentd/config.sh")
-        "export AGENTD_PRESETS_FAST_PROVIDER=mock\n\
-         export AGENTD_PRESETS_FAST_MODEL=fast-model\n\
-         export AGENTD_PRESETS_FAST_EFFORT=low\n";
-      let first = agentctl t [ "do"; "fast"; "--json"; "hi" ] [] in
-      check int "preset run exit 0" 0 (exit_code first);
+    ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\n" "continue"
+    (fun t ->
+      let first = agentctl t [ "do"; "--provider"; "mock"; "--model"; "fast-model"; "--json"; "hi" ] [] in
+      check int "first run exit 0" 0 (exit_code first);
       let first_session =
         List.find (fun j -> Jsonu.get_string "type" j = Some "session") (json_lines first.stdout)
       in
-      check (option string) "preset provider" (Some "mock")
-        (Jsonu.get_string "provider" first_session);
-      check (option string) "preset model" (Some "fast-model")
+      check (option string) "model recorded" (Some "fast-model")
         (Jsonu.get_string "model" first_session);
-      check (option string) "preset effort" (Some "low") (Jsonu.get_string "effort" first_session);
-      check (option string) "preset recorded" (Some "fast") (Jsonu.get_string "preset" first_session);
       let session_id = Option.get (Jsonu.get_string "id" first_session) in
       let second = agentctl t [ "do"; "-c"; "--json"; "again" ] [] in
       check int "continue exit 0" 0 (exit_code second);
@@ -914,23 +867,23 @@ let test_e2e_daemon_lifecycle () =
   with_integration ~script_text:"text hi\nend-turn\n" "daemon-lifecycle" (fun t ->
       let root = Paths.canonical t.proj in
       check int "status without a daemon exits 1" 1
-        (exit_code (agentctl t [ "daemon"; "status"; t.proj ] []));
+        (exit_code (agentctl t [ "status"; t.proj ] []));
       check int "the run starts a daemon" 0
         (exit_code (agentctl t [ "do"; "--provider"; "mock"; "hi" ] []));
-      let status = agentctl t [ "daemon"; "status"; t.proj ] [] in
+      let status = agentctl t [ "status"; t.proj ] [] in
       check int "status exit 0" 0 (exit_code status);
       check bool "status reports the root" true (contains_substring ~sub:("root: " ^ root) status.stdout);
       check bool "status reports the protocol generation" true
         (contains_substring ~sub:(Printf.sprintf "protocol: %d" Protocol.version) status.stdout);
       check bool "status reports the version" true (contains_substring ~sub:"version: " status.stdout);
-      let listed = agentctl t [ "daemon"; "list" ] [] in
+      let listed = agentctl t [ "list" ] [] in
       check bool "list has the daemon" true (contains_substring ~sub:root listed.stdout);
       let stopped = agentctl t [ "stop"; t.proj ] [] in
       check int "stop exit 0" 0 (exit_code stopped);
       check bool "stop names the daemon" true
         (contains_substring ~sub:("stopped daemon for " ^ root) stopped.stdout);
       check string "list is empty after stop" "no daemons running\n"
-        (agentctl t [ "daemon"; "list" ] []).stdout;
+        (agentctl t [ "list" ] []).stdout;
       check int "a second stop finds nothing" 1
         (exit_code (agentctl t [ "stop"; t.proj ] [])))
 
@@ -940,15 +893,14 @@ let tests =
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "tool loop" `Quick test_e2e_tools;
     test_case "git identity" `Quick test_e2e_git_identity;
-    test_case "attach review" `Quick test_e2e_attach_review;
     test_case "attach follow" `Quick test_e2e_attach_follow;
     test_case "queued requests" `Quick test_e2e_queue;
     test_case "sandbox" `Quick test_e2e_sandbox;
     test_case "resume" `Quick test_e2e_resume;
-    test_case "stdin prompt and no-session" `Quick test_e2e_stdin_and_no_session;
+    test_case "stdin prompt" `Quick test_e2e_stdin_prompt;
     test_case "error outcome" `Quick test_e2e_error_outcome;
     test_case "max_turns" `Quick test_e2e_max_turns;
-    test_case "preset and continue" `Quick test_e2e_preset_continue;
+    test_case "continue" `Quick test_e2e_continue;
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
     test_case "cross daemon" `Quick test_e2e_cross_daemon;

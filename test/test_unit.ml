@@ -195,82 +195,56 @@ let test_selection () =
         "export AGENTD_PROVIDER=cfgprov\n\
          export AGENTD_MODEL=cfgmodel\n\
          export AGENTD_EFFORT=low\n\
-         export AGENTD_PRESET=fast\n\
-         export AGENTD_PRESETS_FAST_PROVIDER=presetprov\n\
-         export AGENTD_PRESETS_FAST_MODEL=presetmodel\n\
-         export AGENTD_PRESETS_FAST_EFFORT=high\n\
          export AGENTD_PROVIDERS_CFGPROV_BASE_URL=http://127.0.0.1:1/v1\n\
          export AGENTD_PROVIDERS_CFGPROV_DEFAULT_MODEL=cfgdefault\n";
       let cfg = Config.load () in
-      let sel provider model effort preset =
-        Selection.normalize { Selection.provider; model; effort; preset }
+      let sel provider model effort =
+        Selection.normalize { Selection.provider; model; effort }
       in
       check (option string) "normalize drops empty strings" None
-        (sel (Some "") None (Some "") None).Selection.provider;
+        (sel (Some "") None (Some "")).Selection.provider;
       check (option string) "normalize turns empty effort into none" None
-        (sel None None (Some "") None).Selection.effort;
+        (sel None None (Some "")).Selection.effort;
       check (option string) "of_config reads the config selection" (Some "cfgprov")
         (Selection.of_config cfg).Selection.provider;
-      check (option string) "of_config records the preset" (Some "fast")
-        (Selection.of_config cfg).Selection.preset;
-      (* Config settings win over the config preset it names. *)
       let from_config = Selection.resolve ~cfg ~session:Selection.empty ~requested:Selection.empty in
       check (option string) "config provider" (Some "cfgprov") from_config.Selection.provider;
       check (option string) "config model" (Some "cfgmodel") from_config.Selection.model;
       check (option string) "config effort" (Some "low") from_config.Selection.effort;
-      (* A requested preset fills whatever the request leaves open. *)
-      let fast =
-        Selection.resolve ~cfg ~session:Selection.empty ~requested:(sel None None None (Some "fast"))
-      in
-      check (option string) "request preset provider" (Some "presetprov") fast.Selection.provider;
-      check (option string) "request preset model" (Some "presetmodel") fast.Selection.model;
-      check (option string) "request preset effort" (Some "high") fast.Selection.effort;
-      (* An explicit field beats the preset it is requested with. *)
-      let mixed =
-        Selection.resolve ~cfg ~session:Selection.empty
-          ~requested:(sel (Some "other") None (Some "max") (Some "fast"))
-      in
-      check (option string) "request provider beats preset" (Some "other") mixed.Selection.provider;
-      check (option string) "request effort beats preset" (Some "max") mixed.Selection.effort;
-      check (option string) "preset still fills the model" (Some "presetmodel")
-        mixed.Selection.model;
       (* The resumed session beats config settings but not the request. *)
-      let session = sel (Some "sessprov") (Some "sessmodel") None None in
+      let session = sel (Some "sessprov") (Some "sessmodel") None in
       let resumed = Selection.resolve ~cfg ~session ~requested:Selection.empty in
       check (option string) "session provider" (Some "sessprov") resumed.Selection.provider;
       check (option string) "session model" (Some "sessmodel") resumed.Selection.model;
       check (option string) "config fills the missing effort" (Some "low") resumed.Selection.effort;
       let overridden =
-        Selection.resolve ~cfg ~session ~requested:(sel None (Some "asked") None None)
+        Selection.resolve ~cfg ~session ~requested:(sel None (Some "asked") None)
       in
       check (option string) "request model beats session" (Some "asked")
         overridden.Selection.model;
       check (option string) "session provider survives" (Some "sessprov")
         overridden.Selection.provider;
-      (* Layering and presets on their own. *)
-      let base = sel (Some "p") (Some "m") None None in
-      let top = sel None (Some "M") (Some "e") None in
+      let base = sel (Some "p") (Some "m") None in
+      let top = sel None (Some "M") (Some "e") in
       let layered = Selection.over top base in
       check (option string) "over keeps the base provider" (Some "p") layered.Selection.provider;
       check (option string) "over takes the top model" (Some "M") layered.Selection.model;
       check (option string) "over takes the top effort" (Some "e") layered.Selection.effort;
-      check (option string) "apply_preset leaves unknown presets alone" (Some "p")
-        (Selection.apply_preset cfg (sel (Some "p") None None (Some "nope"))).Selection.provider;
-      let roundtrip = Selection.of_json (Selection.to_json fast) in
-      check (option string) "json roundtrip provider" fast.Selection.provider
+      let roundtrip = Selection.of_json (Selection.to_json top) in
+      check (option string) "json roundtrip provider" top.Selection.provider
         roundtrip.Selection.provider;
-      check (option string) "json roundtrip model" fast.Selection.model roundtrip.Selection.model;
-      check (option string) "json roundtrip preset" fast.Selection.preset roundtrip.Selection.preset;
+      check (option string) "json roundtrip model" top.Selection.model roundtrip.Selection.model;
+      check (option string) "json roundtrip effort" top.Selection.effort roundtrip.Selection.effort;
       (* Provider resolution: explicit id, default model, unknown id, missing credential. *)
-      (match Selection.resolve_provider ~cfg (sel (Some "cfgprov") None None None) with
+      (match Selection.resolve_provider ~cfg (sel (Some "cfgprov") None None) with
       | Error e -> fail ("expected the custom provider to resolve: " ^ e)
       | Ok resolved ->
           check (option string) "provider default model" (Some "cfgdefault") resolved.Selection.model);
-      (match Selection.resolve_provider ~cfg (sel (Some "nope") None None None) with
+      (match Selection.resolve_provider ~cfg (sel (Some "nope") None None) with
       | Ok _ -> fail "an unknown provider must not resolve"
       | Error message -> check string "unknown provider error" "unknown provider nope" message);
       with_env_var "OPENAI_API_KEY" "" (fun () ->
-          match Selection.resolve_provider ~cfg (sel (Some "openai") None None None) with
+          match Selection.resolve_provider ~cfg (sel (Some "openai") None None) with
           | Ok _ -> fail "openai without a key must not resolve"
           | Error message ->
               check string "unavailable provider reason"
@@ -367,9 +341,6 @@ let test_config () =
         "export AGENTD_PROVIDER=custom\n\
          export AGENTD_MODEL=m1\n\
          export AGENTD_COMPACT_THRESHOLD=70\n\
-         export AGENTD_PRESETS_FAST_PROVIDER=openai\n\
-         export AGENTD_PRESETS_FAST_MODEL=gpt\n\
-         export AGENTD_PRESETS_FAST_DESCRIPTION='fast preset'\n\
          export AGENTD_PROVIDERS_CUSTOM_BASE_URL=http://127.0.0.1:1/v1\n\
          export AGENTD_PROVIDERS_CUSTOM_DEFAULT_MODEL=def\n";
       with_env_var "AGENTD_MODEL" "envmodel" (fun () ->
@@ -384,13 +355,14 @@ let test_config () =
           let def = Option.get (Config.find_provider cfg "custom") in
           check string "custom base url" "http://127.0.0.1:1/v1" def.Config.base_url;
           check bool "custom available without key" true (Config.available cfg def);
-          let preset = Option.get (Config.find_preset cfg "fast") in
-          check (option string) "preset provider" (Some "openai") preset.Config.provider;
           check string "provider display name" "custom"
             (Config.provider_display_name cfg "custom");
-          let selection = Selection.resolve ~cfg ~session:Selection.empty ~requested:(Selection.normalize { Selection.provider = None; model = None; effort = Some "high"; preset = Some "fast" }) in
-          check (option string) "preset fills provider" (Some "openai") selection.Selection.provider;
-          check (option string) "preset fills model" (Some "gpt") selection.Selection.model;
+          let selection =
+            Selection.resolve ~cfg ~session:Selection.empty
+              ~requested:(Selection.normalize { Selection.provider = None; model = None; effort = Some "high" })
+          in
+          check (option string) "config fills the provider" (Some "custom") selection.Selection.provider;
+          check (option string) "config fills the model" (Some "envmodel") selection.Selection.model;
           check (option string) "request effort wins" (Some "high") selection.Selection.effort;
           check string "config load persists" "custom"
             (Config.string (Config.load ()) "provider"));
@@ -407,27 +379,20 @@ let test_config () =
           with_env_var "AGENTD_COMPACT_THRESHOLD" "90" (fun () ->
               check int "env beats the config script" 90
                 (Config.int (Config.load ()) "compact.threshold"));
-          with_env_var "AGENTD_NO_SESSION" "yes" (fun () ->
-              check bool "boolean env override" true (Config.bool (Config.load ()) "no_session"));
-          check bool "default applies when unset" false (Config.bool cfg "no_session");
+          with_env_var "AGENTD_COMPACT_AUTO" "no" (fun () ->
+              check bool "boolean env override" false (Config.bool (Config.load ()) "compact.auto"));
+          check bool "default applies when unset" true (Config.bool cfg "compact.auto");
           check (option string) "unknown setting has no value" None
             (Config.string_opt cfg "no.such.setting"));
       (* Overlay names map between hyphens and underscores, and plain script assignments count. *)
       with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
           write_file (Filename.concat config "agentd/config.sh")
             "AGENTD_PROVIDERS_MY_SERVER_BASE_URL=http://127.0.0.1:2/v1\n\
-             AGENTD_PROVIDERS_MY_SERVER_API_KEY_ENV=MY_KEY\n\
-             AGENTD_PRESETS_MY_FAST_PROVIDER=my-server\n\
-             AGENTD_PRESETS_MY_FAST_DESCRIPTION='named preset'\n";
+             AGENTD_PROVIDERS_MY_SERVER_API_KEY_ENV=MY_KEY\n";
           let cfg = Config.load () in
           let def = Option.get (Config.find_provider cfg "my-server") in
           check string "provider name reads back with a hyphen" "http://127.0.0.1:2/v1"
             def.Config.base_url;
-          let preset = Option.get (Config.find_preset cfg "my-fast") in
-          check (option string) "preset name reads back with a hyphen" (Some "my-server")
-            preset.Config.provider;
-          check (option string) "preset description" (Some "named preset")
-            preset.Config.description;
           check (option string) "no key in the configuration" None (Config.api_key cfg def);
           check (option string) "unavailable reason names the key variable"
             (Some "MY_KEY is not set")
@@ -557,7 +522,7 @@ let test_session () =
         (fun () ->
           let selection =
             Selection.normalize
-              { Selection.provider = Some "mock"; model = Some "mock"; effort = None; preset = None }
+              { Selection.provider = Some "mock"; model = Some "mock"; effort = None }
           in
           let path, header = Session.create ~cwd ~selection in
           Session.append_record path (Session.Item (Types.user_text "hello"));
@@ -813,8 +778,8 @@ let test_render () =
     (item {|{"kind":"tool_call","tool_name":"bash","arguments":"{\"command\":\"ls -la\"}"}|});
   check (option string) "read call" (Some "[read] lib/render.ml")
     (item {|{"kind":"tool_call","tool_name":"read","arguments":"{\"path\":\"lib/render.ml\"}"}|});
-  check (option string) "task_wait call" (Some "[task_wait] t1")
-    (item {|{"kind":"tool_call","tool_name":"task_wait","arguments":"{\"id\":\"t1\"}"}|});
+  check (option string) "wait call" (Some "[wait] t1")
+    (item {|{"kind":"tool_call","tool_name":"wait","arguments":"{\"id\":\"t1\"}"}|});
   check (option string) "tool result rows are indented" (Some "\tone\n\ttwo")
     (item {|{"kind":"tool_result","output":"one\ntwo\n"}|});
   check (option string) "task report" (Some "[task] t1: exited 0\n\tbuild ok")
@@ -922,7 +887,7 @@ let test_tools () =
         && contains_substring ~sub:"+deeper" changed);
       check bool "unknown task is reported" true
         (contains_substring ~sub:"no such task: nope"
-           (Tools.run ctx ~name:"task_wait" ~args:{|{"id":"nope","timeout_seconds":0}|}));
+           (Tools.run ctx ~name:"wait" ~args:{|{"id":"nope","timeout_seconds":0}|}));
       let remote_ctx = { ctx with remote = (fun ~path:_ ~tool:_ ~args:_ -> Some "forwarded output") } in
       check string "remote forwarding shortcut" "forwarded output"
         (Tools.run remote_ctx ~name:"read" ~args:{|{"path":"/elsewhere/x"}|}))

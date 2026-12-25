@@ -86,18 +86,16 @@ CLI and REPL selection flags override both.
 Provider, model, and effort selection resolves field by field, from highest
 first: the explicit request
 .Pq Fl -provider , Fl -model , Fl -effort ,
-the requested preset, the resumed session's recorded selection, environment
-and script settings, then the configured preset.
+the resumed session's recorded selection, then environment and script
+settings.
 .Pp
 Dotted setting names map to upper-case environment variables: for example
 .Cm compact.threshold
 is
 .Ev AGENTD_COMPACT_THRESHOLD ,
-a provider overlay field is
-.Ev AGENTD_PROVIDERS_ Ns Ar ID Ns _ Ns Ar FIELD ,
-and a preset field is
-.Ev AGENTD_PRESETS_ Ns Ar NAME Ns _ Ns Ar FIELD .
-Provider and preset names are uppercased with hyphens written as underscores
+and a provider overlay field is
+.Ev AGENTD_PROVIDERS_ Ns Ar ID Ns _ Ns Ar FIELD .
+Provider names are uppercased with hyphens written as underscores
 in a variable name, and lowercased with underscores turned into hyphens when
 read back.
 Durations accept the
@@ -124,8 +122,6 @@ infers one from the provider's
 listing.
 .It Cm effort Pq Ev AGENTD_EFFORT
 Reasoning effort sent to the provider.
-.It Cm preset Pq Ev AGENTD_PRESET
-Preset applied as a selection layer.
 .It Cm system_prompt Pq Ev AGENTD_SYSTEM_PROMPT
 Base system prompt; built in by default.
 .Ql @path
@@ -149,9 +145,6 @@ Context usage percent that triggers auto compaction; default
 .It Cm context_limit Pq Ev AGENTD_CONTEXT_LIMIT
 Context window in tokens used for compaction decisions; default
 .Cm 128000 .
-.It Cm no_session Pq Ev AGENTD_NO_SESSION
-Do not record conversations; default
-.Cm 0 .
 .It Cm session_retention_days Pq Ev AGENTD_SESSION_RETENTION_DAYS
 Delete sessions idle for this many days; default
 .Cm 30 .
@@ -168,7 +161,7 @@ Skip skill discovery; default
 .Cm 0 .
 .It Cm no_tasks Pq Ev AGENTD_NO_TASKS
 Disable background tasks and
-.Cm task_wait ;
+.Cm wait ;
 default
 .Cm 0 .
 .It Cm no_hooks Pq Ev AGENTD_NO_HOOKS
@@ -217,9 +210,9 @@ commit.
 Author email for Git commits created by tools; default
 .Ar name Ns @localhost
 for the resolved author name.
-.It Cm task.wait_timeout Pq Ev AGENTD_TASK_WAIT_TIMEOUT
+.It Cm task.wait_timeout Pq Ev AGENTD_WAIT_TIMEOUT
 Default
-.Cm task_wait
+.Cm wait
 timeout; default
 .Cm 10m .
 .It Cm task.max_running Pq Ev AGENTD_TASK_MAX_RUNNING
@@ -380,7 +373,7 @@ picks the first available public hosted provider in that order; local providers
 are used only when selected explicitly, and an explicitly selected provider
 that cannot start is an error.
 .Pp
-When no model is selected (no flag, preset, resumed session, config, or
+When no model is selected (no flag, resumed session, config, or
 .Cm default_model ) ,
 .Nm
 asks the provider's
@@ -398,22 +391,6 @@ resolved selection.
 is sent as
 .Ql reasoning_effort
 for OpenAI-shaped requests; Anthropic requests do not enable extended thinking.
-.Ss Presets
-A preset names a favorite provider, model, and effort selection through
-.Ev AGENTD_PRESETS_ Ns Ar NAME Ns _ Ns Ar FIELD
-variables:
-.Bd -literal -offset indent
-export AGENTD_PRESETS_FAST_PROVIDER=openrouter
-export AGENTD_PRESETS_FAST_MODEL=anthropic/claude-haiku-5
-export AGENTD_PRESETS_FAST_EFFORT=low
-export AGENTD_PRESETS_FAST_DESCRIPTION="quick everyday model"
-.Ed
-.Pp
-Presets also accept
-.Cm system_prompt
-and
-.Cm system_prompt_append ,
-which override the matching settings while the preset is applied.
 .Sh SANDBOX
 When
 .Xr bwrap 1
@@ -474,12 +451,6 @@ unless the request overrides it.
 Sessions untouched for more than
 .Cm session_retention_days
 (default 30) days are pruned when a new session is created in their directory.
-.Cm no_session
-(or
-.Fl -no-session
-in
-.Xr agentctl 1 )
-turns recording off.
 .Pp
 Automatic compaction summarizes older context into a compaction seed; it runs
 before a model request when estimated context usage crosses
@@ -516,7 +487,7 @@ daemons out of your own state.
 Provider credentials.
 The daemon inherits its environment when started, so export credentials before
 the daemon for a directory is first started or start it explicitly with
-.Cm agentctl daemon start .
+.Cm agentctl start .
 .El
 .Sh FILES
 .Bl -tag -width Ds
@@ -540,9 +511,9 @@ Registry entries and Unix sockets for running daemons.
 Startup failures, such as a missing root directory or a duplicate owner for the
 same root, are written to standard error and exit 1.
 Daemon ownership and sockets can be inspected with
-.Cm agentctl daemon list
+.Cm agentctl list
 and
-.Cm agentctl daemon status .
+.Cm agentctl status .
 .Pp
 .Ev AGENTD_TRACE Ns = Ns Ar path
 logs redacted provider request bodies and every SSE line received,
