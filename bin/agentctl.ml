@@ -718,11 +718,18 @@ let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection =
 
 (* ---- Daemon management commands ---- *)
 
-let list_command rest =
+let list_command ~(opts : opts) rest =
+  if opts.sexp then begin
+    prerr_endline "agentctl: --sexp is only valid with 'agentctl do' and 'attach'";
+    2
+  end
+  else
   match rest with
   | [] ->
       let daemons = Registry.list () in
-      if daemons = [] then print_endline "no daemons running"
+      if opts.json then
+        List.iter (fun (d : Registry.daemon) -> print_record ~mode:Json (Registry.to_json d)) daemons
+      else if daemons = [] then print_endline "no daemons running"
       else
         List.iter
           (fun (d : Registry.daemon) ->
@@ -733,7 +740,12 @@ let list_command rest =
       prerr_endline "usage: agentctl list";
       2
 
-let status_command rest =
+let status_command ~(opts : opts) rest =
+  if opts.sexp then begin
+    prerr_endline "agentctl: --sexp is only valid with 'agentctl do' and 'attach'";
+    2
+  end
+  else
   match rest with
   | [] | [ _ ] ->
       let dir = match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d in
@@ -754,11 +766,17 @@ let status_command rest =
                 | Error e ->
                     prerr_plain_line (Printf.sprintf "agentctl: %s" e);
                     1
+                | Ok result when opts.json ->
+                    print_record ~mode:Json result;
+                    0
                 | Ok result ->
                     (match Jsonu.get_obj "daemon" result with
-                    | Some d -> (
-                        match Jsonu.get_string "root" d with
+                    | Some d ->
+                        (match Jsonu.get_string "root" d with
                         | Some root -> print_plain_line (Printf.sprintf "root: %s" root)
+                        | None -> ());
+                        (match Jsonu.get_string "id" d with
+                        | Some id -> print_plain_line (Printf.sprintf "id: %s" id)
                         | None -> ());
                         (match Jsonu.get_int "pid" d with
                         | Some pid -> print_plain_line (Printf.sprintf "pid: %d" pid)
@@ -788,6 +806,55 @@ let status_command rest =
             1))
   | _ ->
       prerr_endline "usage: agentctl status [DIR]";
+      2
+
+(* 'agentctl runs': list the runs the owning daemon knows about for a directory, so a run id
+   can be found later for 'agentctl attach'. Never starts a daemon. *)
+let runs_command ~(opts : opts) rest =
+  if opts.sexp then begin
+    prerr_endline "agentctl: --sexp is only valid with 'agentctl do' and 'attach'";
+    2
+  end
+  else
+  match rest with
+  | [] | [ _ ] ->
+      let dir = match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d in
+      Mirage_crypto_rng_unix.use_default ();
+      Eio_main.run @@ fun env ->
+      (match
+         Client.with_daemon ~auto_spawn:false ~env ~cwd:dir (fun conn _daemon ->
+             runs_for_cwd ~env conn ~cwd:dir)
+       with
+      | Error e ->
+          prerr_plain_line ("agentctl: " ^ e);
+          1
+      | Ok (Error e) ->
+          prerr_plain_line ("agentctl: " ^ e);
+          1
+      | Ok (Ok runs) ->
+          if opts.json then List.iter (fun (run : Jsonu.t) -> print_record ~mode:Json run) runs
+          else if runs = [] then print_endline "no runs for this directory"
+          else
+            List.iter
+              (fun (run : Jsonu.t) ->
+                let state = Option.value (Jsonu.get_string "state" run) ~default:"?" in
+                let position =
+                  match Jsonu.get_int "queue_position" run with
+                  | Some position when state = "queued" -> Printf.sprintf "  q%d" position
+                  | _ -> ""
+                in
+                print_plain_line
+                  (Printf.sprintf "%s  %s  %s/%s  session %s%s"
+                     (Option.value (Jsonu.get_string "run_id" run) ~default:"?")
+                     state
+                     (Option.value (Jsonu.get_string "provider" run) ~default:"?")
+                     (Option.value (Jsonu.get_string "model" run) ~default:"?")
+                     (Option.value (Jsonu.get_string "session_id" run) ~default:"(none)")
+                     position))
+              runs;
+          0)
+  | _ ->
+      prerr_endline "usage: agentctl runs [DIR]";
       2
 
 (* ---- Main ---- *)
@@ -1135,8 +1202,9 @@ let run opts =
       2
   | "do" -> do_main opts rest
   | "attach" -> attach_main opts rest
-  | "list" -> list_command rest
-  | "status" -> status_command rest
+  | "list" -> list_command ~opts rest
+  | "status" -> status_command ~opts rest
+  | "runs" -> runs_command ~opts rest
   | "stop" -> stop_command rest
   | "kill" -> kill_command rest
   | other ->
@@ -1146,7 +1214,8 @@ let run opts =
 
 let json_term =
   let doc =
-    "With 'agentctl do', write JSONL output: conversation records and a result record."
+    "Write JSON output: with 'agentctl do' and 'attach', a JSONL stream of conversation and \
+     result records; with 'list', 'status', and 'runs', one JSON object per line."
   in
   Arg.(value & flag & info [ "json" ] ~doc)
 
@@ -1197,7 +1266,7 @@ let effort_term =
 
 let prompt_args_term =
   let doc =
-    "A subcommand (shell, do, attach, list, status, stop, kill) followed by its arguments. With \
+    "A subcommand (shell, do, attach, list, status, runs, stop, kill) followed by its arguments. With \
      no subcommand, 'shell' is used. The 'do' subcommand takes the prompt text as \
      its arguments (or on standard input)."
   in
@@ -1238,7 +1307,8 @@ let cmd =
              subcommand (or with 'shell') it runs an interactive line-oriented \
              REPL. 'agentctl do <prompt...>' runs a single prompt to completion and exits, \
              'agentctl attach [ID]' follows a run already executing in the daemon, 'agentctl \
-             list' / 'agentctl status [DIR]' manage daemons, and \
+             list' / 'agentctl status [DIR]' / 'agentctl runs [DIR]' inspect daemons and their \
+             runs, and \
              'agentctl stop' / 'agentctl kill' shut the closest daemon and its sub-daemons down \
              gracefully or forcefully.";
         ]

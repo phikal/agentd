@@ -1406,6 +1406,162 @@ let test_e2e_daemon_lifecycle () =
       check int "a second stop finds nothing" 1
         (exit_code (agentctl t [ "stop"; t.proj ] [])))
 
+(* The daemon-management commands have machine-readable output: list --json prints one daemon
+   object per line, status --json prints the status response as one object, and runs lists the
+   daemon's queued, running, and finished runs with run ids usable by attach. *)
+let test_e2e_inspect_json () =
+  let script =
+    "text first\ndelay 1200\nend-turn\n\
+     text second\nend-turn\n"
+  in
+  with_integration ~script_text:script "inspect-json" (fun t ->
+      let root = Paths.canonical t.proj in
+      let field key json = Jsonu.member key json in
+      let result_record stdout =
+        json_lines stdout
+        |> List.find_opt (fun j -> Jsonu.get_string "type" j = Some "result")
+      in
+      (* Without a daemon, runs and status fail without starting one, and list is empty. *)
+      let no_runs = agentctl t [ "runs"; t.proj ] [] in
+      check int "runs without a daemon exits 1" 1 (exit_code no_runs);
+      check bool "runs explains there is no daemon" true
+        (contains_substring ~sub:"no agentd running" no_runs.stderr);
+      check string "runs does not start a daemon" "no daemons running\n"
+        (agentctl t [ "list" ] []).stdout;
+      check string "list --json is empty without daemons" ""
+        (agentctl t [ "list"; "--json" ] []).stdout;
+      check int "status --json without a daemon exits 1" 1
+        (exit_code (agentctl t [ "status"; "--json"; t.proj ] []));
+      (* A queued run is visible while it waits, then both are listed as finished. *)
+      let io1 = temp_dir "agentd-int-inspect1" in
+      let out1 = Filename.concat io1 "stdout" in
+      let err1 = Filename.concat io1 "stderr" in
+      let pid1 =
+        spawn_proc ~prog:t.agentctl
+          ~args:[ "do"; "--provider"; "mock"; "--json"; "one" ]
+          ~env:(env_of t []) ~cwd:t.proj ~out_path:out1 ~err_path:err1 ()
+      in
+      check bool "first run creates a session" true (wait_for_session t);
+      Unix.sleepf 0.2;
+      let io2 = temp_dir "agentd-int-inspect2" in
+      let out2 = Filename.concat io2 "stdout" in
+      let err2 = Filename.concat io2 "stderr" in
+      let pid2 =
+        spawn_proc ~prog:t.agentctl
+          ~args:[ "do"; "--provider"; "mock"; "--json"; "two" ]
+          ~env:(env_of t []) ~cwd:t.proj ~out_path:out2 ~err_path:err2 ()
+      in
+      let wait_for_contents path needle deadline =
+        let rec loop () =
+          let content = Option.value (Paths.read_file_opt path) ~default:"" in
+          if contains_substring ~sub:needle content then true
+          else if Unix.gettimeofday () > deadline then false
+          else begin
+            Unix.sleepf 0.05;
+            loop ()
+          end
+        in
+        loop ()
+      in
+      check bool "second run reports queued" true
+        (wait_for_contents err2 "queued" (Unix.gettimeofday () +. 5.));
+      let waiting = agentctl t [ "runs"; "--json" ] [] in
+      check int "runs --json exits 0" 0 (exit_code waiting);
+      let queued_runs = json_lines waiting.stdout in
+      let queued = List.find_opt (fun j -> Jsonu.get_string "state" j = Some "queued") queued_runs in
+      let running = List.find_opt (fun j -> Jsonu.get_string "state" j = Some "running") queued_runs in
+      check bool "a queued run is reported" true (queued <> None);
+      check bool "the active run is reported" true (running <> None);
+      (match queued with
+      | Some j ->
+          check (option int) "queued run has a queue position" (Some 1)
+            (Jsonu.get_int "queue_position" j);
+          check bool "queued run is active" true (Jsonu.get_bool "active" j = Some true);
+          check bool "queued run has a run id" true
+            (match Jsonu.get_string "run_id" j with
+            | Some id ->
+                String.length id >= 32
+                && List.exists (fun c -> c = '-') (List.of_seq (String.to_seq id))
+            | None -> false)
+      | None -> ());
+      (match running with
+      | Some j ->
+          check (option string) "running provider" (Some "mock")
+            (Jsonu.get_string "provider" j);
+          check (option string) "running model" (Some "mock")
+            (Jsonu.get_string "model" j)
+      | None -> ());
+      let waiting_plain = agentctl t [ "runs" ] [] in
+      check int "runs plain exits 0" 0 (exit_code waiting_plain);
+      check bool "plain runs marks the queue position" true
+        (contains_substring ~sub:"queued  " waiting_plain.stdout
+        && contains_substring ~sub:"  q1" waiting_plain.stdout);
+      let result1 = read_proc_result io1 pid1 15. in
+      let result2 = read_proc_result io2 pid2 15. in
+      check int "first run exits 0" 0 (exit_code result1);
+      check int "second run exits 0" 0 (exit_code result2);
+      rm_rf io1;
+      rm_rf io2;
+      check bool "list --json prints one daemon object" true
+        (match json_lines (agentctl t [ "list"; "--json" ] []).stdout with
+        | [ daemon ] ->
+            Jsonu.get_string "id" daemon <> None
+            && Jsonu.get_string "root" daemon = Some root
+            && Jsonu.get_int "pid" daemon <> None
+            && Jsonu.get_string "socket" daemon <> None
+            && field "started" daemon <> None
+        | _ -> false);
+      let status = agentctl t [ "status"; "--json"; t.proj ] [] in
+      check int "status --json exits 0" 0 (exit_code status);
+      (match json_lines status.stdout with
+      | [ j ] ->
+          check (option int) "status --json reports the protocol" (Some Protocol.version)
+            (Jsonu.get_int "protocol" j);
+          check bool "status --json reports the version" true
+            (Jsonu.get_string "version" j <> None);
+          check bool "status --json reports the daemon" true
+            (Option.bind (Jsonu.get_obj "daemon" j) (fun d -> Jsonu.get_string "root" d) = Some root);
+          check bool "status --json reports children and tasks as lists" true
+            (Jsonu.get_list "children" j <> None && Jsonu.get_list "tasks" j <> None)
+      | _ -> fail "status --json must write one object");
+      let plain_status = agentctl t [ "status"; t.proj ] [] in
+      check bool "status plain reports the daemon id" true
+        (contains_substring ~sub:"id: " plain_status.stdout);
+      let listed_runs = agentctl t [ "runs"; "--json" ] [] in
+      check int "runs after completion exits 0" 0 (exit_code listed_runs);
+      let finished = json_lines listed_runs.stdout in
+      check int "both runs remain listed" 2 (List.length finished);
+      let ids =
+        List.filter_map (fun j -> Jsonu.get_string "run_id" j) finished
+      in
+      let first_id =
+        Option.bind (result_record result1.stdout) (fun j -> Jsonu.get_string "run_id" j)
+      in
+      let second_id =
+        Option.bind (result_record result2.stdout) (fun j -> Jsonu.get_string "run_id" j)
+      in
+      (match (first_id, second_id) with
+      | Some first, Some second ->
+          check bool "runs lists the first run id" true (List.mem first ids);
+          check bool "runs lists the second run id" true (List.mem second ids);
+          check bool "finished runs have no queue position" true
+            (List.for_all
+               (fun j ->
+                 Jsonu.get_string "state" j = Some "finished"
+                 && Jsonu.get_int "queue_position" j = None
+                 && Jsonu.get_bool "active" j = Some false)
+               finished)
+      | _ -> fail "both runs must report a run_id");
+      let plain_runs = agentctl t [ "runs" ] [] in
+      check bool "plain runs names the finished runs" true
+        (contains_substring ~sub:"finished  mock/mock  session " plain_runs.stdout);
+      (* --sexp is still limited to do and attach. *)
+      List.iter
+        (fun args ->
+          let rejected = agentctl t (args @ [ "--sexp" ]) [] in
+          check int ("--sexp rejected for " ^ String.concat " " args) 2 (exit_code rejected))
+        [ [ "list" ]; [ "status"; t.proj ]; [ "runs"; t.proj ] ])
+
 (* The command line agrees with the manual: -h is short help, usage errors exit 2, and
    mutually exclusive output modes are rejected instead of silently picking one. *)
 let test_e2e_cli_usage () =
@@ -1493,6 +1649,7 @@ let tests =
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
     test_case "cli usage" `Quick test_e2e_cli_usage;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
+    test_case "inspect json" `Quick test_e2e_inspect_json;
     test_case "unsafe runtime directory" `Quick test_e2e_unsafe_runtime_dir;
     test_case "daemon idle timeout" `Quick test_e2e_daemon_idle_timeout;
     test_case "parent daemon" `Quick test_e2e_parent_daemon;
