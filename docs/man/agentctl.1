@@ -30,6 +30,7 @@
 .Op Ar id
 .Nm
 .Cm sessions
+.Op Fl -json
 .Op Ar directory
 .Nm
 .Cm list
@@ -41,9 +42,11 @@
 .Op Ar directory
 .Nm
 .Cm stop
+.Op Fl -json
 .Op Ar directory
 .Nm
 .Cm kill
+.Op Fl -json
 .Op Ar directory
 .Nm
 .Cm help
@@ -82,7 +85,7 @@ and
 .Cm agentctl kill
 shut the closest daemon and its sub-daemons down gracefully or forcefully.
 .Cm agentctl help
-shows the manual page for
+shows the help for
 .Nm
 or for one subcommand, and
 .Cm agentctl version
@@ -173,10 +176,13 @@ and
 write a JSONL stream to standard output: a session record, conversation records
 as they are written, and a closing result record.
 With
+.Cm sessions ,
 .Cm list ,
 .Cm status ,
-and
 .Cm runs ,
+.Cm stop ,
+and
+.Cm kill ,
 write one JSON object per line instead of the human-readable listing.
 Mutually exclusive with
 .Fl -sexp ;
@@ -184,10 +190,15 @@ giving both is a usage error.
 Valid with
 .Cm do ,
 .Cm attach ,
+.Cm sessions ,
 .Cm list ,
 .Cm status ,
+.Cm runs ,
+.Cm stop ,
 and
-.Cm runs .
+.Cm kill .
+Any other option used with a subcommand that does not accept it is a usage
+error.
 .It Fl -sexp
 Write the same records as
 .Fl -json ,
@@ -390,12 +401,29 @@ Gracefully stop the closest daemon owning
 .Ar directory
 and every daemon rooted below it: new prompts are refused, queued runs are
 cancelled, in-flight runs finish, then each daemon exits, children first.
+With
+.Fl -json
+write one JSON object per daemon in stop order carrying
+.Cm action , id , root , pid , socket , started ,
+and
+.Cm stopped .
 .It Cm kill Op Ar directory
 Forcefully stop the closest daemon owning
 .Ar directory
 and every daemon rooted below it, escalating to
 .Dv SIGKILL
 for any daemon that has not exited after a short grace period.
+With
+.Fl -json
+write the same per-daemon objects as
+.Cm stop .
+.It Cm help Op Ar command
+Show the top-level help for
+.Nm
+without an argument, or a short help page for one subcommand listing only the
+options it accepts.
+.It Cm version
+Print the version.
 .El
 .Pp
 Lines beginning with
@@ -604,9 +632,11 @@ Daemon registry entries and Unix sockets.
 .Nm
 exits 0 when a run completes
 .Pq outcome Dq complete ,
-130 when a run is interrupted or cancelled, and 1 on any other error or
+when a daemon command succeeds, or when help or the version is printed;
+130 when a run is interrupted or cancelled; and 1 on any other error or
 incomplete outcome.
-It exits 2 on command-line usage errors.
+It exits 2 on command-line usage errors, including options a subcommand does
+not accept.
 .Sh EXAMPLES
 Run a one-shot prompt:
 .Bd -literal -offset indent
