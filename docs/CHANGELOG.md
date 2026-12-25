@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- REPL color, bell, and notifications now depend on standard output being a terminal, so
+  redirecting stdout to a file no longer writes escape sequences and BEL characters into it
+  even when stderr is still a terminal.
+
 - `agentctl shell` prints its `> ` prompt only when standard input is a terminal, so piping
   lines into it leaves stdout clean, and removes terminal control sequences from input lines
   so stray arrow-key bytes can no longer become part of a prompt.

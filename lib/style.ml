@@ -66,7 +66,10 @@ let notify_enabled ~setting ~is_tty ~env =
 
 let for_interactive (cfg : Config.t) =
   let setting = Config.string cfg "ui.color" in
-  let is_tty = Unix.isatty Unix.stdout || Unix.isatty Unix.stderr in
+  (* Color, bell, and notifications are all written to standard output by the REPL, so a
+     redirected standard output must stay free of escape sequences even when standard error is
+     still a terminal. *)
+  let is_tty = Unix.isatty Unix.stdout in
   let color = color_enabled ~setting ~is_tty ~env:Paths.getenv_nonempty in
   let bell =
     Config.bool cfg "ui.bell" && bell_enabled ~is_tty ~env:Paths.getenv_nonempty
