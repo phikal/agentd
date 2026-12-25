@@ -13,6 +13,10 @@ permissions:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    env:
+      # The checkout uses SHA-256 objects, but opam's inferred git pin clones
+      # with SHA-1. Pin the local directory as a path instead.
+      OPAMPINKINDAUTO: "0"
     steps:
       # actions/checkout fetches by commit hash, which GitHub cannot resolve for a
       # SHA-256 repository, so fetch by ref and abort (successfully) when none is available.
@@ -28,9 +32,7 @@ jobs:
           fi
           git init --object-format=sha256 .
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          # Fetch the full history (not a shallow clone): opam pins the checked-out
-          # directory with a git+file:// URL, and git refuses to fetch from a shallow
-          # repository, which makes the pin fail with "just initialized".
+          # Fetch the full history so the checkout contains the complete project.
           if ! git fetch origin "$ref"; then
             echo "::notice::Ref $ref is not available on origin; skipping checkout."
             echo "checked_out=false" >> "$GITHUB_OUTPUT"
