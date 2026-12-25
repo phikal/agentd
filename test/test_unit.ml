@@ -251,7 +251,49 @@ let test_text () =
     (Text.replace_all ~needle:"" ~replacement:"X" "abbc");
   check string "replacement can grow" "aBBBc"
     (Text.replace_first ~needle:"b" ~replacement:"BBB" "abc");
-  check string "replacements do not overlap" "XX" (Text.replace_all ~needle:"aa" ~replacement:"X" "aaaa")
+  check string "replacements do not overlap" "XX" (Text.replace_all ~needle:"aa" ~replacement:"X" "aaaa");
+  check string "terminal controls are removed" "a b\tc\nd"
+    (Text.sanitize_terminal_text "a\027]0;title\007 b\tc\001\127\r\nd");
+  check string "ordinary text is unchanged" "plain text\n"
+    (Text.sanitize_terminal_text "plain text\n");
+  check string "styled text retains only its own SGR" "\027[1;36mhello\027[0m"
+    (Style.assistant { Style.color = true; bell = false; notify = false } "hello\027[2J");
+  check string "notification text is sanitized" "\027]9;done\007"
+    (Style.notify { Style.color = false; bell = false; notify = true } "done\027]0;x\007");
+  check string "unicode and whitespace are preserved" "h\195\169llo\tworld\n"
+    (Text.sanitize_terminal_text "h\195\169llo\tworld\n");
+  check string "raw C1 controls are removed" "ab"
+    (Text.sanitize_terminal_text "a\15532Jb");
+  check string "C1 CSI in UTF-8 is removed" "ab"
+    (Text.sanitize_terminal_text "a\194\15532Jb");
+  check string "incomplete escape is discarded" "before" (Text.sanitize_terminal_text "before\027");
+  let split_chunks input =
+    let rec splits prefix rest =
+      check string ("split at " ^ string_of_int (String.length prefix))
+        (Text.sanitize_terminal_text input)
+        (let sanitizer = Text.terminal_sanitizer () in
+         let first = Text.sanitize_terminal_chunk sanitizer prefix in
+         let second = Text.sanitize_terminal_chunk sanitizer rest in
+         Text.finish_terminal_text sanitizer;
+         first ^ second);
+      if rest <> "" then
+        splits (prefix ^ String.sub rest 0 1) (String.sub rest 1 (String.length rest - 1))
+    in
+    splits "" input
+  in
+  split_chunks "a\027[31mred\027[0mb";
+  split_chunks "a\027]0;title\007b";
+  split_chunks "a\027Pprivate\027\\b";
+  split_chunks "a\194\169b";
+  split_chunks "a\240\159\152\128b";
+  check string "overlong UTF-8 is discarded" "ab"
+    (Text.sanitize_terminal_text "a\192\175b");
+  check string "UTF-8 surrogates are discarded" "ab"
+    (Text.sanitize_terminal_text "a\237\160\200b");
+  check string "invalid UTF-8 continuations are discarded" "axb"
+    (Text.sanitize_terminal_text "a\226x\200b");
+  check string "incomplete UTF-8 is discarded at EOF" "a"
+    (Text.sanitize_terminal_text "a\240\159\152")
 
 let test_protocol () =
   let request =
@@ -883,7 +925,11 @@ let test_render () =
   check (option string) "continuation draws nothing" None
     (item {|{"kind":"user","origin":"continuation","text":"continue"}|});
   check (option string) "assistant text is streamed instead" None
-    (item {|{"kind":"assistant","text":"hi"}|})
+    (item {|{"kind":"assistant","text":"hi"}|});
+  check (option string) "tool output controls are removed" (Some "\tplain")
+    (item {|{"kind":"tool_result","output":"plain\u001b[2J\u0007"}|});
+  check (option string) "task output controls are removed" (Some "[task] done\n\tplain")
+    (item {|{"kind":"user","origin":"task_note","text":"done\u001b[2J\nplain\u0007"}|})
 
 let test_tools () =
   Eio_main.run @@ fun env ->

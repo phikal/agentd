@@ -28,6 +28,19 @@ type output_mode = Plain | Json | Sexp
 let output_mode (opts : opts) =
   if opts.json then Json else if opts.sexp then Sexp else Plain
 
+(* Plain output is a terminal boundary. Structured records bypass this sanitizer so their
+   contents and framing remain unchanged. *)
+let print_plain text = print_string (Text.sanitize_terminal_text text)
+let print_plain_line text =
+  print_plain text;
+  print_char '\n';
+  flush stdout
+let prerr_plain text = output_string stderr (Text.sanitize_terminal_text text)
+let prerr_plain_line text =
+  prerr_plain text;
+  output_char stderr '\n';
+  flush stderr
+
 let print_record ~(mode : output_mode) json =
   match mode with
   | Plain -> ()
@@ -131,9 +144,9 @@ let print_banner started =
   (match effort with Some e -> Buffer.add_string buf (" | " ^ e) | None -> ());
   if auto then Buffer.add_string buf " (auto-selected)";
   if resumed then Buffer.add_string buf " (resumed)";
-  prerr_endline (Buffer.contents buf);
+  prerr_plain_line (Buffer.contents buf);
   match Jsonu.get_string "session_id" started with
-  | Some id -> prerr_endline ("session " ^ id)
+  | Some id -> prerr_plain_line ("session " ^ id)
   | None -> ()
 
 let print_stats (result : Jsonu.t) =
@@ -155,7 +168,7 @@ let print_stats (result : Jsonu.t) =
   | Some ms -> add (Printf.sprintf "%.1fs" (float_of_int ms /. 1000.))
   | None -> ());
   if !parts <> [] then
-    prerr_endline ("usage: " ^ String.concat " | " (List.rev !parts))
+    prerr_plain_line ("usage: " ^ String.concat " | " (List.rev !parts))
 
 let retry_line event =
   Printf.sprintf "retrying (attempt %d/%d in %dms): %s"
@@ -174,6 +187,7 @@ let queued_line event =
    printer and a finisher that closes a dangling line before anything else is printed. *)
 let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
   let needs_newline = ref false in
+  let sanitizer = Text.terminal_sanitizer () in
   (* Remember the tool behind each call_id so a result can be tied back to its call. *)
   let tool_names = Hashtbl.create 8 in
   let on_event event =
@@ -181,6 +195,7 @@ let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
     | Some "text_delta" -> (
         match Jsonu.get_string "text" event with
         | Some t ->
+            let t = Text.sanitize_terminal_chunk sanitizer t in
             print_string (Style.assistant style t);
             flush stdout;
             if t <> "" then needs_newline := t.[String.length t - 1] <> '\n'
@@ -232,11 +247,12 @@ let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
                 | _ -> ())
             | None -> ())
         | None -> ())
-    | Some "retry" -> prerr_endline (retry_line event)
-    | Some "queued" -> prerr_endline (queued_line event)
+    | Some "retry" -> prerr_plain_line (retry_line event)
+    | Some "queued" -> prerr_plain_line (queued_line event)
     | _ -> ()
   in
   let finish () =
+    Text.finish_terminal_text sanitizer;
     if !needs_newline then begin
       print_char '\n';
       needs_newline := false
@@ -259,8 +275,9 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result 
       | "complete" -> (
           match Jsonu.get_string "text" result with
           | Some text when (not streamed) && text <> "" ->
-              print_string text;
-              if text.[String.length text - 1] <> '\n' then print_char '\n';
+              let text = Text.sanitize_terminal_text text in
+              print_plain text;
+              if text <> "" && text.[String.length text - 1] <> '\n' then print_char '\n';
               flush stdout;
               0
           | _ -> 0)
@@ -271,7 +288,7 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result 
           prerr_endline "agentctl: stopped (max_turns)";
           1
       | _ ->
-          prerr_endline
+          prerr_plain_line
             ("agentctl: "
             ^ Option.value (Jsonu.get_string "error" result) ~default:"run failed");
           1
@@ -279,9 +296,9 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result 
     if verbose then begin
       print_stats result;
       (match Jsonu.get_string "session_id" result with
-      | Some id -> prerr_endline (Printf.sprintf "resume with: agentctl do --resume=%s" id)
+      | Some id -> prerr_plain_line (Printf.sprintf "resume with: agentctl do --resume=%s" id)
       | None -> ());
-      prerr_endline (Printf.sprintf "re-attach with: agentctl attach %s" run_id)
+      prerr_plain_line (Printf.sprintf "re-attach with: agentctl attach %s" run_id)
     end;
     if was_interrupted && exit_code = 0 then 130 else exit_code
   end
@@ -346,8 +363,8 @@ let run_once ~on_interrupt ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~pr
     (* [retry] and [queued] are progress notices on stderr in every output mode; the record
        stream itself only carries them under [--sexp], where a reader dispatches on them. *)
     match Jsonu.get_string "kind" event with
-    | Some "retry" when opts.verbose -> prerr_endline (retry_line event)
-    | Some "queued" when opts.verbose -> prerr_endline (queued_line event)
+    | Some "retry" when opts.verbose -> prerr_plain_line (retry_line event)
+    | Some "queued" when opts.verbose -> prerr_plain_line (queued_line event)
     | _ ->
         if not (emit_event_record ~mode ~cwd event) then
           match Jsonu.get_string "kind" event with
@@ -363,7 +380,7 @@ let run_once ~on_interrupt ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~pr
   flush_line ();
   match result with
   | Error message ->
-      prerr_endline ("agentctl: " ^ message);
+      prerr_plain_line ("agentctl: " ^ message);
       1
   | Ok result ->
       session := Jsonu.get_string "session_id" result;
@@ -410,7 +427,7 @@ let resolve_attach_run ~env conn ~cwd requested =
 let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
   match resolve_attach_run ~env conn ~cwd attach with
   | Error message ->
-      prerr_endline ("agentctl: " ^ message);
+      prerr_plain_line ("agentctl: " ^ message);
       1
   | Ok run ->
       let run_id = Option.value (Jsonu.get_string "run_id" run) ~default:"" in
@@ -440,7 +457,7 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
       if mode = Plain then flush_line ();
       match result with
       | Error message ->
-          prerr_endline ("agentctl: " ^ message);
+          prerr_plain_line ("agentctl: " ^ message);
           1
       | Ok result ->
           report_run_result ~mode ~verbose:true ~streamed:true ~was_interrupted ~run_id result
@@ -477,7 +494,7 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
   in
   flush_line ();
   match result with
-  | Error message -> prerr_endline ("agentctl: " ^ message)
+  | Error message -> prerr_plain_line ("agentctl: " ^ message)
   | Ok result ->
       let outcome = Option.value (Jsonu.get_string "outcome" result) ~default:"error" in
       (match outcome with
@@ -537,6 +554,7 @@ let run_repl_shell ~env ~cwd ~cfg command =
     | shell -> shell
   in
   let output = Buffer.create 256 in
+  let sanitizer = Text.terminal_sanitizer () in
   let status = ref (Repl.Exited 127) in
   let failure = ref None in
   let spawn () =
@@ -564,7 +582,7 @@ let run_repl_shell ~env ~cwd ~cfg command =
              | n ->
                  let text = Cstruct.to_string (Cstruct.sub buf 0 n) in
                  Buffer.add_string output text;
-                 print_string text;
+                 print_string (Text.sanitize_terminal_chunk sanitizer text);
                  flush stdout;
                  read ()
              | exception End_of_file -> ()
@@ -588,6 +606,7 @@ let run_repl_shell ~env ~cwd ~cfg command =
   (try spawn () with
   | Sys.Break -> status := Repl.Signaled Sys.sigint
   | exn -> failure := Some (Printexc.to_string exn));
+  Text.finish_terminal_text sanitizer;
   match !failure with
   | Some message -> Error message
   | None -> Ok (Buffer.contents output, !status)
@@ -598,7 +617,7 @@ let handle_shell_escape ~env ~cwd ~cfg ~(state : repl_state) (escape : Repl.shel
   if escape.command = "" then prerr_endline "agentctl: missing command after '!'"
   else
     match run_repl_shell ~env ~cwd ~cfg escape.command with
-    | Error message -> prerr_endline ("agentctl: " ^ message)
+    | Error message -> prerr_plain_line ("agentctl: " ^ message)
     | Ok (output, status) ->
         (if output <> "" && output.[String.length output - 1] <> '\n' then begin
            print_char '\n';
@@ -630,7 +649,7 @@ let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection =
     resolve_selection ~env conn ~cwd ~selection ~resume_id:opts.resume ~continue:opts.continue
   with
   | Error message ->
-      prerr_endline ("agentctl: " ^ message);
+      prerr_plain_line ("agentctl: " ^ message);
       1
   | Ok resolved ->
       state.session_id <- Jsonu.get_string "session_id" resolved;
@@ -679,7 +698,7 @@ let list_command rest =
       else
         List.iter
           (fun (d : Registry.daemon) ->
-            Printf.printf "%s  pid %d  %s\n" d.root d.pid d.socket)
+            print_plain_line (Printf.sprintf "%s  pid %d  %s" d.root d.pid d.socket))
           daemons;
       0
   | _ ->
@@ -694,7 +713,7 @@ let status_command rest =
       Eio_main.run @@ fun env ->
       (match Registry.owner_of dir with
       | None ->
-          Printf.eprintf "no daemon owns %s\n%!" dir;
+          prerr_plain_line (Printf.sprintf "no daemon owns %s" dir);
           1
       | Some daemon -> (
           try
@@ -705,39 +724,39 @@ let status_command rest =
               (fun conn ->
                 match Client.call ~env conn ~method_name:"status" ~params:(Jsonu.obj []) with
                 | Error e ->
-                    Printf.eprintf "agentctl: %s\n%!" e;
+                    prerr_plain_line (Printf.sprintf "agentctl: %s" e);
                     1
                 | Ok result ->
                     (match Jsonu.get_obj "daemon" result with
                     | Some d -> (
                         match Jsonu.get_string "root" d with
-                        | Some root -> Printf.printf "root: %s\n" root
+                        | Some root -> print_plain_line (Printf.sprintf "root: %s" root)
                         | None -> ());
                         (match Jsonu.get_int "pid" d with
-                        | Some pid -> Printf.printf "pid: %d\n" pid
+                        | Some pid -> print_plain_line (Printf.sprintf "pid: %d" pid)
                         | None -> ());
                         (match Jsonu.get_string "socket" d with
-                        | Some socket -> Printf.printf "socket: %s\n" socket
+                        | Some socket -> print_plain_line (Printf.sprintf "socket: %s" socket)
                         | None -> ())
                     | None -> ());
                     (match Jsonu.get_string "version" result with
-                    | Some v -> Printf.printf "version: %s\n" v
+                    | Some v -> print_plain_line (Printf.sprintf "version: %s" v)
                     | None -> ());
                     (match Jsonu.get_int "protocol" result with
-                    | Some p -> Printf.printf "protocol: %d\n" p
+                    | Some p -> print_plain_line (Printf.sprintf "protocol: %d" p)
                     | None -> ());
                     let children = Option.value (Jsonu.get_list "children" result) ~default:[] in
-                    Printf.printf "children: %d\n" (List.length children);
+                    print_plain_line (Printf.sprintf "children: %d" (List.length children));
                     List.iter
                       (fun (child : Jsonu.t) ->
-                        Printf.printf "  %s\n"
-                          (Option.value (Jsonu.get_string "root" child) ~default:"?"))
+                        print_plain_line (Printf.sprintf "  %s"
+                          (Option.value (Jsonu.get_string "root" child) ~default:"?")))
                       children;
                     let tasks = Option.value (Jsonu.get_list "tasks" result) ~default:[] in
-                    Printf.printf "tasks: %d\n" (List.length tasks);
+                    print_plain_line (Printf.sprintf "tasks: %d" (List.length tasks));
                     0)
           with Eio.Io _ | Unix.Unix_error _ | End_of_file ->
-            Printf.eprintf "agentctl: cannot connect to agentd for %s\n%!" dir;
+            prerr_plain_line (Printf.sprintf "agentctl: cannot connect to agentd for %s" dir);
             1))
   | _ ->
       prerr_endline "usage: agentctl status [DIR]";
@@ -808,10 +827,10 @@ let list_sessions_exit ~new_daemon ~env ~cwd =
           sessions;
       0
   | Ok (Error e) ->
-      prerr_endline ("agentctl: " ^ e);
+      prerr_plain_line ("agentctl: " ^ e);
       1
   | Error e ->
-      prerr_endline ("agentctl: " ^ e);
+      prerr_plain_line ("agentctl: " ^ e);
       1
 
 (* 'agentctl do': run one prompt to completion and exit. *)
@@ -842,7 +861,7 @@ let do_main opts rest =
     in
     (match resolved with
     | Error e ->
-        prerr_endline ("agentctl: " ^ e);
+        prerr_plain_line ("agentctl: " ^ e);
         1
     | Ok resolved ->
         (* Reuse the inferred model so the run does not query /models twice. *)
@@ -861,7 +880,7 @@ let do_main opts rest =
           with
           | Ok code -> code
           | Error e ->
-              prerr_endline ("agentctl: " ^ e);
+              prerr_plain_line ("agentctl: " ^ e);
               1
         in
         let submit prompt = run_prompt prompt in
@@ -921,7 +940,7 @@ let shell_main opts =
       with
       | Ok code -> code
       | Error e ->
-          prerr_endline ("agentctl: " ^ e);
+          prerr_plain_line ("agentctl: " ^ e);
           1
   end
 
@@ -939,7 +958,7 @@ let attach_main opts rest =
          with
         | Ok code -> code
         | Error e ->
-            prerr_endline ("agentctl: " ^ e);
+            prerr_plain_line ("agentctl: " ^ e);
             1)
     | _ ->
         prerr_endline "usage: agentctl attach [ID]";
@@ -956,15 +975,15 @@ let stop_command rest =
       Eio_main.run @@ fun env ->
       (match Registry.owner_of dir with
       | None ->
-          Printf.eprintf "no daemon owns %s\n%!" dir;
+          prerr_plain_line (Printf.sprintf "no daemon owns %s" dir);
           1
       | Some daemon ->
           if Client.stop_tree ~env ~daemon then begin
-            Printf.printf "stopped daemon for %s\n%!" daemon.root;
+            print_plain_line (Printf.sprintf "stopped daemon for %s" daemon.root);
             0
           end
           else begin
-            Printf.eprintf "agentctl: daemon for %s did not stop\n%!" dir;
+            prerr_plain_line (Printf.sprintf "agentctl: daemon for %s did not stop" dir);
             1
           end)
   | _ ->
@@ -983,15 +1002,15 @@ let kill_command rest =
       Eio_main.run @@ fun env ->
       (match Registry.owner_of dir with
       | None ->
-          Printf.eprintf "no daemon owns %s\n%!" dir;
+          prerr_plain_line (Printf.sprintf "no daemon owns %s" dir);
           1
       | Some daemon ->
           if Client.kill_tree ~env ~daemon then begin
-            Printf.printf "killed daemon for %s\n%!" daemon.root;
+            print_plain_line (Printf.sprintf "killed daemon for %s" daemon.root);
             0
           end
           else begin
-            Printf.eprintf "agentctl: daemon for %s did not stop\n%!" dir;
+            prerr_plain_line (Printf.sprintf "agentctl: daemon for %s did not stop" dir);
             1
           end)
   | _ ->

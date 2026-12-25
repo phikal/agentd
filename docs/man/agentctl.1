@@ -106,10 +106,11 @@ The provider banner, usage statistics, queue notices, retry notices, and the
 resume and re-attach hints go to standard error and are shown only with
 .Fl -verbose ;
 errors always go to standard error.
-Model output is printed as written (bold cyan when color is enabled); everything
-else is preceded by an annotation as described in
+Model output is printed with terminal control sequences removed (bold cyan when color is
+enabled); everything else is preceded by an annotation as described in
 .Sx OUTPUT ANNOTATIONS
-(dimmed when color is enabled for tool calls and their output).
+(dimmed when color is enabled for tool calls and their output). Tabs, newlines, and valid UTF-8
+text are preserved. Original output remains unchanged in sessions and structured output.
 .Pp
 In
 .Fl -json

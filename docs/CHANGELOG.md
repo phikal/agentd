@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Plain-text output now removes terminal control sequences while preserving tabs, newlines, and
+  valid UTF-8 text. Original model output remains unchanged in sessions and structured output.
+
 - Prompts queued behind another run now inherit its session unless `--resume` or `--continue` is
   explicitly given, so overlapping prompts share one conversation.
 

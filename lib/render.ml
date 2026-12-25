@@ -4,7 +4,8 @@
 
    All output is strictly line-oriented: complete lines only, no escape sequences, cursor
    movement, carriage returns, or live redraws, and the REPL reads whole lines with a plain
-   "> " prompt rather than raw mode. Model output is printed as written.
+   "> " prompt rather than raw mode. Model output is printed after terminal control sequences
+   are removed; the original text remains in session and structured output.
    Every other line that is not model text begins with an annotation: one bracketed lowercase
    label naming the kind of record, followed by a one-line summary. Tool calls use the tool
    name as the label ("[bash] ls", "[read] path"), so the annotation matches the tool_name
@@ -50,31 +51,34 @@ let task_report text =
 (* Render an appended session record for the REPL. Assistant text is streamed separately via
    text_delta events, so assistant items return None here. *)
 let render_item json =
-  match Jsonu.get_string "kind" json with
-  | Some "user" -> (
-      let text = Option.value (Jsonu.get_string "text" json) ~default:"" in
-      match Jsonu.get_string "origin" json with
-      | Some "task_note" -> (
-          let head, body = task_report text in
-          match String.trim body with
-          | "" -> Some ("[task] " ^ head)
-          | _ -> Some ("[task] " ^ head ^ "\n" ^ gutter_lines body))
-      | Some "compact_seed" -> Some "[compacted]"
-      | Some "continuation" -> None
-      | Some _ -> None
-      | None -> None)
-  | Some "assistant" -> None
-  | Some "tool_call" -> (
-      match
-        ( Jsonu.get_string "tool_name" json,
-          Jsonu.get_string "arguments" json )
-      with
-      | Some name, Some args ->
-          Some (Printf.sprintf "[%s] %s" name (summarize_arguments name args))
-      | _ -> None)
-  | Some "tool_result" -> (
-      match Jsonu.get_string "output" json with
-      | Some output when output <> "" -> Some (gutter_lines output)
-      | _ -> None)
-  | Some "reasoning" | Some "turn_boundary" | Some "turn_usage" -> None
-  | _ -> None
+  let rendered =
+    match Jsonu.get_string "kind" json with
+    | Some "user" -> (
+        let text = Option.value (Jsonu.get_string "text" json) ~default:"" in
+        match Jsonu.get_string "origin" json with
+        | Some "task_note" -> (
+            let head, body = task_report text in
+            match String.trim body with
+            | "" -> Some ("[task] " ^ head)
+            | _ -> Some ("[task] " ^ head ^ "\n" ^ gutter_lines body))
+        | Some "compact_seed" -> Some "[compacted]"
+        | Some "continuation" -> None
+        | Some _ -> None
+        | None -> None)
+    | Some "assistant" -> None
+    | Some "tool_call" -> (
+        match
+          ( Jsonu.get_string "tool_name" json,
+            Jsonu.get_string "arguments" json )
+        with
+        | Some name, Some args ->
+            Some (Printf.sprintf "[%s] %s" name (summarize_arguments name args))
+        | _ -> None)
+    | Some "tool_result" -> (
+        match Jsonu.get_string "output" json with
+        | Some output when output <> "" -> Some (gutter_lines output)
+        | _ -> None)
+    | Some "reasoning" | Some "turn_boundary" | Some "turn_usage" -> None
+    | _ -> None
+  in
+  Option.map Text.sanitize_terminal_text rendered
