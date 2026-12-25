@@ -844,10 +844,15 @@ let test_e2e_resume () =
         (Jsonu.get_string "text" second_result);
       check (option string) "same session" (Some sid)
         (Jsonu.get_string "session_id" second_result);
-      (* --resume without an id lists this directory's sessions. *)
-      let listed = agentctl t [ "--resume" ] [] in
-      check int "resume listing exit 0" 0 (exit_code listed);
+      (* 'agentctl sessions' lists this directory's sessions; a bare --resume is a usage
+         error now that listing has its own subcommand. *)
+      let listed = agentctl t [ "sessions" ] [] in
+      check int "sessions listing exit 0" 0 (exit_code listed);
       check bool "listing shows the session" true (contains_substring ~sub:sid listed.stdout);
+      check bool "listing shows the first prompt" true
+        (contains_substring ~sub:"one" listed.stdout);
+      let bare = agentctl t [ "--resume" ] [] in
+      check int "bare --resume is a usage error" 2 (exit_code bare);
       (* --resume=latest resumes the newest session even with a prompt, and -r=ID accepts
          the equals form. *)
       let latest =
