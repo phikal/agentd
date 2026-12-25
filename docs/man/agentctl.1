@@ -278,7 +278,9 @@ Each line of standard input is one prompt or shell escape; when standard input i
 terminal, no prompt is printed and the input is processed line by line.
 .It Cm do Op Ar prompt ...
 Run a single prompt to completion and exit.
-The final assistant message goes to standard output; the provider banner,
+Standard output streams the assistant text and the annotations described in
+.Sx OUTPUT ANNOTATIONS
+as they happen; the provider banner,
 usage statistics, and resume hints go to standard error and are shown only
 with
 .Fl -verbose .
