@@ -167,20 +167,27 @@ let with_daemon ?(new_daemon = false) ?(attempts = 80) ~(env : Eio_unix.Stdenv.b
      itself when a sub-agent was requested. *)
   let owner () = if new_daemon then Registry.find_by_root root else Registry.owner_of cwd in
   let spawn_error = ref None in
+  (* An unsafe runtime directory is deterministic, so do not retry spawning. *)
   let spawn () =
-    (match spawn_daemon ~env ~root with
-    | Ok () -> spawn_error := None
-    | Error message -> spawn_error := Some message);
-    let rec wait_ready n =
-      if n <= 0 then ()
-      else
-        match owner () with
-        | Some _ -> ()
-        | None ->
-            Eio.Time.sleep clock 0.05;
-            wait_ready (n - 1)
-    in
-    wait_ready 80
+    match Registry.ensure_runtime_dir () with
+    | Error message ->
+        spawn_error := Some message;
+        Error message
+    | Ok () ->
+        (match spawn_daemon ~env ~root with
+        | Ok () -> spawn_error := None
+        | Error message -> spawn_error := Some message);
+        let rec wait_ready n =
+          if n <= 0 then ()
+          else
+            match owner () with
+            | Some _ -> ()
+            | None ->
+                Eio.Time.sleep clock 0.05;
+                wait_ready (n - 1)
+        in
+        wait_ready 80;
+        Ok ()
   in
   let failure default = match !spawn_error with Some message -> Error message | None -> Error default in
   (* A daemon that is alive but silent is given a couple of chances before the client reports it
@@ -229,8 +236,9 @@ let with_daemon ?(new_daemon = false) ?(attempts = 80) ~(env : Eio_unix.Stdenv.b
                         with: agentctl stop %s"
                        stale.Registry.root stale.pid protocol stale.Registry.root)
               | _ ->
-                  spawn ();
-                  try_connect (attempts - 1) true true stuck
+                  (match spawn () with
+                  | Error message -> Error message
+                  | Ok () -> try_connect (attempts - 1) true true stuck)
             end
         | Ok (`Unresponsive stuck_daemon) ->
             if stuck >= unresponsive_budget then
@@ -250,10 +258,10 @@ let with_daemon ?(new_daemon = false) ?(attempts = 80) ~(env : Eio_unix.Stdenv.b
             end)
     | None ->
         if attempts <= 0 then failure (Printf.sprintf "no agentd running for %s" root)
-        else if not spawned then begin
-          spawn ();
-          try_connect (attempts - 1) true replaced stuck
-        end
+        else if not spawned then
+          (match spawn () with
+          | Error message -> Error message
+          | Ok () -> try_connect (attempts - 1) true replaced stuck)
         else begin
           Eio.Time.sleep clock 0.05;
           try_connect (attempts - 1) spawned replaced stuck

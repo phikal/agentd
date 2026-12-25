@@ -14,6 +14,7 @@ val runtime_dir : unit -> string
 val config_script : unit -> string
 
 val mkdir_p : ?shared:bool -> string -> unit
+val ensure_private_dir : string -> (unit, string) result
 
 val read_file : string -> string
 val read_file_opt : string -> string option

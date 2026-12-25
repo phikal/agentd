@@ -746,29 +746,34 @@ let start_command rest =
           0
       | None ->
           let root = match Prompt.git_root dir with Some r -> r | None -> dir in
-          let spawned = Client.spawn_daemon ~env ~root in
-          let clock = Eio.Stdenv.clock env in
-          let rec wait n =
-            if n <= 0 then None
-            else
-              match Registry.find_by_root root with
-              | Some d -> Some d
-              | None ->
-                  Eio.Time.sleep clock 0.05;
-                  wait (n - 1)
-          in
-          (match wait 100 with
-          | Some d ->
-              print_daemon_info d;
-              0
-          | None -> (
-              match spawned with
-              | Error message ->
-                  Printf.eprintf "agentctl: %s\n%!" message;
-                  1
-              | Ok () ->
-                  Printf.eprintf "agentctl: daemon did not start for %s\n%!" root;
-                  1)))
+          (match Registry.ensure_runtime_dir () with
+          | Error message ->
+              Printf.eprintf "agentctl: %s\n%!" message;
+              1
+          | Ok () ->
+              let spawned = Client.spawn_daemon ~env ~root in
+              let clock = Eio.Stdenv.clock env in
+              let rec wait n =
+                if n <= 0 then None
+                else
+                  match Registry.find_by_root root with
+                  | Some d -> Some d
+                  | None ->
+                      Eio.Time.sleep clock 0.05;
+                      wait (n - 1)
+              in
+              (match wait 100 with
+              | Some d ->
+                  print_daemon_info d;
+                  0
+              | None -> (
+                  match spawned with
+                  | Error message ->
+                      Printf.eprintf "agentctl: %s\n%!" message;
+                      1
+                  | Ok () ->
+                      Printf.eprintf "agentctl: daemon did not start for %s\n%!" root;
+                      1))))
   | _ ->
       prerr_endline "usage: agentctl start [DIR]";
       2

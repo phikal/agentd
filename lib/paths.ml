@@ -36,6 +36,22 @@ let rec mkdir_p ?(shared = false) path =
     with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
   end
 
+(* Create a private directory, but never silently repair an existing one: its owner and mode
+   are security boundaries for the sockets and registry files it contains. *)
+let ensure_private_dir path =
+  try
+    mkdir_p path;
+    let stat = Unix.lstat path in
+    if stat.Unix.st_kind <> Unix.S_DIR then
+      Error (Printf.sprintf "%s is not a directory" path)
+    else if stat.Unix.st_uid <> Unix.geteuid () then
+      Error (Printf.sprintf "%s is not owned by the current user" path)
+    else if stat.Unix.st_perm <> 0o700 then
+      Error (Printf.sprintf "%s has mode %04o; expected 0700" path stat.Unix.st_perm)
+    else Ok ()
+  with Unix.Unix_error (error, _, _) ->
+    Error (Printf.sprintf "cannot use %s: %s" path (Unix.error_message error))
+
 let read_file path =
   let ic = open_in_bin path in
   Fun.protect

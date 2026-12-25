@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Daemon startup rejects a pre-existing runtime directory that is not owned by the current user
+  or does not have mode `0700`, instead of silently changing its permissions and using it for
+  sockets and registry entries.
+
 - agentd's own state, session, and log files are private regardless of umask, while files
   and directories created by `write` and `edit` follow the umask.
 

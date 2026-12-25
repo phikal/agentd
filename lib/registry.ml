@@ -50,10 +50,14 @@ let of_json json =
         }
   | _ -> None
 
+exception Unsafe_runtime_dir of string
+
+let ensure_runtime_dir () = Paths.ensure_private_dir (runtime_dir ())
+
 let with_lock f =
-  let dir = runtime_dir () in
-  Paths.mkdir_p dir;
-  (try Unix.chmod dir 0o700 with Unix.Unix_error _ -> ());
+  (match ensure_runtime_dir () with
+  | Ok () -> ()
+  | Error message -> raise (Unsafe_runtime_dir message));
   let fd = Unix.openfile (lock_file ()) [ Unix.O_CREAT; Unix.O_RDWR ] 0o600 in
   (try Unix.fchmod fd 0o600 with Unix.Unix_error _ -> ());
   Fun.protect
