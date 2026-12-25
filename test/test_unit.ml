@@ -900,6 +900,14 @@ let test_tools () =
       check bool "unknown task is reported" true
         (contains_substring ~sub:"no such task: nope"
            (Tools.run ctx ~name:"wait" ~args:{|{"id":"nope","timeout_seconds":0}|}));
+      let confined =
+        { ctx with
+          cfg = { Config.env = [ ("AGENTD_SANDBOX", "on") ] };
+          remote = (fun ~path:_ ~tool:_ ~args:_ -> Some "forwarded output") }
+      in
+      check bool "sandbox applies before a write is forwarded" true
+        (contains_substring ~sub:"write denied"
+           (Tools.run confined ~name:"write" ~args:{|{"path":"/elsewhere/x","content":""}|}));
       let remote_ctx = { ctx with remote = (fun ~path:_ ~tool:_ ~args:_ -> Some "forwarded output") } in
       check string "remote forwarding shortcut" "forwarded output"
         (Tools.run remote_ctx ~name:"read" ~args:{|{"path":"/elsewhere/x"}|}))
