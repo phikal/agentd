@@ -6,6 +6,7 @@ Guidance for AI agents working in this repository.
 
 ```sh
 make                                     # installs opam deps as needed, then dune build
+make MODE=byte                           # build bytecode (ocamlc) instead of native (ocamlopt)
 make switch                              # force a local ./_opam switch and reinstall deps
 make tests                               # dune runtest (unit + end-to-end)
 make install PREFIX=~/.local             # dune install

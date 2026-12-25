@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `make MODE=byte` builds the executables as byte code with `ocamlc` instead of native code
+  with `ocamlopt` (the default, `MODE=native`). The byte-code build embeds the runtime and is
+  much smaller — 2.1 MB for `agentctl` and 4.5 MB for `agentd`, against 5.5 MB and 11 MB for
+  stripped native binaries — and compiles faster, at the cost of running slower.
+
 - The `uuidm` dependency is gone; ids are formatted from OCaml's `Random` state directly.
 
 - The Environment section of the system prompt now carries the local time of day as `HH:MM`.

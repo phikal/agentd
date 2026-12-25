@@ -46,6 +46,10 @@ Note that `make install` will copy the executables to `~/.local/bin/`
 if `make` cannot write to `/usr/local/bin`.  You can overwrite this by
 setting the `PREFIX` environmental variable.
 
+`make` builds native code with `ocamlopt`.  Passing `MODE=byte` builds
+byte-code executables with `ocamlc` instead; they are much smaller and
+build faster, but run slower.
+
 [OCaml]: https://ocaml.org/
 [dune]: https://dune.build/
 [opam]: https://opam.ocaml.org/

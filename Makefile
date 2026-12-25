@@ -22,6 +22,23 @@ endif
 # opam metadata changes or the switch disappears.
 DEPS_STAMP := .deps-stamp
 
+# Compiler backend for the two executables: native (ocamlopt, the default) or byte
+# (ocamlc bytecode with the runtime embedded, named *.bc.exe by dune). Bytecode
+# binaries are less than half the size of stripped native ones and build faster,
+# but run a few times slower. Override with MODE=byte.
+MODE ?= native
+
+ifeq ($(MODE),native)
+BIN_SUFFIX := .exe
+else ifeq ($(MODE),byte)
+BIN_SUFFIX := .bc.exe
+else
+$(error MODE must be native or byte, got '$(MODE)')
+endif
+
+EXES := agentd agentctl
+BUILD_TARGETS := $(foreach exe,$(EXES),bin/$(exe)$(BIN_SUFFIX))
+
 .PHONY: all build test tests install uninstall clean switch deps site website
 
 all: build
@@ -55,18 +72,36 @@ switch:
 	fi
 
 build: deps
-	$(DUNE) build
+	$(DUNE) build $(BUILD_TARGETS)
 
-test tests: build
+# The test executables link the native binaries (`test/dune` depends on
+# `../bin/*.exe`), so this builds those regardless of MODE.
+test tests: deps
 	$(DUNE) runtest
 
+# Only the binaries of the selected compiler are installed; the man pages, documentation, and package metadata are copied alongside them
+# (dune's own install would rebuild the native binaries for a byte-code build).
 install: build
-	@echo "installing to $(PREFIX)/bin (override with PREFIX=...)"
-	$(DUNE) install --prefix "$(PREFIX)"
+	@echo "installing $(MODE) binaries to $(PREFIX)/bin (override with PREFIX=...)"
+	install -d "$(PREFIX)/bin" "$(PREFIX)/man/man1" "$(PREFIX)/doc/agentd" "$(PREFIX)/lib/agentd"
+	@set -e; for exe in $(EXES); do \
+	  dest="$(PREFIX)/bin/$$exe"; \
+	  install -m 755 "_build/default/bin/$$exe$(BIN_SUFFIX)" "$$dest"; \
+	done
+	install -m 644 docs/man/agentctl.1 docs/man/agentd.1 "$(PREFIX)/man/man1"
+	install -m 644 README.md LICENSE "$(PREFIX)/doc/agentd"
+	$(DUNE) build META.agentd agentd.dune-package
+	install -m 644 _build/default/META.agentd "$(PREFIX)/lib/agentd/META"
+	install -m 644 _build/default/agentd.dune-package "$(PREFIX)/lib/agentd/dune-package"
+	install -m 644 agentd.opam "$(PREFIX)/lib/agentd/opam"
 
 uninstall:
 	@echo "uninstalling from $(PREFIX)/bin (override with PREFIX=...)"
-	$(DUNE) uninstall --prefix "$(PREFIX)"
+	rm -f $(foreach exe,$(EXES),"$(PREFIX)/bin/$(exe)")
+	rm -f "$(PREFIX)/man/man1/agentctl.1" "$(PREFIX)/man/man1/agentd.1"
+	rm -f "$(PREFIX)/doc/agentd/README.md" "$(PREFIX)/doc/agentd/LICENSE"
+	rm -f "$(PREFIX)/lib/agentd/META" "$(PREFIX)/lib/agentd/dune-package" "$(PREFIX)/lib/agentd/opam"
+	-rmdir "$(PREFIX)/doc/agentd" "$(PREFIX)/lib/agentd" 2>/dev/null
 
 clean:
 	$(DUNE) clean
