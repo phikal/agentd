@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Piped input is appended after positional prompt arguments again, as the manual documents, so
+  `git diff | agentctl do "review these changes"` includes the diff.
+
+- `agentctl` exits quietly when its standard output is closed early (for example `| head -1`),
+  instead of reporting an uncaught `Broken pipe` exception and exiting 125.
+
 - The agent now commits every small, self-contained change eagerly as soon as it is ready, instead
   of waiting for the whole task to finish, so users can follow its progress in Git history.
 

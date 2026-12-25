@@ -94,17 +94,25 @@ type proc_result = { status : Unix.process_status; stdout : string; stderr : str
 let env_array pairs =
   Array.of_list (List.map (fun (k, v) -> k ^ "=" ^ v) pairs)
 
-let spawn_proc ?(new_session = false) ?(stdin_path = "/dev/null") ~prog ~args ~env ~cwd ~out_path
-    ~err_path () =
+let spawn_proc ?(new_session = false) ?(stdin_path = "/dev/null") ?(closed_stdout = false) ~prog
+    ~args ~env ~cwd ~out_path ~err_path () =
   let devnull = Unix.openfile stdin_path [ Unix.O_RDONLY ] 0 in
   let out_fd = Unix.openfile out_path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600 in
   let err_fd = Unix.openfile err_path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600 in
+  (* A pipe whose read end is already closed gives the child [EPIPE] on its first write to
+     standard output, the same failure a consumer exiting early causes. *)
+  let closed = if closed_stdout then Some (Unix.pipe ()) else None in
   let pid = Unix.fork () in
   if pid = 0 then begin
     (try Unix.chdir cwd with Unix.Unix_error _ -> exit 127);
     if new_session then (try ignore (Unix.setsid ()) with Unix.Unix_error _ -> ());
     Unix.dup2 devnull Unix.stdin;
-    Unix.dup2 out_fd Unix.stdout;
+    (match closed with
+    | Some (r, w) ->
+        Unix.close r;
+        Unix.dup2 w Unix.stdout;
+        Unix.close w
+    | None -> Unix.dup2 out_fd Unix.stdout);
     Unix.dup2 err_fd Unix.stderr;
     Unix.close devnull;
     Unix.close out_fd;
@@ -116,6 +124,7 @@ let spawn_proc ?(new_session = false) ?(stdin_path = "/dev/null") ~prog ~args ~e
     Unix.close devnull;
     Unix.close out_fd;
     Unix.close err_fd;
+    Option.iter (fun (r, w) -> Unix.close r; Unix.close w) closed;
     pid
   end
 
@@ -149,11 +158,11 @@ let read_proc_result io_dir pid timeout =
   rm_rf io_dir;
   result
 
-let run_proc ?(timeout = 30.) ?stdin_path ~prog ~args ~env ~cwd () =
+let run_proc ?(timeout = 30.) ?stdin_path ?(closed_stdout = false) ~prog ~args ~env ~cwd () =
   let io_dir = temp_dir "agentd-proc" in
   let out_path = Filename.concat io_dir "stdout" in
   let err_path = Filename.concat io_dir "stderr" in
-  let pid = spawn_proc ?stdin_path ~prog ~args ~env ~cwd ~out_path ~err_path () in
+  let pid = spawn_proc ?stdin_path ~closed_stdout ~prog ~args ~env ~cwd ~out_path ~err_path () in
   read_proc_result io_dir pid timeout
 
 let exit_code result =
