@@ -1,6 +1,20 @@
-(executables
- (names agentd agentctl)
- (public_names agentd agentctl)
+(library
+ (name agentd_client)
+ (modules client_options client_ui)
+ (libraries agentd_lib cmdliner eio eio.unix eio_main unix))
+
+(executable
+ (name agentd)
+ (public_name agentd)
+ (modules agentd)
  (package agentd)
  (modes byte_complete native)
  (libraries agentd_lib eio eio.unix eio_main cmdliner unix))
+
+(executables
+ (names agentctl agent_do agent_shell agent_todo)
+ (public_names agentctl agent-do agent-shell agent-todo)
+ (modules agentctl agent_do agent_shell agent_todo)
+ (package agentd)
+ (modes byte_complete native)
+ (libraries agentd_client agentd_lib eio eio.unix eio_main cmdliner unix))

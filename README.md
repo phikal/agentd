@@ -1,16 +1,17 @@
-Agentd is a CLI coding assistant split into two parts:
+Agentd is a CLI coding assistant split into a per-directory daemon and small
+clients:
 
-- a daemon `agentd` that owns a sub-tree of the file system that
-  does the actual work on your system.  If possible, it will be
-  isolated to only write files in the directory it manages.
-- a client `agentctl` that communicates with the closest daemon.
-  The client can run in one-shot mode (`agentctl do`), in an
-  interactive line-oriented REPL (`agentctl shell`) or in the
-  background while picking up on TODO notes you write in a project
-  (`agentctl todo`).
+- `agentd` owns a sub-tree of the file system and does the actual work on your
+  system. If possible, it is isolated to only write files in the directory it
+  manages.
+- `agent-do` runs one prompt to completion, `agent-shell` provides an
+  interactive line-oriented REPL, and `agent-todo` works through TODO notes and
+  watches for more. These user interfaces communicate with the closest daemon.
+- `agentctl` administers daemons, recorded sessions, and runs: inspect status,
+  attach to a run, or stop a daemon tree.
 
-See https://phikal.github.io/agentd/ or the man pages agentctl(1) and
-agentd(1) for more information.
+See https://phikal.github.io/agentd/ or the man pages agent-do(1),
+agent-shell(1), agent-todo(1), agentctl(1), and agentd(1) for more information.
 
 Quick start
 ===========
@@ -19,25 +20,27 @@ Export the API key for your provider (for example `OPENAI_API_KEY` or
 `ANTHROPIC_API_KEY`) and then, from a project directory:
 
 ```sh
-agentctl do "fix the failing test"   # one prompt, then exit
-agentctl shell                       # interactive REPL; !cmd runs a shell command
-agentctl todo                        # work through TODO notes and watch for more
+agent-do "fix the failing test"   # one prompt, then exit
+agent-shell                       # interactive REPL; !cmd runs a shell command
+agent-todo                        # work through TODO notes and watch for more
 ```
 
-The client starts the daemon that owns the directory on demand; `agentctl list`,
-`agentctl status` and `agentctl stop` manage it.
+The user interfaces start the daemon that owns the directory on demand.
+`agentctl list`, `agentctl status`, and `agentctl stop` inspect and manage it.
+Use `agent-do --resume=latest` to continue the newest session and
+`agentctl attach ID` to follow an existing run.
 
 Install
 =======
 
-Dependencies: [OCaml], [dune], and [opam].  Just type
+Dependencies: [OCaml], [dune], and [opam]. Just type
 
 	make
 	make install
 
 > [!NOTE]
 > `make install` will copy the executables to `~/.local/bin/`
-> if `make` cannot write to `/usr/local/bin`.  You can overwrite this by
+> if `make` cannot write to `/usr/local/bin`. You can overwrite this by
 > setting the `PREFIX` environment variable.
 
 [OCaml]: https://ocaml.org/
@@ -48,7 +51,7 @@ License
 =======
 
 New code is licensed under the [GNU Affero General Public License],
-version 3 or later.  Portions derived from [hax] remain available under
+version 3 or later. Portions derived from [hax] remain available under
 the [MIT License]; see [docs/NOTICE] and [LICENSE].
 
 [GNU Affero General Public License]: https://www.gnu.org/licenses/agpl-3.0.html

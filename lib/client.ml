@@ -233,12 +233,12 @@ let with_daemon ?(new_daemon = false) ?(auto_spawn = true) ?(attempts = 80)
             if protocol > Protocol.version then
               Error
                 (Printf.sprintf
-                   "the agentd owning %s speaks protocol %d, this agentctl speaks %d; update agentctl"
+                   "the agentd owning %s speaks protocol %d, this client speaks %d; update the agentd clients"
                    stale.Registry.root protocol Protocol.version)
             else if replaced || attempts <= 0 || not auto_spawn then
               Error
                 (Printf.sprintf
-                   "the agentd owning %s speaks protocol %d, this agentctl speaks %d; restart it \
+                   "the agentd owning %s speaks protocol %d, this client speaks %d; restart it \
                     with: agentctl stop %s"
                    stale.Registry.root protocol Protocol.version stale.Registry.root)
             else begin

@@ -1,7 +1,7 @@
 # Web front end
 
 `etc/web/agentd-web` is a small local web interface for agentd, built on the same
-`agentctl do --json` records as the [terminal front end](../tui/README.md). It serves one
+`agent-do --json` records as the [terminal front end](../tui/README.md). It serves one
 conversation for the directory it was started in: the transcript, an input box, an
 interrupt button, and the prompt queue are all updated in the browser as runs progress. A
 recorded session is on the [web demo page](https://phikal.github.io/agentd/demos/web.html).
@@ -18,13 +18,13 @@ agentd-web                    # in the directory the agent should work on
 ```
 
 Then open <http://127.0.0.1:8000/>. `--port` selects another port; the listen address is always
-loopback. `AGENTD_WEB_AGENTCTL` overrides the `agentctl` executable (default `agentctl` on
+loopback. `AGENTD_WEB_AGENT_DO` overrides the `agent-do` executable (default `agent-do` on
 `PATH`), and `AGENTD_WEB_PORT` sets the default port.
 
 The first prompt starts a session; each later prompt runs
-`agentctl do --json --resume SESSION` in the same directory, so the whole page is one
+`agent-do --json --resume SESSION` in the same directory, so the whole page is one
 conversation. Provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read
-by `agentctl` as usual.
+by `agent-do` as usual.
 
 ## Queueing and controls
 
@@ -32,7 +32,7 @@ Prompts typed while a run is in flight are queued and shown above the input box,
 depth in the status line. When the current run finishes the next queued prompt starts; the
 `drop` button beside a queued prompt removes it before it runs. Typing <kbd>Enter</kbd> sends,
 <kbd>Shift+Enter</kbd> inserts a newline, <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts
-while the input is empty, and `Interrupt` sends `SIGINT` to the running `agentctl`, which
+while the input is empty, and `Interrupt` sends `SIGINT` to the running `agent-do`, which
 cancels the run in the daemon and reports it as `[interrupted]`.
 
 The page polls `/api/state?since=SEQ` for new transcript entries and queue state; the JSON
@@ -61,6 +61,6 @@ make
 python3 etc/web/test_web.py
 ```
 
-The end-to-end test drives the real `agentctl` with the scripted mock provider through the
+The end-to-end test drives the real `agent-do` with the scripted mock provider through the
 HTTP API and checks queueing, dropping a queued prompt, answers arriving in order,
 interruption, resuming after an interrupt, and the single shared session.

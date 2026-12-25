@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Answer email with an agentd agent.
 
-Polls an IMAP mailbox, hands each new message to `agentctl do --json` in
+Polls an IMAP mailbox, hands each new message to `agent-do --json` in
 AGENTD_MAIL_DIR, and mails the agent's final answer back over SMTP. Replies
 carry In-Reply-To and References headers built from the incoming message, so
 an ordinary mail client threads them. One agentd session is kept per mail
@@ -111,7 +111,7 @@ class Config:
         self.allow = [pattern.strip() for pattern in allow.split(",") if pattern.strip()] or ["*"]
         self.poll_seconds = int_setting("AGENTD_MAIL_POLL_SECONDS", 30)
         self.max_attempts = int_setting("AGENTD_MAIL_MAX_ATTEMPTS", 3)
-        self.agentctl = setting("AGENTD_MAIL_AGENTCTL", "agentctl")
+        self.agent_do = setting("AGENTD_MAIL_AGENT_DO", "agent-do")
         self.provider = setting("AGENTD_MAIL_PROVIDER")
         self.model = setting("AGENTD_MAIL_MODEL")
 
@@ -297,7 +297,7 @@ def build_prompt(from_header, message, body):
     return "\n".join(lines) + "\n"
 
 
-def run_agentctl(cfg, cmd, prompt, verbose):
+def run_agent_do(cfg, cmd, prompt, verbose):
     if verbose:
         log("running: " + " ".join(shlex.quote(part) for part in cmd))
     try:
@@ -309,7 +309,7 @@ def run_agentctl(cfg, cmd, prompt, verbose):
             cwd=cfg.directory,
         )
     except OSError as err:
-        return False, "", None, f"cannot run {cfg.agentctl}: {err}"
+        return False, "", None, f"cannot run {cfg.agent_do}: {err}"
     session_id = None
     result = {}
     for line in proc.stdout.decode("utf-8", "replace").splitlines():
@@ -332,18 +332,18 @@ def run_agentctl(cfg, cmd, prompt, verbose):
 
 
 def run_agent(cfg, prompt, session_id, verbose):
-    cmd = [cfg.agentctl, "do", "--json"]
+    cmd = [cfg.agent_do, "--json"]
     if cfg.provider:
         cmd += ["--provider", cfg.provider]
     if cfg.model:
         cmd += ["--model", cfg.model]
     if session_id:
         cmd.append(f"--resume={session_id}")
-    ok, text, new_session, error = run_agentctl(cfg, cmd, prompt, verbose)
+    ok, text, new_session, error = run_agent_do(cfg, cmd, prompt, verbose)
     if not ok and session_id and "no session matching" in (error or ""):
         log(f"session {session_id} no longer exists; starting a new one")
         cmd = [part for part in cmd if not part.startswith("--resume=")]
-        ok, text, new_session, error = run_agentctl(cfg, cmd, prompt, verbose)
+        ok, text, new_session, error = run_agent_do(cfg, cmd, prompt, verbose)
     return ok, text, new_session, error
 
 

@@ -22,7 +22,7 @@ endif
 # opam metadata changes or the switch disappears.
 DEPS_STAMP := .deps-stamp
 
-# Compiler backend for the two executables: native (ocamlopt, the default) or byte
+# Compiler backend for the executables: native (ocamlopt, the default) or byte
 # (ocamlc bytecode with the runtime embedded, named *.bc.exe by dune). Bytecode
 # binaries are less than half the size of stripped native ones and build faster,
 # but run a few times slower. Override with MODE=byte.
@@ -36,7 +36,9 @@ else
 $(error MODE must be native or byte, got '$(MODE)')
 endif
 
-EXES := agentd agentctl
+EXES := agentd agentctl agent_do agent_shell agent_todo
+PUBLIC_EXES := agentd agentctl agent-do agent-shell agent-todo
+MAN_PAGES := agentctl.1 agentd.1 agent-do.1 agent-shell.1 agent-todo.1
 BUILD_TARGETS := $(foreach exe,$(EXES),bin/$(exe)$(BIN_SUFFIX))
 
 # Strip installed executables to save space (their symbol tables and debug info are
@@ -90,13 +92,14 @@ install: build
 	@echo "installing $(MODE) binaries to $(PREFIX)/bin (override with PREFIX=...)"
 	install -d "$(PREFIX)/bin" "$(PREFIX)/man/man1" "$(PREFIX)/doc/agentd" "$(PREFIX)/lib/agentd"
 	@set -e; for exe in $(EXES); do \
-	  dest="$(PREFIX)/bin/$$exe"; \
+	  public_exe=$$(printf '%s' "$$exe" | tr '_' '-'); \
+	  dest="$(PREFIX)/bin/$$public_exe"; \
 	  install -m 755 "_build/default/bin/$$exe$(BIN_SUFFIX)" "$$dest"; \
 	  if [ -n "$(STRIP)" ] && command -v "$(STRIP)" >/dev/null 2>&1; then \
 	    $(STRIP) "$$dest"; \
 	  fi; \
 	done
-	install -m 644 docs/man/agentctl.1 docs/man/agentd.1 "$(PREFIX)/man/man1"
+	install -m 644 $(addprefix docs/man/,$(MAN_PAGES)) "$(PREFIX)/man/man1"
 	install -m 644 README.md LICENSE "$(PREFIX)/doc/agentd"
 	$(DUNE) build META.agentd agentd.dune-package
 	install -m 644 _build/default/META.agentd "$(PREFIX)/lib/agentd/META"
@@ -105,8 +108,8 @@ install: build
 
 uninstall:
 	@echo "uninstalling from $(PREFIX)/bin (override with PREFIX=...)"
-	rm -f $(foreach exe,$(EXES),"$(PREFIX)/bin/$(exe)")
-	rm -f "$(PREFIX)/man/man1/agentctl.1" "$(PREFIX)/man/man1/agentd.1"
+	rm -f $(foreach exe,$(PUBLIC_EXES),"$(PREFIX)/bin/$(exe)")
+	rm -f $(foreach page,$(MAN_PAGES),"$(PREFIX)/man/man1/$(page)")
 	rm -f "$(PREFIX)/doc/agentd/README.md" "$(PREFIX)/doc/agentd/LICENSE"
 	rm -f "$(PREFIX)/lib/agentd/META" "$(PREFIX)/lib/agentd/dune-package" "$(PREFIX)/lib/agentd/opam"
 	-rmdir "$(PREFIX)/doc/agentd" "$(PREFIX)/lib/agentd" 2>/dev/null

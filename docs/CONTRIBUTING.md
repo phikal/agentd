@@ -7,8 +7,9 @@ make            # installs opam dependencies, then dune build
 make tests      # or: dune runtest
 ```
 
-Unit tests exercise pure modules; end-to-end tests spawn the built `agentctl`/`agentd` binaries
-with isolated temporary XDG directories and the scripted mock provider. Keep changes focused and
+Unit tests exercise pure modules; end-to-end tests spawn the built `agent-do`, `agent-shell`,
+`agent-todo`, `agentctl`, and `agentd` binaries with isolated temporary XDG directories and the
+scripted mock provider. Keep changes focused and
 add tests where the behavior lives. Record notable user-facing changes in `docs/CHANGELOG.md`
 under `[Unreleased]`.
 

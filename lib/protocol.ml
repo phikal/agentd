@@ -61,7 +61,7 @@
 
    Discovery and ownership: a daemon claims its root under a lock in $XDG_RUNTIME_DIR/agentd/
    (duplicate live owners of the same root are refused, stale entries are cleaned), and its
-   socket lives in the same directory. agentctl talks to the daemon with the longest root
+   socket lives in the same directory. Clients talk to the daemon with the longest root
    matching its working directory. A daemon that receives a request for a directory owned by a
    peer relays the request, its events, and its response; file tools aimed at a peer's path are
    forwarded the same way. Daemons exchange child_started and child_stopped notifications with

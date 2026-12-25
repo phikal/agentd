@@ -10,7 +10,13 @@
 .Sh DESCRIPTION
 .Nm
 is the server behind
-.Xr agentctl 1 .
+.Xr agent-do 1 ,
+.Xr agent-shell 1 ,
+and
+.Xr agent-todo 1 ,
+with
+.Xr agentctl 1
+provided for administration.
 It owns the directory tree named by its
 .Ar directory
 argument (the current working directory by default), including subdirectories
@@ -20,9 +26,8 @@ invocations and connections.
 Clients talk to the closest daemon over a Unix domain socket using
 newline-delimited JSON.
 .Pp
-A daemon normally starts automatically when
-.Xr agentctl 1
-runs in a directory no daemon owns.
+A daemon normally starts automatically when a user interface runs in a
+directory no daemon owns.
 Directories that contain another daemon's root belong to that nested daemon; a
 daemon forwards requests and file-tool calls for a directory owned by a peer.
 Duplicate live owners of the same root are refused, and stale registry entries
@@ -363,8 +368,10 @@ preferred family, and full-sized over mini or nano tiers.
 .Fl -model Cm auto
 forces that inference.
 Before reading a prompt,
-.Xr agentctl 1
-checks even explicitly selected models against this catalog.
+.Xr agent-do 1
+and
+.Xr agent-shell 1
+check even explicitly selected models against this catalog.
 The inferred model is recorded in the session together with the rest of the
 resolved selection.
 Reasoning effort
@@ -448,9 +455,12 @@ before a model request when estimated context usage crosses
 percent of
 .Ev AGENTD_CONTEXT_LIMIT .
 The same records appear in the
-.Xr agentctl 1
+.Xr agent-do 1
+and
+.Xr agent-todo 1
 .Fl -json
-stream.
+streams and in output replayed by
+.Xr agentctl 1 .
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
 .It Ev XDG_RUNTIME_DIR
@@ -529,6 +539,9 @@ The protocol between clients and daemons, newline-delimited JSON over Unix
 domain sockets, is documented at the top of
 .Pa lib/protocol.ml .
 .Sh SEE ALSO
+.Xr agent-do 1 ,
+.Xr agent-shell 1 ,
+.Xr agent-todo 1 ,
 .Xr agentctl 1 ,
 .Xr bwrap 1
 .Pp
