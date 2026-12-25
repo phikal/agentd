@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `agentctl sessions [DIR]` lists the recorded sessions for a directory with their user turn
+  count and a one-line preview of the first prompt, reading the session files directly without
+  starting a daemon. `--resume`/`-r` no longer lists sessions when given no id; use
+  `agentctl sessions` instead.
+
 - `agentctl runs [DIR]` lists the daemon's queued, running, and recent finished runs with their
   run ids, so a detached run's id can be found for `agentctl attach` without having captured it
   from the original run stream. `agentctl list --json` writes one daemon object per line and

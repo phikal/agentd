@@ -29,6 +29,9 @@
 .Op Fl -json
 .Op Ar id
 .Nm
+.Cm sessions
+.Op Ar directory
+.Nm
 .Cm list
 .Nm
 .Cm status
@@ -42,6 +45,11 @@
 .Nm
 .Cm kill
 .Op Ar directory
+.Nm
+.Cm help
+.Op Ar command
+.Nm
+.Cm version
 .Sh DESCRIPTION
 .Nm
 is the command-line client for
@@ -62,6 +70,8 @@ runs an interactive, line-oriented read-eval-print loop.
 runs a single prompt to completion and exits.
 .Cm agentctl attach
 follows a run already executing in the daemon.
+.Cm agentctl sessions
+lists recorded sessions for a directory,
 .Cm agentctl list ,
 .Cm agentctl status ,
 and
@@ -71,6 +81,12 @@ inspect daemons and their runs, and
 and
 .Cm agentctl kill
 shut the closest daemon and its sub-daemons down gracefully or forcefully.
+.Cm agentctl help
+shows the manual page for
+.Nm
+or for one subcommand, and
+.Cm agentctl version
+prints the version.
 .Pp
 Options may appear before or after the
 .Cm do
@@ -223,7 +239,9 @@ or unique prefix, or
 for the most recent session for this directory.
 A short option takes its value with an equals sign
 .Pq Fl r Ns = Ns Ar id .
-Without an id, list the sessions recorded for this directory.
+Use
+.Cm agentctl sessions
+to list the sessions recorded for this directory.
 Resuming without a prompt continues where the session stopped.
 .It Fl p , Fl -provider Ar name
 Select the provider for this run.
