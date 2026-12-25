@@ -62,6 +62,7 @@ The demo page on the website shows the full screen captured from this session.
 ## Environment
 
 `AGENTD_TUI_AGENTD_DO` overrides the prompt executable (default `agentd-do` on `PATH`), and
-`AGENTD_TUI_AGENTCTL` overrides the administration executable used for `attach` and `queue`
-(default `agentctl`). Session, configuration, and daemon state are the user's usual XDG
-directories, so the daemon it starts is shared with the other clients for that directory.
+`AGENTD_TUI_AGENTCTL` overrides the administration executable used for `attach`, `queue`, and
+`/provider`/`/model` (default: sibling of `agentd-do`, else `agentctl` on `PATH`). Session,
+configuration, and daemon state are the user's usual XDG directories, so the daemon it starts
+is shared with the other clients for that directory.

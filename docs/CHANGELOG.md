@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `agentd-web` and `agentd-tui` look for `agentctl` next to `agentd-do` before falling back to
+  `PATH`, so a built or installed tree works without installing both binaries on `PATH`.
+
 - `agentd-web` gains provider and model dropdowns backed by new `/api/providers`, `/api/models`,
   and `/api/selection` endpoints, passing `--provider`/`--model` to the next prompt and resetting
   the model when the provider changes.
