@@ -583,11 +583,11 @@ let test_e2e_queue () =
       let io1, _out1, _err1, pid1 = spawn "one" [] "one" in
       check bool "first run creates a session" true (wait_for_session t);
       Unix.sleepf 0.2;
-      let io2, _out2, err2, pid2 = spawn "two" [ "--verbose" ] "two" in
-      check bool "second run reports queued" true
+      let io2, _out2, err2, pid2 = spawn "two" [] "two" in
+      check bool "second run reports queued without --verbose" true
         (wait_for_contents err2 "queued" (Unix.gettimeofday () +. 5.));
-      let io3, _out3, err3, pid3 = spawn "three" [ "--verbose" ] "three" in
-      check bool "third run reports queued" true
+      let io3, _out3, err3, pid3 = spawn "three" [] "three" in
+      check bool "third run reports queued without --verbose" true
         (wait_for_contents err3 "queued" (Unix.gettimeofday () +. 5.));
       Unix.kill pid3 Sys.sigint;
       Unix.sleepf 0.2;
@@ -608,6 +608,12 @@ let test_e2e_queue () =
         (Option.bind (result_record result1.stdout) (fun j -> Jsonu.get_string "text" j));
       check (option string) "second text" (Some "second")
         (Option.bind (result_record result2.stdout) (fun j -> Jsonu.get_string "text" j));
+      (* The JSON stream carries the queue notice as a record, not only stderr. *)
+      check bool "json stream reports the queued record" true
+        (List.exists
+           (fun j ->
+             Jsonu.get_string "type" j = Some "queued" && Jsonu.get_int "ahead" j = Some 1)
+           (json_lines result2.stdout));
       check (option string) "cancelled queued outcome" (Some "interrupted")
         (outcome_of result3.stdout);
       let session_ids =

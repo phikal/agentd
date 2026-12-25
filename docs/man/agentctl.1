@@ -105,8 +105,9 @@ The REPL reads complete lines with a plain
 .Ql >\&
 prompt and never enters raw mode.
 The final assistant message goes to standard output.
-The provider banner, usage statistics, queue notices, retry notices, and the
-resume and re-attach hints go to standard error and are shown only with
+Queue and retry notices go to standard error as they happen; the provider banner,
+usage statistics, and the resume and re-attach hints go to standard error and are
+shown only with
 .Fl -verbose ;
 errors always go to standard error.
 Model output is printed with terminal control sequences removed (bold cyan when color is
@@ -123,6 +124,9 @@ record carrying the session header fields without a timestamp
 .Pq with Cm id No omitted when recording is disabled ,
 the records the run appends as they are written
 .Pq Cm user , assistant , reasoning , tool_call , tool_result , turn_usage , No and Cm turn_boundary ,
+plus a
+.Ql type=queued
+record (\(Fn ahead N\)) when the run had to wait behind another.
 and a closing
 .Ql type=result
 record carrying
@@ -367,12 +371,13 @@ The run outcomes
 and
 .Cm [max_turns]
 and the error message of a failed run are written to standard error.
-The provider banner, usage statistics, queue notices
-.Pq Ql agentctl: queued ,
-retry notices
-.Pq Ql retrying ,
-and the resume and re-attach hints are also written to standard error, but only
-when
+Queue notices
+.Pq Ql agentctl: queued
+and retry notices
+.Pq Ql retrying
+are written to standard error as they happen; in a record stream they are also
+records of their own. The provider banner, usage statistics, and the resume and
+re-attach hints are written to standard error only when
 .Fl -verbose
 is given.
 .Sh PROJECT CONTEXT

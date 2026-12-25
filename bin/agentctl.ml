@@ -341,8 +341,8 @@ let emit_event_record ~mode ~cwd event =
             in
             print_record ~mode record
         | None -> ())
-    | Some "retry", Sexp -> print_record ~mode (typed_record "retry" event)
-    | Some "queued", Sexp -> print_record ~mode (typed_record "queued" event)
+    | Some "retry", _ -> print_record ~mode (typed_record "retry" event)
+    | Some "queued", _ -> print_record ~mode (typed_record "queued" event)
     | _ -> ());
     true
   end
@@ -360,17 +360,18 @@ let run_once ~on_interrupt ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~pr
     else (None, fun () -> ())
   in
   let on_event event =
-    (* [retry] and [queued] are progress notices on stderr in every output mode; the record
-       stream itself only carries them under [--sexp], where a reader dispatches on them. *)
-    match Jsonu.get_string "kind" event with
-    | Some "retry" when opts.verbose -> prerr_plain_line (retry_line event)
-    | Some "queued" when opts.verbose -> prerr_plain_line (queued_line event)
-    | _ ->
-        if not (emit_event_record ~mode ~cwd event) then
-          match Jsonu.get_string "kind" event with
-          | Some "started" when opts.verbose -> print_banner event
-          | Some _ -> Option.iter (fun render -> render event) render
-          | None -> ()
+    (* [retry] and [queued] are progress notices on stderr as they happen, without waiting for
+       [--verbose]; in a record stream they are also records of their own so JSON and
+       s-expression readers see the same events. *)
+    (match Jsonu.get_string "kind" event with
+    | Some "retry" -> prerr_plain_line (retry_line event)
+    | Some "queued" -> prerr_plain_line (queued_line event)
+    | _ -> ());
+    if not (emit_event_record ~mode ~cwd event) then
+      match Jsonu.get_string "kind" event with
+      | Some "started" when opts.verbose -> print_banner event
+      | Some _ -> Option.iter (fun render -> render event) render
+      | None -> ()
   in
   let result, was_interrupted =
     Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
