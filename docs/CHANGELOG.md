@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `agentctl --todo` reports on standard error when it has no pending notes and starts
+  watching the directory, and its error messages use the operating system's text rather
+  than `Failure("...")` wrappers.
+
 - Plain one-shot output (`agentctl do` without `--json` or `--sexp`) now streams tool call
   annotations and background task reports as they happen, matching the interactive REPL and
   `--todo`; `--verbose` still adds the contents `read` returns.

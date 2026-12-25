@@ -182,7 +182,8 @@ Skip symlinks, binary files and files larger than 4 MiB.
 After each successful run, submit new or changed notes in the same session
 until no new work remains.
 Unchanged notes are not retried.
-While idle, wait for file changes and rescan.
+While idle, wait for file changes and rescan; the first time it has nothing to do it says
+so on standard error and names the directory it is watching.
 Tool calls and assistant output are shown as they arrive.
 Press Ctrl-C while idle to stop TODO mode normally.
 During a run, press Ctrl-C to interrupt the current run and pause for a

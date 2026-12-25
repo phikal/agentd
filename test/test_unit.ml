@@ -1228,9 +1228,12 @@ let test_todo () =
         if !idle_calls = 1 then raise Sys.Break;
         false
       in
-      check int "idle interrupt finishes TODO mode" 0 (Todo.run ~idle ~cwd ~submit);
+      let idle_notices = ref 0 in
+      check int "idle interrupt finishes TODO mode" 0
+        (Todo.run ~on_idle:(fun () -> incr idle_notices) ~idle ~cwd ~submit ());
       check int "three batches" 3 !calls;
-      check int "idle interrupt stops rescanning" 1 !idle_calls)
+      check int "idle interrupt stops rescanning" 1 !idle_calls;
+      check int "the idle notice is announced once" 1 !idle_notices)
 
 let test_task_environment () =
   let cfg = { Config.env = [ ("AGENTD_PROVIDERS_CUSTOM_API_KEY_ENV", "CUSTOM_KEY") ] } in

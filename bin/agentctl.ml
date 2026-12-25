@@ -972,7 +972,11 @@ let do_main opts rest =
         in
         if opts.todo then
           Todo.with_watcher ~env ~cwd (fun wait ->
-              Todo.run ~idle:wait ~cwd ~submit:submit_todo)
+              Todo.run
+                ~on_idle:(fun () ->
+                  prerr_plain_line
+                    (Printf.sprintf "agentctl: --todo: no pending notes; watching %s" cwd))
+                ~idle:wait ~cwd ~submit:submit_todo ())
         else
           match (String.trim args_text, String.trim stdin_text) with
           | "", "" when not resuming && implicit_resume = None ->
