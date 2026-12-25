@@ -1090,7 +1090,27 @@ let kill_command rest =
       prerr_endline "usage: agentctl kill [DIR]";
       2
 
+(* [cmdliner] only knows the long help option; accept [-h] as the documented short spelling
+   wherever it appears as an option (not after [--], where the rest is positional prompt
+   text). *)
+let argv_with_short_help argv =
+  let n = Array.length argv in
+  let rec rewrite i acc =
+    if i >= n then Array.of_list (List.rev acc)
+    else if argv.(i) = "--" then
+      Array.of_list (List.rev_append acc (Array.to_list (Array.sub argv i (n - i))))
+    else
+      let arg = if argv.(i) = "-h" then "--help" else argv.(i) in
+      rewrite (i + 1) (arg :: acc)
+  in
+  rewrite 0 []
+
 let run opts =
+  if opts.json && opts.sexp then begin
+    prerr_endline "agentctl: --json and --sexp are mutually exclusive";
+    2
+  end
+  else
   let subcommand, rest =
     if aliased_binary () then
       (* A renamed binary (e.g. a 'deepseek' symlink to agentctl) behaves like 'agentctl do',
@@ -1236,4 +1256,8 @@ let cmd =
   in
   Cmd.v info term
 
-let () = exit (Cmd.eval' cmd)
+let () =
+  let code = Cmd.eval' ~argv:(argv_with_short_help Sys.argv) cmd in
+  (* Command-line usage errors are documented to exit 2; cmdliner's own parse-error status is
+     an internal detail. *)
+  exit (if code = Cmd.Exit.cli_error then 2 else code)

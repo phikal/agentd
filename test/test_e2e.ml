@@ -1406,6 +1406,20 @@ let test_e2e_daemon_lifecycle () =
       check int "a second stop finds nothing" 1
         (exit_code (agentctl t [ "stop"; t.proj ] [])))
 
+(* The command line agrees with the manual: -h is short help, usage errors exit 2, and
+   mutually exclusive output modes are rejected instead of silently picking one. *)
+let test_e2e_cli_usage () =
+  with_integration "cli-usage" (fun t ->
+      let short = agentctl t [ "-h" ] [] in
+      check int "-h exits 0" 0 (exit_code short);
+      check bool "-h prints help" true (contains_substring ~sub:"agentctl - line-oriented" short.stdout);
+      let bogus = agentctl t [ "do"; "--bogus"; "hi" ] [] in
+      check int "unknown option exits 2" 2 (exit_code bogus);
+      let both = agentctl t [ "do"; "--json"; "--sexp"; "hi" ] [] in
+      check int "--json --sexp exits 2" 2 (exit_code both);
+      check bool "the conflict is explained" true
+        (contains_substring ~sub:"mutually exclusive" both.stderr))
+
 let test_e2e_unsafe_runtime_dir () =
   with_integration "unsafe-runtime" (fun t ->
       let _agentctl, agentd = find_binaries () in
@@ -1477,6 +1491,7 @@ let tests =
     test_case "continue" `Quick test_e2e_continue;
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
+    test_case "cli usage" `Quick test_e2e_cli_usage;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
     test_case "unsafe runtime directory" `Quick test_e2e_unsafe_runtime_dir;
     test_case "daemon idle timeout" `Quick test_e2e_daemon_idle_timeout;
