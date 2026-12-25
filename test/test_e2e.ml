@@ -1775,6 +1775,83 @@ let test_e2e_unsafe_runtime_dir () =
            (with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
                 Registry.socket_for_root (Paths.canonical t.proj)))))
 
+(* 'agentctl providers' lists the configured providers and whether each is usable, and
+   'agentctl models' lists the models a provider reports, reading configuration directly
+   without starting a daemon. *)
+let test_e2e_providers_models () =
+  with_integration "providers-models" (fun t ->
+      let providers = agentctl t [ "providers"; "--json" ] [] in
+      check int "providers --json exits 0" 0 (exit_code providers);
+      let listed = json_lines providers.stdout in
+      let find_provider id =
+        List.find_opt (fun j -> Jsonu.get_string "id" j = Some id) listed
+      in
+      check bool "providers --json lists every configured provider" true
+        (List.for_all
+           (fun id -> find_provider id <> None)
+           [ "openai"; "anthropic"; "llamacpp"; "ollama"; "mock"; "openai-compatible" ]);
+      (match find_provider "openai" with
+      | Some j ->
+          check (option string) "a provider without a key is unavailable" (Some "openai")
+            (Jsonu.get_string "kind" j);
+          check (option bool) "openai is unavailable without OPENAI_API_KEY" (Some false)
+            (Jsonu.get_bool "available" j);
+          check bool "the unavailable reason names the key variable" true
+            (Option.bind (Jsonu.get_string "reason" j) (fun r ->
+                 Some (contains_substring ~sub:"OPENAI_API_KEY" r))
+            = Some true)
+      | None -> fail "openai must be listed");
+      (match find_provider "mock" with
+      | Some j ->
+          check (option bool) "the mock provider is available" (Some true)
+            (Jsonu.get_bool "available" j);
+          check (option bool) "the mock provider is internal" (Some true)
+            (Jsonu.get_bool "internal" j);
+          check (option string) "the mock provider has a default model" (Some "mock")
+            (Jsonu.get_string "default_model" j)
+      | None -> fail "mock must be listed");
+      let plain = agentctl t [ "providers" ] [] in
+      check int "providers plain exits 0" 0 (exit_code plain);
+      check bool "plain providers names the provider and its usability" true
+        (contains_substring ~sub:"mock  Mock  available" plain.stdout
+        && contains_substring ~sub:"unavailable: OPENAI_API_KEY is not set" plain.stdout);
+      (* Model discovery for the mock provider reports its model instead of making a request. *)
+      let models = agentctl t [ "models"; "--json"; "mock" ] [] in
+      check int "models --json exits 0" 0 (exit_code models);
+      (match json_lines models.stdout with
+      | [ j ] ->
+          check (option string) "the model record names its provider" (Some "mock")
+            (Jsonu.get_string "provider" j);
+          check (option string) "the model record names the model" (Some "mock")
+            (Jsonu.get_string "model" j)
+      | _ -> fail "models --json must write one model per line");
+      let plain_models = agentctl t [ "models"; "mock" ] [] in
+      check string "plain models prints the model ids" "mock\n" plain_models.stdout;
+      let selected =
+        agentctl t [ "models"; "--json" ] [ ("AGENTD_PROVIDER", "mock") ]
+      in
+      check int "models without a provider uses the selection" 0 (exit_code selected);
+      check bool "the selected provider's models are listed" true
+        (List.exists (fun j -> Jsonu.get_string "model" j = Some "mock")
+           (json_lines selected.stdout));
+      let unknown = agentctl t [ "models"; "--json"; "bogus" ] [] in
+      check int "an unknown provider exits 1" 1 (exit_code unknown);
+      check bool "the unknown provider is named" true
+        (contains_substring ~sub:"unknown provider bogus" unknown.stderr);
+      (* Neither command starts a daemon. *)
+      check string "providers and models leave no daemon running" "no daemons running\n"
+        (agentctl t [ "list" ] []).stdout;
+      let usage = agentctl t [ "providers"; "extra" ] [] in
+      check int "providers takes no arguments" 2 (exit_code usage);
+      check bool "the providers usage is printed" true
+        (contains_substring ~sub:"usage: agentctl providers" usage.stderr);
+      let verbose = agentctl t [ "providers"; "--verbose" ] [] in
+      check int "--verbose is rejected for providers" 2 (exit_code verbose);
+      let helped = agentctl t [ "help"; "providers" ] [] in
+      check int "help providers exits 0" 0 (exit_code helped);
+      check bool "providers help names the subcommand" true
+        (contains_substring ~sub:"agentctl providers - " helped.stdout))
+
 let test_e2e_daemon_idle_timeout () =
   with_integration ~script_text:"text hi\nend-turn\n" "idle-timeout" (fun t ->
       let run env = agentd_do t [ "--provider"; "mock"; "hi" ] env in
@@ -1822,6 +1899,7 @@ let tests =
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
     test_case "inspect json" `Quick test_e2e_inspect_json;
     test_case "unsafe runtime directory" `Quick test_e2e_unsafe_runtime_dir;
+    test_case "providers and models" `Quick test_e2e_providers_models;
     test_case "daemon idle timeout" `Quick test_e2e_daemon_idle_timeout;
     test_case "parent daemon" `Quick test_e2e_parent_daemon;
     test_case "cross daemon" `Quick test_e2e_cross_daemon;

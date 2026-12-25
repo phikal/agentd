@@ -26,6 +26,13 @@
 .Op Fl -json
 .Op Ar directory
 .Nm
+.Cm providers
+.Op Fl -json
+.Nm
+.Cm models
+.Op Fl -json
+.Op Ar provider
+.Nm
 .Cm stop
 .Op Fl -json
 .Op Ar directory
@@ -68,6 +75,10 @@ lists recorded sessions for a directory.
 and
 .Cm agentctl queue
 inspect daemons and their runs.
+.Cm agentctl providers
+and
+.Cm agentctl models
+list the configured providers and the models a provider offers.
 .Cm agentctl stop
 and
 .Cm agentctl kill
@@ -95,6 +106,8 @@ With
 .Cm list ,
 .Cm status ,
 .Cm queue ,
+.Cm providers ,
+.Cm models ,
 .Cm stop ,
 and
 .Cm kill ,
@@ -184,6 +197,35 @@ when queued.
 .Cm agentctl queue
 never starts a daemon and exits 1 when none owns
 .Ar directory .
+.It Cm providers
+List the configured providers with their display name, wire kind, whether each
+is usable, and any default model.
+A provider whose credentials or base URL are missing is shown with the reason.
+This reads configuration directly and never starts a daemon.
+With
+.Fl -json
+write one JSON object per provider carrying
+.Cm id , display_name , kind , available , reason , default_model ,
+and
+.Cm internal ;
+.Cm reason
+is absent when the provider is available.
+.It Cm models Op Ar provider
+List the model ids
+.Ar provider
+reports from its
+.Pa /models
+endpoint, one per line, so a model can be chosen without guessing an id.
+Without an argument the selected provider is used: the provider from the
+configuration, or the one automatic selection would pick.
+This reads configuration directly and never starts a daemon.
+With
+.Fl -json
+write one JSON object per model carrying
+.Cm provider
+and
+.Cm model .
+An unknown or unavailable provider exits 1.
 .It Cm stop Op Ar directory
 Gracefully stop the closest daemon owning
 .Ar directory
@@ -278,6 +320,12 @@ Stop a daemon tree, or forcefully kill it if necessary:
 .Bd -literal -offset indent
 agentctl stop /path/to/project
 agentctl kill /path/to/project
+.Ed
+.Pp
+See which providers are configured and which models one offers:
+.Bd -literal -offset indent
+agentctl providers
+agentctl models deepseek
 .Ed
 .Sh SEE ALSO
 .Xr agentd-do 1 ,

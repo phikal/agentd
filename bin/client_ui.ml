@@ -861,6 +861,106 @@ let runs_command ~(opts : opts) rest =
       prerr_endline "usage: agentctl queue [DIR]";
       2
 
+(* 'agentctl providers': list the configured providers and whether each is usable, reading the
+   configuration directly and never starting a daemon. *)
+let providers_command ~(opts : opts) rest =
+  match rest with
+  | [] ->
+      let cfg = Config.load () in
+      let providers = Config.all_providers cfg in
+      if opts.json then
+        List.iter
+          (fun (def : Config.provider_def) ->
+            print_record ~mode:Json
+              (Jsonu.obj
+                 [
+                   Jsonu.field "id" (`String def.id);
+                   Jsonu.field "display_name" (`String def.display_name);
+                   Jsonu.field "kind"
+                     (`String
+                        (match def.kind with
+                        | Config.Openai -> "openai"
+                        | Anthropic -> "anthropic"
+                        | Mock -> "mock"));
+                   Jsonu.field "available" (`Bool (Config.available cfg def));
+                   Jsonu.f_string "reason" (Config.unavailable_reason cfg def);
+                   Jsonu.f_string "default_model" def.default_model;
+                   Jsonu.field "internal" (`Bool def.internal);
+                 ]))
+          providers
+      else
+        List.iter
+          (fun (def : Config.provider_def) ->
+            let status =
+              match Config.unavailable_reason cfg def with
+              | None -> "available"
+              | Some reason -> "unavailable: " ^ reason
+            in
+            let model =
+              match def.default_model with Some m -> "  default model " ^ m | None -> ""
+            in
+            print_plain_line
+              (Printf.sprintf "%s  %s  %s%s" def.id def.display_name status model))
+          providers;
+      0
+  | _ ->
+      prerr_endline "usage: agentctl providers";
+      2
+
+(* 'agentctl models [PROVIDER]': list the models a provider offers, as reported by its /models
+   endpoint, so a provider/model pair can be picked without the user having to guess an id. *)
+let models_command ~(opts : opts) rest =
+  match rest with
+  | [] | [ _ ] ->
+      let cfg = Config.load () in
+      let provider_id =
+        match rest with
+        | [ id ] -> Some id
+        | _ -> (
+            match Config.string_opt cfg "provider" with
+            | Some id -> Some id
+            | None -> Option.map (fun (d : Config.provider_def) -> d.id) (Config.autoselect cfg))
+      in
+      Mirage_crypto_rng_unix.use_default ();
+      Eio_main.run @@ fun env ->
+      let find () =
+        match provider_id with
+        | None -> Error "no provider selected or available; pass a provider id or set AGENTD_PROVIDER"
+        | Some id -> (
+            match Config.find_provider cfg id with
+            | None -> Error ("unknown provider " ^ id)
+            | Some def -> (
+                match Config.unavailable_reason cfg def with
+                | Some reason -> Error (Printf.sprintf "provider %s unavailable: %s" def.id reason)
+                | None -> Ok def))
+      in
+      (match find () with
+      | Error message ->
+          prerr_plain_line (error_prefix ^ message);
+          1
+      | Ok def -> (
+          match Provider.list_models ~env ~cfg ~def with
+          | Error e ->
+              prerr_plain_line (error_prefix ^ e);
+              1
+          | Ok ids ->
+              let ids = List.sort String.compare ids in
+              if opts.json then
+                List.iter
+                  (fun id ->
+                    print_record ~mode:Json
+                      (Jsonu.obj
+                         [
+                           Jsonu.field "provider" (`String def.id);
+                           Jsonu.field "model" (`String id);
+                         ]))
+                  ids
+              else List.iter print_plain_line ids;
+              0))
+  | _ ->
+      prerr_endline "usage: agentctl models [PROVIDER]";
+      2
+
 (* ---- Selection and session resolution ---- *)
 
 (* argv[0] may be a symlink named after a configured provider, for example a

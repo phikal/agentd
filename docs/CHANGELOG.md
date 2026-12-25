@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `agentctl providers [--json]` lists the configured providers with whether each is usable and
+  why not, and `agentctl models [PROVIDER]` lists the model ids a provider reports from its
+  `/models` endpoint; both read configuration directly and never start a daemon. The scripted
+  `mock` provider reports its default model without an HTTP request.
+
 - `agentctl runs [DIR]` is now `agentctl queue [DIR]`. It lists the same queued, running, and
   recent finished runs, and the missing-run error from `agentctl attach` points at the new
   spelling.
