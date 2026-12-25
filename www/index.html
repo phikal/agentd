@@ -63,25 +63,6 @@ compaction.</li>
 An optional <a href="https://github.com/containers/bubblewrap">bubblewrap sandbox</a> that confines tool writes to the session directory.</li>
 </ul>
 
-<h2>Quick start: provider and API key</h2>
-<p>
-Export <strong>only the key for your provider</strong> before the first
-<code>agentctl</code> command in a project. The daemon inherits its environment at startup.
-See <a href="man/agentd.1.html#Providers">agentd(1)</a> for endpoint settings.
-</p>
-<table>
-<thead><tr><th scope="col"><code>AGENTD_PROVIDER</code></th><th scope="col">API key variable</th></tr></thead>
-<tbody>
-<tr><td><code>openai</code></td><td><code>OPENAI_API_KEY</code></td></tr>
-<tr><td><code>anthropic</code></td><td><code>ANTHROPIC_API_KEY</code></td></tr>
-<tr><td><code>openrouter</code></td><td><code>OPENROUTER_API_KEY</code></td></tr>
-<tr><td><code>opencode-zen</code>, <code>opencode-go</code></td><td><code>OPENCODE_API_KEY</code></td></tr>
-<tr><td><code>deepseek</code></td><td><code>DEEPSEEK_API_KEY</code></td></tr>
-<tr><td><code>openai-compatible</code>, <code>anthropic-compatible</code></td><td><code>AGENTD_API_KEY</code> by default</td></tr>
-<tr><td><code>llamacpp</code>, <code>ollama</code></td><td>None by default</td></tr>
-</tbody>
-</table>
-
 <h2>A Git recovery example</h2>
 <p>
 The transcript below is fictional. In two terminals in the same project, run the TODO loop in one
