@@ -1,0 +1,65 @@
+# Web front end
+
+`etc/web/agentd-web` is a small local web interface for agentd, built on the same
+`agentctl do --json` records as the [terminal front end](../tui/README.md). It serves one
+conversation for the directory it was started in: the transcript, an input box, an
+interrupt button, and the prompt queue are all updated in the browser as runs progress.
+
+It is Python 3 with the standard library only (`http.server`, `json`, `urllib`, `subprocess`);
+nothing in the core is web-aware.
+
+## Setup
+
+```sh
+make
+install -Dm755 etc/web/agentd-web ~/.local/bin/agentd-web
+agentd-web                    # in the directory the agent should work on
+```
+
+Then open <http://127.0.0.1:8000/>. `--port` selects another port; the listen address is always
+loopback. `AGENTD_WEB_AGENTCTL` overrides the `agentctl` executable (default `agentctl` on
+`PATH`), and `AGENTD_WEB_PORT` sets the default port.
+
+The first prompt starts a session; each later prompt runs
+`agentctl do --json --resume SESSION` in the same directory, so the whole page is one
+conversation. Provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read
+by `agentctl` as usual.
+
+## Queueing and controls
+
+Prompts typed while a run is in flight are queued and shown above the input box, with the queue
+depth in the status line. When the current run finishes the next queued prompt starts; the
+`drop` button beside a queued prompt removes it before it runs. Typing <kbd>Enter</kbd> sends,
+<kbd>Shift+Enter</kbd> inserts a newline, <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts
+while the input is empty, and `Interrupt` sends `SIGINT` to the running `agentctl`, which
+cancels the run in the daemon and reports it as `[interrupted]`.
+
+The page polls `/api/state?since=SEQ` for new transcript entries and queue state; the JSON
+API is:
+
+| Request | Meaning |
+| --- | --- |
+| `GET /` | the single-page interface |
+| `GET /api/state?since=N` | state and events after sequence number `N` |
+| `POST /api/prompt` | `{"prompt": "..."}`; starts or queues a prompt |
+| `POST /api/drop` | `{"id": N}` drops a queued prompt (no id: the newest) |
+| `POST /api/interrupt` | cancels the running prompt |
+
+## Security
+
+Like the other front ends, `agentd-web` has no authentication and no encryption, and it gives
+whoever can reach the port the agent's tools and permissions. It listens on `127.0.0.1` only
+and is meant for local, single-user use; do not put it in front of an untrusted network. Keep
+the directory it runs in a project workspace, and use the sandbox documented in
+[`docs/man/agentd.1`](../../docs/man/agentd.1) as a guardrail.
+
+## Testing
+
+```sh
+make
+python3 etc/web/test_web.py
+```
+
+The end-to-end test drives the real `agentctl` with the scripted mock provider through the
+HTTP API and checks queueing, dropping a queued prompt, answers arriving in order,
+interruption, resuming after an interrupt, and the single shared session.
