@@ -493,7 +493,9 @@ let local_session_json ~cwd =
              Jsonu.f_string "provider" (Selection.nonempty selection.provider);
              Jsonu.f_string "model" (Selection.nonempty selection.model);
              Jsonu.f_string "effort" (Selection.nonempty selection.effort);
+             Jsonu.field "turns" (`Int (Session.user_turns loaded.items));
              Jsonu.field "items" (`Int (List.length loaded.items));
+             Jsonu.f_string "prompt" (Session.first_prompt loaded.items);
              Jsonu.f_float "cost" cost;
              Jsonu.field "cwd" (`String loaded.header.cwd);
            ])
@@ -901,25 +903,49 @@ let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
       effort = opts.effort;
     }
 
-let list_sessions_exit ~cwd =
-  let sessions = local_session_json ~cwd in
-  if sessions = [] then print_endline "no sessions for this directory"
+(* 'agentctl sessions [DIR]': list recorded sessions for a directory, newest first. Reads the
+   session files directly and never starts a daemon. *)
+let sessions_command ~(opts : opts) rest =
+  if opts.sexp then begin
+    prerr_endline "agentctl: --sexp is only valid with 'agentctl do' and 'attach'";
+    2
+  end
   else
-    List.iter
-      (fun (session : Jsonu.t) ->
-        print_endline
-          (Printf.sprintf "%s  %s  %s/%s  %d msgs"
-             (Option.value (Jsonu.get_string "id" session) ~default:"?")
-             (Option.value (Jsonu.get_string "timestamp" session) ~default:"?")
-             (Option.value (Jsonu.get_string "provider" session) ~default:"?")
-             (Option.value (Jsonu.get_string "model" session) ~default:"?")
-             (Option.value (Jsonu.get_int "items" session) ~default:0)))
-      sessions;
-  0
+  match rest with
+  | [] | [ _ ] ->
+      let dir =
+        match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d
+      in
+      let sessions = local_session_json ~cwd:dir in
+      if opts.json then
+        List.iter (fun (session : Jsonu.t) -> print_record ~mode:Json session) sessions
+      else if sessions = [] then print_endline "no sessions for this directory"
+      else
+        List.iter
+          (fun (session : Jsonu.t) ->
+            let turns = Option.value (Jsonu.get_int "turns" session) ~default:0 in
+            let preview =
+              Text.elide ~width:60
+                (Option.value (Jsonu.get_string "prompt" session) ~default:"")
+            in
+            print_plain_line
+              (Printf.sprintf "%s  %s  %s/%s  %d %s  %s"
+                 (Option.value (Jsonu.get_string "id" session) ~default:"?")
+                 (Option.value (Jsonu.get_string "timestamp" session) ~default:"?")
+                 (Option.value (Jsonu.get_string "provider" session) ~default:"?")
+                 (Option.value (Jsonu.get_string "model" session) ~default:"?")
+                 turns
+                 (if turns = 1 then "turn" else "turns")
+                 preview))
+          sessions;
+      0
+  | _ ->
+      prerr_endline "usage: agentctl sessions [DIR]";
+      2
 
-(* Map a resume request to a concrete session id. [Some ""] means "list sessions" and is
-   handled by the caller; [Some "latest"] resolves to the newest session for [cwd]. A leading
-   "=" is stripped so that the short spelling "-r=ID" behaves like "--resume=ID". *)
+(* Map a resume request to a concrete session id. [Some "latest"] resolves to the newest
+   session for [cwd]. A leading "=" is stripped so that the short spelling "-r=ID" behaves
+   like "--resume=ID". *)
 let normalize_resume_id = function
   | Some id when String.length id > 1 && id.[0] = '=' ->
       Some (String.sub id 1 (String.length id - 1))
@@ -930,7 +956,7 @@ let resolved_resume_id ~cwd ~resume_id =
   | Some "latest" -> (
       match Session.newest ~cwd with
       | Some loaded -> Ok (Some loaded.Session.header.id)
-      | None -> Error "no session to resume for this directory")
+      | None -> Error "no session to resume for this directory; run 'agentctl sessions'")
   | other -> Ok other
 
 (* 'agentctl do': run one prompt to completion and exit. *)
@@ -953,8 +979,7 @@ let do_main opts rest =
       Option.map (fun (loaded : Session.loaded) -> loaded.header.id) (Session.newest ~cwd)
     else None
   in
-  if resume_opt = Some "" then list_sessions_exit ~cwd
-  else if implicit_resume = None && not opts.todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
+  if implicit_resume = None && not opts.todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
     prerr_endline "agentctl: no prompt provided";
     2
   end
@@ -1066,9 +1091,7 @@ let shell_main opts =
     let cwd = Paths.canonical (Sys.getcwd ()) in
     let selection = selection_from_opts ~cfg ~opts in
     let resume_opt = normalize_resume_id opts.resume in
-    if resume_opt = Some "" then list_sessions_exit ~cwd
-    else
-      match resolved_resume_id ~cwd ~resume_id:resume_opt with
+    (match resolved_resume_id ~cwd ~resume_id:resume_opt with
       | Error e ->
           prerr_plain_line ("agentctl: " ^ e);
           1
@@ -1081,7 +1104,7 @@ let shell_main opts =
           | Ok code -> code
           | Error e ->
               prerr_plain_line ("agentctl: " ^ e);
-              1)
+              1))
   end
 
 (* 'agentctl attach': follow a run already executing in the daemon. *)
@@ -1202,6 +1225,7 @@ let run opts =
       2
   | "do" -> do_main opts rest
   | "attach" -> attach_main opts rest
+  | "sessions" -> sessions_command ~opts rest
   | "list" -> list_command ~opts rest
   | "status" -> status_command ~opts rest
   | "runs" -> runs_command ~opts rest
@@ -1245,9 +1269,9 @@ let continue_term =
 let resume_term =
   let doc =
     "Resume a session by ID or unique prefix, or $(b,latest) for the most recent session. \
-     Without an ID, list the sessions recorded for this directory."
+     Use $(b,agentctl sessions) to list recorded sessions."
   in
-  Arg.(value & opt ~vopt:(Some "") (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc)
+  Arg.(value & opt (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc)
 
 let provider_term =
   let doc = "Select the provider for this run." in
@@ -1266,9 +1290,9 @@ let effort_term =
 
 let prompt_args_term =
   let doc =
-    "A subcommand (shell, do, attach, list, status, runs, stop, kill) followed by its arguments. With \
-     no subcommand, 'shell' is used. The 'do' subcommand takes the prompt text as \
-     its arguments (or on standard input)."
+    "A subcommand (shell, do, attach, sessions, list, status, runs, stop, kill) followed by its \
+     arguments. With no subcommand, 'shell' is used. The 'do' subcommand takes the prompt text \
+     as its arguments (or on standard input)."
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 

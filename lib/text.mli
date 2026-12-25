@@ -16,3 +16,10 @@ val contains : needle:string -> string -> bool
 val replace : limit:int -> needle:string -> replacement:string -> string -> string
 val replace_all : needle:string -> replacement:string -> string -> string
 val replace_first : needle:string -> replacement:string -> string -> string
+
+(* Collapse newlines and carriage returns to single spaces. *)
+val one_line : string -> string
+
+(* At most [width] bytes on one line, ending with "..." when shortened; terminal control
+   sequences are removed first so the cut cannot split a character or leave an escape behind. *)
+val elide : width:int -> string -> string
