@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `agentctl attach` now replays the run's journal from the beginning, including the session
+  header in structured output, so output produced before attaching is no longer lost; the
+  usage and resume/re-attach hints follow `--verbose` as with `do`.
+
 - Queue and retry notices appear on standard error without `--verbose`, and a `queued` record is
   emitted in `--json` streams as it already was for `--sexp`.
 
