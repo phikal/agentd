@@ -73,6 +73,9 @@ Options may appear before or after the
 subcommand.
 Piped or redirected input is appended after positional prompt arguments as
 context; when there are no arguments, that input becomes the prompt.
+With neither a positional prompt nor standard input,
+.Cm do
+resumes the most recent session for the current directory, if one exists.
 .Pp
 All output is strictly line-oriented: complete plain-text lines with no cursor
 movement or raw terminal mode.

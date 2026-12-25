@@ -845,14 +845,32 @@ let do_main opts rest =
   let selection = selection_from_opts ~cfg ~opts in
   let args_text = String.concat " " rest in
   let resuming = opts.resume <> None || opts.continue in
+  let stdin_text =
+    if opts.resume = Some "latest" || opts.todo || String.trim args_text <> "" then ""
+    else if Unix.isatty Unix.stdin then ""
+    else read_all_stdin ()
+  in
+  let implicit_resume =
+    if not opts.todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then
+      match
+        Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:false ~env ~cwd (fun conn _daemon ->
+            list_sessions ~env conn ~cwd)
+      with
+      | Ok (Ok sessions) ->
+          (match sessions with session :: _ -> Jsonu.get_string "id" session | [] -> None)
+      | Ok (Error _) | Error _ -> None
+    else None
+  in
   if opts.resume = Some "latest" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
-  else if not opts.todo && String.trim args_text = "" && Unix.isatty Unix.stdin && not resuming then begin
+  else if implicit_resume = None && not opts.todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
     prerr_endline "agentctl: no prompt provided";
     2
   end
   else
     let resume_id =
-      match opts.resume with Some id when id <> "latest" -> Some id | _ -> None
+      match (opts.resume, implicit_resume) with
+      | Some id, _ when id <> "latest" -> Some id
+      | _, id -> id
     in
     let resolved =
       match
@@ -914,9 +932,8 @@ let do_main opts rest =
           Todo.with_watcher ~env ~cwd (fun wait ->
               Todo.run ~idle:wait ~cwd ~submit:submit_todo)
         else
-          let stdin_text = if Unix.isatty Unix.stdin then "" else read_all_stdin () in
           match (String.trim args_text, String.trim stdin_text) with
-          | "", "" when not resuming ->
+          | "", "" when not resuming && implicit_resume = None ->
               prerr_endline "agentctl: no prompt provided";
               2
           | a, "" -> submit a

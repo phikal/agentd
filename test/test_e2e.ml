@@ -1181,7 +1181,7 @@ let test_e2e_max_turns () =
 (* -c resumes the same session with the selection it recorded. *)
 let test_e2e_continue () =
   with_integration
-    ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\n" "continue"
+    ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\ntext continued answer\nend-turn\n" "continue"
     (fun t ->
       let first = agentctl t [ "do"; "--provider"; "mock"; "-m"; "fast-model"; "--json"; "hi" ] [] in
       check int "first run exit 0" 0 (exit_code first);
@@ -1204,7 +1204,30 @@ let test_e2e_continue () =
         List.find (fun j -> Jsonu.get_string "type" j = Some "result") (json_lines second.stdout)
       in
       check (option string) "the follow-up answered" (Some "continued answer")
-        (Jsonu.get_string "text" second_result))
+        (Jsonu.get_string "text" second_result);
+      (* With no prompt or stdin, continue the newest session instead of rejecting the call.
+         Empty redirected input takes the same path. *)
+      let empty_input = Filename.concat t.root "empty-input" in
+      write_file empty_input "";
+      let continued = agentctl ~stdin_path:empty_input t [ "do"; "--json" ] [] in
+      check int "promptless continue exit 0" 0 (exit_code continued);
+      let continued_records = json_lines continued.stdout in
+      let continued_session =
+        List.find_opt (fun j -> Jsonu.get_string "type" j = Some "session") continued_records
+      in
+      check (option string) "promptless run reuses the latest session" (Some session_id)
+        (Option.bind continued_session (fun j -> Jsonu.get_string "id" j));
+      check bool "promptless run records a continuation" true
+        (List.exists
+           (fun j ->
+             Jsonu.get_string "kind" j = Some "user"
+             && Jsonu.get_string "origin" j = Some "continuation")
+           continued_records);
+      let third_result =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "result") continued_records
+      in
+      check (option string) "promptless continuation answers" (Some "continued answer")
+        (Jsonu.get_string "text" third_result))
 
 let test_e2e_repl_shell_escapes () =
   with_integration ~script_text:"text first answer\nend-turn\ntext second answer\nend-turn\n"
