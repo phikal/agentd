@@ -40,8 +40,15 @@ render() {
     echo "build-site.sh: missing $src" >&2
     exit 1
   fi
-  nav='<nav><a href="../index.html">agentd</a> | <a href="../demos/index.html">demos</a> | <a href="index.html">manual pages</a>: <strong>'"$name"'(1)</strong> | <a href="https://github.com/phikal/agentd">source</a></nav>'
-  links='<link rel="home" href="../index.html"><link rel="up" href="index.html">'
+  agentctl_ref='<a href="agentctl.1.html">agentctl(1)</a>'
+  agentd_ref='<a href="agentd.1.html">agentd(1)</a>'
+  if [ "$name" = agentctl ]; then
+    agentctl_ref='<strong>agentctl(1)</strong>'
+  else
+    agentd_ref='<strong>agentd(1)</strong>'
+  fi
+  nav='<nav><a href="../index.html">agentd</a> | <a href="../demos/index.html">demos</a> | '"$agentctl_ref"' | '"$agentd_ref"' | <a href="https://github.com/phikal/agentd">source</a></nav>'
+  links='<link rel="home" href="../index.html">'
   # -O style=/dev/null keeps mandoc from embedding its default stylesheet and man=%N.%S.html
   # turns Xr cross references between the manuals into links. The remaining post-processing:
   #   - drop the <link> that pointed at the stylesheet,
@@ -51,7 +58,7 @@ render() {
   #     href="#Sandbox" for Sx while the section carries id="SANDBOX"),
   #   - render the bold of Sy as <strong>, the site's semantic equivalent of mandoc's
   #     presentational <b class="Sy">,
-  #   - point <head> at the site's home and the manual index with rel=home and rel=up,
+  #   - point <head> at the site's home with rel=home,
   #   - put the site navigation bar under the manual's own title table.
   mandoc -T html -O style=/dev/null,man=%N.%S.html "$src" |
     awk -v nav="$nav" -v links="$links" '
