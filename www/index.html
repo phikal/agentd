@@ -82,27 +82,17 @@ See <a href="man/agentd.1.html#Providers">agentd(1)</a> for endpoint settings.
 </tbody>
 </table>
 
-<h2>A fictional example</h2>
+<h2>A Git recovery example</h2>
 <p>
-The transcript below is entirely fictional: it illustrates the shape of a one-shot run and
-an interactive REPL session, rather than a recording you can reproduce.
+The transcript below is fictional: it illustrates a one-shot run for a task that is easy to
+get wrong by hand—recovering a deleted branch without disturbing uncommitted work.
 </p>
-<pre><samp>$ </samp><kbd>agentctl do "Draft a haiku about rain"</kbd>
-<samp>Rain on the window,</samp>
-<samp>silver threads drift down softly;</samp>
-<samp>soft drops fall below.</samp>
-<samp>$ </samp><kbd>agentctl</kbd>
-<samp>&gt; </samp><kbd>Write a haiku about snow.</kbd>
-<samp>Snow on the pine boughs,</samp>
-<samp>the world holds its breath in white</samp>
-<samp>silence under the pines.</samp>
-<samp>&gt; </samp><kbd>What about moonlight?</kbd>
-<samp>Moonlight on the lake,</samp>
-<samp>a silver path across the water;</samp>
-<samp>night cradles the shore.</samp>
-<samp>&gt; </samp><kbd>/quit</kbd>
+<pre><samp>$ </samp><kbd>agentctl do "Recover the deleted experiment branch from the reflog and restore it to the commit before my accidental reset, without touching my uncommitted changes"</kbd>
+<samp>Restored experiment at 7d2f9a1 (HEAD@{2}); your uncommitted changes are untouched.</samp>
 </pre>
 <p>
+For longer maintenance work, <code>agentctl --todo</code> finds TODO files and comments,
+works through them, and waits for new or changed notes. Press Ctrl-C while idle to stop.
 For actual commands and captured sessions, see the <a href="demos/">recorded demos</a>.
 </p>
 
