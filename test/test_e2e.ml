@@ -797,7 +797,9 @@ let test_e2e_sandbox () =
 let test_e2e_resume () =
   let script =
     "text first answer\nusage in=4 out=1\nend-turn\n\
-     text second answer\nusage in=5 out=2\nend-turn\n"
+     text second answer\nusage in=5 out=2\nend-turn\n\
+     text third answer\nusage in=6 out=3\nend-turn\n\
+     text fourth answer\nusage in=7 out=4\nend-turn\n"
   in
   with_integration ~script_text:script "resume" (fun t ->
       let first = agentctl t [ "do"; "--provider"; "mock"; "--json"; "one" ] [] in
@@ -821,7 +823,35 @@ let test_e2e_resume () =
       let listed = agentctl t [ "--resume" ] [] in
       check int "resume listing exit 0" 0 (exit_code listed);
       check bool "listing shows the session" true (contains_substring ~sub:sid listed.stdout);
-      (* Session file holds both prompts and both answers. *)
+      (* --resume=latest resumes the newest session even with a prompt, and -r=ID accepts
+         the equals form. *)
+      let latest =
+        agentctl t
+          [ "do"; "--provider"; "mock"; "--json"; "--resume=latest"; "three" ] []
+      in
+      check int "latest resume exit 0" 0 (exit_code latest);
+      let latest_session =
+        List.find_opt (fun j -> Jsonu.get_string "type" j = Some "session")
+          (json_lines latest.stdout)
+      in
+      check (option string) "--resume=latest keeps the session" (Some sid)
+        (Option.bind latest_session (fun j -> Jsonu.get_string "id" j));
+      check bool "--resume=latest sends the prompt" true
+        (List.exists
+           (fun j ->
+             Jsonu.get_string "kind" j = Some "user" && Jsonu.get_string "text" j = Some "three")
+           (json_lines latest.stdout));
+      let short =
+        agentctl t
+          [ "do"; "--provider"; "mock"; "--json"; "-r=" ^ sid; "four" ] []
+      in
+      check int "-r=ID exit 0" 0 (exit_code short);
+      check bool "-r=ID keeps the session" true
+        (List.exists
+           (fun j ->
+             Jsonu.get_string "type" j = Some "session" && Jsonu.get_string "id" j = Some sid)
+           (json_lines short.stdout));
+      (* Session file holds all the prompts and answers. *)
       with_env_var "XDG_STATE_HOME" t.state (fun () ->
           let loaded = Option.get (Session.find ~cwd:t.proj sid) in
           let user_texts =
@@ -829,7 +859,8 @@ let test_e2e_resume () =
               (function Types.User { text; origin = None } -> Some text | _ -> None)
               loaded.items
           in
-          check (list string) "both user prompts" [ "one"; "two" ] user_texts))
+          check (list string) "all user prompts"
+            [ "one"; "two"; "three"; "four" ] user_texts))
 
 let test_e2e_parent_daemon () =
   with_integration

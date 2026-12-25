@@ -840,6 +840,28 @@ let list_sessions_exit ~new_daemon ~env ~cwd =
       prerr_plain_line ("agentctl: " ^ e);
       1
 
+(* Map a resume request to a concrete session id. [Some ""] means "list sessions" and is
+   handled by the caller; [Some "latest"] resolves to the newest session for [cwd]. A leading
+   "=" is stripped so that the short spelling "-r=ID" behaves like "--resume=ID". *)
+let normalize_resume_id = function
+  | Some id when String.length id > 1 && id.[0] = '=' ->
+      Some (String.sub id 1 (String.length id - 1))
+  | other -> other
+
+let resolved_resume_id ~env ~new_daemon ~cwd ~resume_id =
+  match resume_id with
+  | Some "latest" -> (
+      match
+        Eio.Switch.run @@ fun _sw ->
+        Client.with_daemon ~new_daemon ~auto_spawn:false ~env ~cwd (fun conn _daemon ->
+            list_sessions ~env conn ~cwd)
+      with
+      | Ok (Ok (session :: _)) -> Ok (Jsonu.get_string "id" session)
+      | Ok (Ok []) -> Error "no session to resume for this directory"
+      | Ok (Error e) -> Error e
+      | Error e -> Error e)
+  | other -> Ok other
+
 (* 'agentctl do': run one prompt to completion and exit. *)
 let do_main opts rest =
   Mirage_crypto_rng_unix.use_default ();
@@ -848,9 +870,10 @@ let do_main opts rest =
   let cwd = Paths.canonical (Sys.getcwd ()) in
   let selection = selection_from_opts ~cfg ~opts in
   let args_text = String.concat " " rest in
-  let resuming = opts.resume <> None || opts.continue in
+  let resume_opt = normalize_resume_id opts.resume in
+  let resuming = resume_opt <> None || opts.continue in
   let stdin_text =
-    if opts.resume = Some "latest" || opts.todo then ""
+    if opts.todo then ""
     else if Unix.isatty Unix.stdin then ""
     else read_all_stdin ()
   in
@@ -865,16 +888,21 @@ let do_main opts rest =
       | Ok (Error _) | Error _ -> None
     else None
   in
-  if opts.resume = Some "latest" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
+  if resume_opt = Some "" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
   else if implicit_resume = None && not opts.todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
     prerr_endline "agentctl: no prompt provided";
     2
   end
   else
+    match resolved_resume_id ~env ~new_daemon:opts.new_daemon ~cwd ~resume_id:resume_opt with
+    | Error e ->
+        prerr_plain_line ("agentctl: " ^ e);
+        1
+    | Ok resume_opt ->
     let resume_id =
-      match (opts.resume, implicit_resume) with
-      | Some id, _ when id <> "latest" -> Some id
-      | _, id -> id
+      match (resume_opt, implicit_resume) with
+      | Some id, _ -> Some id
+      | None, id -> id
     in
     let resolved =
       match
@@ -956,16 +984,25 @@ let shell_main opts =
     let cfg = Config.load () in
     let cwd = Paths.canonical (Sys.getcwd ()) in
     let selection = selection_from_opts ~cfg ~opts in
-    if opts.resume = Some "latest" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
+    let resume_opt = normalize_resume_id opts.resume in
+    if resume_opt = Some "" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
     else
       match
-        Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-            repl ~env ~conn ~daemon ~cwd ~opts ~selection)
+        resolved_resume_id ~env ~new_daemon:opts.new_daemon ~cwd ~resume_id:resume_opt
       with
-      | Ok code -> code
       | Error e ->
           prerr_plain_line ("agentctl: " ^ e);
           1
+      | Ok resume_id ->
+          let opts = { opts with resume = resume_id } in
+          (match
+             Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
+                 repl ~env ~conn ~daemon ~cwd ~opts ~selection)
+           with
+          | Ok code -> code
+          | Error e ->
+              prerr_plain_line ("agentctl: " ^ e);
+              1)
   end
 
 (* 'agentctl attach': follow a run already executing in the daemon. *)
@@ -1105,8 +1142,11 @@ let continue_term =
   Arg.(value & flag & info [ "c"; "continue" ] ~doc)
 
 let resume_term =
-  let doc = "Resume a session by ID (or list sessions when given without an ID)." in
-  Arg.(value & opt ~vopt:(Some "latest") (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc)
+  let doc =
+    "Resume a session by ID or unique prefix, or $(b,latest) for the most recent session. \
+     Without an ID, list the sessions recorded for this directory."
+  in
+  Arg.(value & opt ~vopt:(Some "") (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc)
 
 let provider_term =
   let doc = "Select the provider for this run." in
