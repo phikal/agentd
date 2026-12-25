@@ -74,7 +74,7 @@ let discovery_headers ~(cfg : Config.t) (def : Config.provider_def) =
 
 let list_models ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def) =
   match
-    Http_client.get_json ~env ~url:(models_url def) ~headers:(discovery_headers ~cfg def)
+    Http_client.get_json ~env ~url:(models_url def) ~headers:(discovery_headers ~cfg def @ def.headers)
       ~timeout_s:5.0
   with
   | Error e -> Error e
@@ -179,47 +179,35 @@ let compare_candidates kind a b =
   | c -> c
 
 (* Pick the most suitable chat model out of a provider's [GET /models] catalog. *)
+let chat_candidate id =
+  let lower = String.lowercase_ascii id in
+  String.trim id <> "" && not (List.exists (fun m -> contains_substring m lower) non_chat_markers)
+
 let choose_model ~(kind : Config.provider_kind) (ids : string list) =
-  let chat_models =
-    List.filter
-      (fun id ->
-        let lower = String.lowercase_ascii id in
-        not (List.exists (fun m -> contains_substring m lower) non_chat_markers))
-      ids
-  in
-  let pool = if chat_models = [] then ids else chat_models in
+  let pool = List.filter chat_candidate ids in
   match List.sort (compare_candidates kind) pool with id :: _ -> Some id | [] -> None
 
-let infer_model ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def) =
-  if def.kind = Config.Mock then Ok "mock"
-  else
-    match list_models ~env ~cfg ~def with
-    | Error e -> Error e
-    | Ok ids -> (
-        match choose_model ~kind:def.kind ids with
-        | Some id -> Ok id
-        | None -> Error "model discovery returned no models")
+let select_catalog_model ~kind ~requested ids =
+  match requested with
+  | Some id when not (List.mem id ids) -> Error ("model not listed: " ^ id)
+  | Some id when not (chat_candidate id) -> Error ("not a chat model: " ^ id)
+  | Some id -> Ok id
+  | None -> (
+      match choose_model ~kind ids with
+      | Some id -> Ok id
+      | None -> Error "no chat models listed")
 
-(* Resolution order: an explicit model, the provider's configured [default_model], then
-   inference from the provider's model catalog. An explicit [auto] skips [default_model]. *)
-let resolve_model ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
-    ~(def : Config.provider_def) selection_model =
-  match selection_model with
-  | Some m when m <> "" && String.lowercase_ascii m <> "auto" -> Ok m
-  | selection_model -> (
-      let configured =
-        match selection_model with
-        | Some _ -> None
-        | None -> def.Config.default_model
-      in
-      match configured with
-      | Some m when m <> "" -> Ok m
-      | _ -> (
-          match infer_model ~env ~cfg ~def with
-          | Ok m -> Ok m
-          | Error why ->
-              Error
-                (Printf.sprintf
-                   "no model selected for provider %s and inference failed (%s); pass --model \
-                    or set AGENTD_MODEL"
-                   def.id why)))
+(* The resolve RPC checks explicit selections too. The subsequent prompt reuses the
+   checked model without another network request. *)
+let resolve_model ?(preflight = false) ~env ~cfg ~(def : Config.provider_def) model =
+  let requested =
+    match (match model with None -> def.default_model | some -> some) with
+    | Some m when m <> "" && String.lowercase_ascii m <> "auto" -> Some m
+    | _ -> None
+  in
+  match requested with
+  | _ when def.kind = Config.Mock -> Ok (Option.value requested ~default:"mock")
+  | Some m when not preflight -> Ok m
+  | _ ->
+      Result.bind (list_models ~env ~cfg ~def) (select_catalog_model ~kind:def.kind ~requested)
+      |> Result.map_error (fun why -> Printf.sprintf "provider %s: %s" def.id why)

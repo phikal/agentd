@@ -92,7 +92,7 @@ type resolution = {
 
 (* Fully resolve provider and model for a request, running model inference when needed. Shared
    by the run loop and the [resolve] protocol method so clients can fail before a prompt. *)
-let resolve ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
+let resolve ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
     ~resume_id ~continue_session =
   match load_existing ~cwd ~resume_id ~continue_session with
   | Error message -> Error message
@@ -105,7 +105,7 @@ let resolve ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Select
       | Error message -> Error message
       | Ok resolved -> (
           let def = resolved.Selection.provider_def in
-          match Provider.resolve_model ~env ~cfg ~def resolved.Selection.model with
+          match Provider.resolve_model ~preflight ~env ~cfg ~def resolved.Selection.model with
           | Error message -> Error message
           | Ok model ->
               Ok
@@ -130,7 +130,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
     result
   in
   match
-    resolve ~env ~cfg ~requested:req.selection ~cwd:req.cwd ~resume_id:req.resume_id
+    resolve ~preflight:false ~env ~cfg ~requested:req.selection ~cwd:req.cwd ~resume_id:req.resume_id
       ~continue_session:req.continue_session
   with
   | Error message -> fail message

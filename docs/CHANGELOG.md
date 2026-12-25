@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `agentctl` checks the provider catalog before reading input, including for `-m` and
+  resumed models. New sessions honor `AGENTD_MODEL` even with a running daemon.
+
 - An `etc/tui/` example is a small curses front end for `agentctl`: a transcript pane, an input
   line, and a status bar with the provider, model, and queue depth. Prompts typed while a run is
   still going are queued and sent afterwards with `agentctl do --json --resume SESSION`, so the

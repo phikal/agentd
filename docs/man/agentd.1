@@ -382,13 +382,14 @@ When no model is selected (no flag, resumed session, config, or
 .Nm
 asks the provider's
 .Pa /models
-endpoint and picks from the returned catalog, ranking chat models over
-non-chat ones, stable releases over previews, newer versions, the provider's
+endpoint and picks from the returned chat models, preferring
+stable releases over previews, newer versions, the provider's
 preferred family, and full-sized over mini or nano tiers.
 .Fl -model Cm auto
-forces that inference; if discovery fails the run reports the error and asks
-for
-.Fl -model .
+forces that inference.
+Before reading a prompt,
+.Xr agentctl 1
+checks even explicitly selected models against this catalog.
 The inferred model is recorded in the session together with the rest of the
 resolved selection.
 .Cm effort
