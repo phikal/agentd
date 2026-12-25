@@ -1065,7 +1065,7 @@ let resume_term =
 
 let provider_term =
   let doc = "Select the provider for this run." in
-  Arg.(value & opt (some string) None & info [ "provider" ] ~docv:"NAME" ~doc)
+  Arg.(value & opt (some string) None & info [ "p"; "provider" ] ~docv:"NAME" ~doc)
 
 let model_term =
   let doc =
