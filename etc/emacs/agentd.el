@@ -17,7 +17,7 @@
 ;; `M-x agentd-prompt' sends a prompt and shows the exchange in a conversation
 ;; buffer.  When the agent writes or edits a file that is open in Emacs, the
 ;; visiting buffer is made read-only while the run lasts, and is reloaded from
-;; disk and made writable again when the run finishes.
+;; disk with its original read-only state when the run finishes.
 
 ;;; Code:
 
@@ -133,10 +133,10 @@ in buffers whose directory is owned by a running daemon."
          (buffer (and path
                       (get-file-buffer
                        (expand-file-name path (process-get proc 'agentd-directory))))))
-    (when (and buffer (not (memq buffer (process-get proc 'agentd-protected))))
-      (process-put proc 'agentd-protected
-                   (cons buffer (process-get proc 'agentd-protected)))
+    (when (and buffer (not (assq buffer (process-get proc 'agentd-protected))))
       (with-current-buffer buffer
+        (process-put proc 'agentd-protected
+                     (cons (cons buffer buffer-read-only) (process-get proc 'agentd-protected)))
         (setq buffer-read-only t)
         (message "agentd: %s is read-only while the agent works on it"
                  (buffer-name buffer))))))
@@ -201,13 +201,13 @@ in buffers whose directory is owned by a running daemon."
 
 (defun agentd--sentinel (proc _event)
   (when (memq (process-status proc) '(exit signal))
-    (dolist (buffer (process-get proc 'agentd-protected))
-      (when (buffer-live-p buffer)
-        (with-current-buffer buffer
-          (when (and buffer-read-only (not (buffer-modified-p)))
-            (revert-buffer t t t))
-          (setq buffer-read-only nil)
-          (message "agentd: %s is writable again" (buffer-name buffer)))))))
+    (dolist (entry (process-get proc 'agentd-protected))
+      (when (buffer-live-p (car entry))
+        (with-current-buffer (car entry)
+          (unwind-protect
+              (when (and buffer-read-only (not (buffer-modified-p)))
+                (revert-buffer t t t))
+            (setq buffer-read-only (cdr entry))))))))
 
 ;; ---- prompting ----
 
