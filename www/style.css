@@ -1,0 +1,17 @@
+* {
+    box-sizing: border-box;
+    text-rendering: optimizeLegibility;
+    font-variant-ligatures: common-ligatures;
+    font-kerning: auto;
+}
+
+code, kbd, pre, samp {
+  font-family: inherit;
+}
+kbd {
+  font-weight: bold;
+}
+
+p, li, dd, details {
+    text-align: justify; hyphens: auto; text-wrap: pretty;
+}

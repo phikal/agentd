@@ -3,10 +3,10 @@
 #
 # Render the manual pages into a GitHub Pages site tree.
 #
-# The prose pages in www/ are hand-written HTML with no stylesheet; the man page HTML in
-# <site>/man/ is generated here from docs/man/*.1 by mandoc, with the navigation bar of the
-# site spliced in and mandoc's default stylesheet removed so it matches the rest. The
-# generated pages are not committed: the deploy workflow renders them into a staging
+# The prose pages in www/ are hand-written HTML; the man page HTML in <site>/man/ is generated
+# here from docs/man/*.1 by mandoc, with the navigation bar of the site spliced in and mandoc's
+# inline styles replaced by a link to www/style.css. The generated pages are not committed:
+# the deploy workflow renders them into a staging
 # directory, and www/man/*.1.html is ignored by git.
 #
 # Usage: scripts/build-site.sh [SITE_DIR]   (run from anywhere; needs mandoc)
@@ -41,7 +41,7 @@ render() {
     exit 1
   fi
   # turns Xr cross references between the manuals into links. The remaining post-processing:
-  #   - drop the <link> that pointed at the stylesheet,
+  #   - replace mandoc's inline style block with a link to the site's stylesheet,
   #   - unwrap cross references to manuals this site does not render (bwrap(1)), so the set
   #     of links is exactly the set of pages that exist,
   #   - repair fragments that do not match an id case-insensitively (mandoc writes
@@ -92,8 +92,12 @@ render() {
       END {
         for (i = 1; i <= NR; i++) {
           line = lines[i]
-          if (line ~ /<link rel="stylesheet"/)
+          if (line == "  <style>") {
+            print "  <link rel=\"stylesheet\" href=\"../style.css\">"
+            while (++i <= NR && lines[i] != "  </style>")
+              ;
             continue
+          }
           line = fix_fragment(fix_xr(line))
           if (line == "</head>")
             print links

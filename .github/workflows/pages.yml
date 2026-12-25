@@ -1,7 +1,7 @@
 # Publish the website in www/ to GitHub Pages.
 #
-# The website lives on this branch only: the prose pages in www/ are hand-written HTML5 with
-# no stylesheet, and the manual pages under www/man/ are rendered from docs/man/*.1, whose
+# The website lives on this branch only: the prose pages in www/ are hand-written HTML5 using
+# www/style.css, and the manual pages under www/man/ are rendered from docs/man/*.1, whose
 # sources stay on master. The workflow fetches docs/man/ from master and renders the manual
 # pages into a staging directory at deploy time, so the site cannot drift from the manual
 # pages and no generated HTML is committed.

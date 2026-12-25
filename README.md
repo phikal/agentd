@@ -47,7 +47,8 @@ Each page repeats its place in the site in `<head>` as `<link>` navigation relat
 demo transcripts (the demo index links to the first one with `rel="next"`), and
 `rel="home"` on the generated manual pages.
 
-The prose pages are hand-written HTML5 with no stylesheet and no build step. Add prose to the
-manual pages in `docs/man/` rather than duplicating their content in `www/`; the demo pages
+The prose pages are hand-written HTML5 with no build step. Every page loads `www/style.css`;
+use `style.css` at the site root and `../style.css` in `www/demos/` and generated `www/man/`.
+Add prose to the manual pages in `docs/man/` rather than duplicating their content in `www/`; the demo pages
 under `www/demos/` are recorded transcripts (capture new ones with the mock provider so they
 stay reproducible).
