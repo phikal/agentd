@@ -433,9 +433,12 @@ selects a specific binary, and
 .Ev AGENTD_SANDBOX_WRITABLE
 names additional writable directories.
 The daemon resolves the setting on each request, so restart a daemon for
-environment-variable changes to take effect, while a
+environment-variable changes other than provider keys to take effect, while a
 .Pa config.sh
 change applies to the next run.
+Provider keys supplied by the current client are refreshed per request as
+described in
+.Sx ENVIRONMENT .
 .Sh SESSIONS
 Conversations are recorded as append-only JSONL files under
 .Pa $XDG_STATE_HOME Ns /agentd/sessions/<encoded-cwd>/ ,
@@ -492,8 +495,12 @@ daemons out of your own state.
 Provider credentials; see
 .Sx Providers
 for the key used by each provider.
-The daemon inherits its environment when started automatically by a prompt, so export
-credentials before the daemon for a directory is first started.
+Export credentials before running the client.
+For each resolve and prompt, the client sends the selected provider's current
+key to the daemon over the user-only local socket, and the daemon uses it for
+that request instead of any stale key in its startup environment.
+Other environment-variable changes still require a daemon restart.
+Keys are not written to sessions, run journals, or provider traces.
 .El
 .Sh FILES
 .Bl -tag -width Ds

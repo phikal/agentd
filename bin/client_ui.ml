@@ -84,7 +84,27 @@ let selection_fields (selection : Selection.t) =
     Jsonu.f_string "effort" (Selection.nonempty selection.effort);
   ]
 
-let prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id ~continue =
+(* Credentials stay out of session state and are sent only over the local RPC. The daemon
+   overlays them on its own environment for this resolve or prompt, so a long-lived daemon does
+   not keep using a key from its startup environment after the user's key changes. *)
+type credentials = {
+  api_key_env : string option;
+  api_key : string option;
+}
+
+let credentials_of_resolution ~cfg (resolved : Agent.resolution) =
+  {
+    api_key_env = resolved.provider_def.Config.api_key_env;
+    api_key = Config.api_key cfg resolved.provider_def;
+  }
+
+let credential_fields (credentials : credentials) =
+  [
+    Jsonu.f_string "api_key_env" credentials.api_key_env;
+    Jsonu.f_string "api_key" credentials.api_key;
+  ]
+
+let prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id ~continue ~credentials =
   Jsonu.obj
     ([
        Jsonu.field "cwd" (`String cwd);
@@ -93,16 +113,18 @@ let prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id ~continue =
        Jsonu.field "continue" (`Bool continue);
      ]
     @ selection_fields selection
+    @ credential_fields credentials
     @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
 
 (* Ask the daemon to resolve the provider and model for [selection], including model inference,
    so one-shot runs and the REPL can fail before taking a prompt. *)
-let resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue =
+let resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue ~credentials =
   let params =
     Jsonu.obj
       ([ Jsonu.field "cwd" (`String cwd) ]
       @ selection_fields selection
       @ [ Jsonu.field "continue" (`Bool continue) ]
+      @ credential_fields credentials
       @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
   in
   Client.call ~env conn ~method_name:"resolve" ~params
@@ -338,11 +360,11 @@ let emit_event_record ~mode ~cwd event =
   end
 
 let run_once ~on_interrupt ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opts ~selection
-    ~prompt =
+    ~credentials ~prompt =
   let mode = output_mode opts in
   let run_id = Ids.uuid () in
   let params =
-    prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id:!session ~continue
+    prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id:!session ~continue ~credentials
   in
   (* Plain output streams the same annotations as the REPL and 'todo', so tool calls and
      background task reports are visible as they happen; structured record modes stream
@@ -470,6 +492,7 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
 type repl_state = {
   mutable session_id : string option;
   mutable selection : Selection.t;
+  credentials : credentials;
   mutable pending_context : Repl.shell_run list;
 }
 
@@ -500,7 +523,7 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
   let run_id = Ids.uuid () in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection:state.selection
-      ~resume_id:state.session_id ~continue:false
+      ~resume_id:state.session_id ~continue:false ~credentials:state.credentials
   in
   let on_event, flush_line = stream_renderer ~style ~verbose () in
   let result, _ =
@@ -652,18 +675,20 @@ let handle_shell_escape ~env ~cwd ~cfg ~(state : repl_state) (escape : Repl.shel
             state.pending_context @ [ { Repl.command = escape.command; output; status } ]
         end
 
-let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection =
+let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credentials =
   let cfg = Config.load () in
   let style = Style.for_interactive cfg in
   let state =
     {
       session_id = None;
       selection;
+      credentials;
       pending_context = [];
     }
   in
   match
     resolve_selection ~env conn ~cwd ~selection ~resume_id:opts.resume ~continue:false
+      ~credentials
   with
   | Error message ->
       prerr_plain_line (error_prefix ^ message);
@@ -983,11 +1008,12 @@ let do_main ~todo ~continue opts rest =
     | Error e ->
         prerr_plain_line (error_prefix ^ e);
         1
-    | Ok _ ->
+    | Ok local_resolved ->
+    let credentials = credentials_of_resolution ~cfg local_resolved in
     let resolved =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
-            resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue)
+            resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue ~credentials)
       with
       | Error e -> Error e
       | Ok result -> result
@@ -1009,7 +1035,8 @@ let do_main ~todo ~continue opts rest =
             Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:(not todo) ~env ~cwd
               (fun conn daemon ->
                 run_once ~on_interrupt:(Option.value on_interrupt ~default:(fun () -> ()))
-                  ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt)
+                  ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials
+                  ~prompt)
           with
           | Ok code -> code
           | Error e ->
@@ -1063,28 +1090,35 @@ let do_main ~todo ~continue opts rest =
 
 (* Interactive line-oriented REPL. *)
 let shell_main opts =
-  begin
-    Mirage_crypto_rng_unix.use_default ();
-    Eio_main.run @@ fun env ->
-    let cfg = Config.load () in
-    let cwd = Paths.canonical (Sys.getcwd ()) in
-    let selection = selection_from_opts ~cfg ~opts ~continue:false in
-    let resume_opt = normalize_resume_id opts.resume in
-    (match resolved_resume_id ~cwd ~resume_id:resume_opt with
+  Mirage_crypto_rng_unix.use_default ();
+  Eio_main.run @@ fun env ->
+  let cfg = Config.load () in
+  let cwd = Paths.canonical (Sys.getcwd ()) in
+  let selection = selection_from_opts ~cfg ~opts ~continue:false in
+  let resume_opt = normalize_resume_id opts.resume in
+  match resolved_resume_id ~cwd ~resume_id:resume_opt with
+  | Error e ->
+      prerr_plain_line (error_prefix ^ e);
+      1
+  | Ok resume_id -> (
+      let opts = { opts with resume = resume_id } in
+      match
+        Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume_id
+          ~continue_session:false ~inherited_session_id:None
+      with
       | Error e ->
           prerr_plain_line (error_prefix ^ e);
           1
-      | Ok resume_id ->
-          let opts = { opts with resume = resume_id } in
+      | Ok local_resolved ->
+          let credentials = credentials_of_resolution ~cfg local_resolved in
           (match
              Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-                 repl ~env ~conn ~daemon ~cwd ~opts ~selection)
+                 repl ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
            with
           | Ok code -> code
           | Error e ->
               prerr_plain_line (error_prefix ^ e);
               1))
-  end
 
 (* 'agentctl attach': follow a run already executing in the daemon. *)
 let attach_main opts rest =

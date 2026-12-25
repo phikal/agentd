@@ -1120,6 +1120,156 @@ let test_e2e_newer_daemon () =
                    true
                  with Unix.Unix_error _ -> false))))
 
+(* A local provider that accepts only Bearer current. The first client starts a daemon with a
+   stale key; the second must succeed against that same daemon with its current key. *)
+let read_http_head fd =
+  let buf = Buffer.create 1024 in
+  let byte = Bytes.create 1 in
+  let rec loop matched =
+    if matched = 4 || Buffer.length buf >= 65536 then Buffer.contents buf
+    else
+      match Unix.read fd byte 0 1 with
+      | 0 -> Buffer.contents buf
+      | _ ->
+          let c = Bytes.get byte 0 in
+          Buffer.add_char buf c;
+          let matched =
+            match (matched, c) with
+            | 0, '\r' -> 1
+            | 1, '\n' -> 2
+            | 2, '\r' -> 3
+            | 3, '\n' -> 4
+            | _, '\r' -> 1
+            | _ -> 0
+          in
+          loop matched
+  in
+  loop 0
+
+let write_all fd text =
+  let rec loop offset =
+    if offset < String.length text then
+      let written = Unix.write_substring fd text offset (String.length text - offset) in
+      if written > 0 then loop (offset + written)
+  in
+  loop 0
+
+let http_response fd status content_type body =
+  let reason = match status with 200 -> "OK" | 401 -> "Unauthorized" | _ -> "Not Found" in
+  write_all fd
+    (Printf.sprintf
+       "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+       status reason content_type (String.length body) body)
+
+let spawn_auth_server () =
+  let server = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen server 8;
+  let port =
+    match Unix.getsockname server with
+    | Unix.ADDR_INET (_, port) -> port
+    | Unix.ADDR_UNIX _ -> failwith "expected an inet listener"
+  in
+  let pid = Unix.fork () in
+  if pid = 0 then begin
+    let rec serve () =
+      let client, _ = Unix.accept server in
+      (try
+         let head = read_http_head client in
+         let lower = String.lowercase_ascii head in
+         let authorized =
+           contains_substring ~sub:"\r\nauthorization: bearer current\r\n" lower
+         in
+         let line_end = Option.value (String.index_opt head '\r') ~default:(String.length head) in
+         let request_line = String.sub head 0 line_end in
+         let path =
+           match String.split_on_char ' ' request_line with
+           | _ :: path :: _ -> path
+           | _ -> ""
+         in
+         if not authorized then
+           http_response client 401 "application/json"
+             "{\"error\":{\"message\":\"unknown user\"}}"
+         else
+           match path with
+           | "/v1/models" ->
+               http_response client 200 "application/json"
+                 "{\"data\":[{\"id\":\"test-model\"}]}"
+           | "/v1/chat/completions" ->
+               http_response client 200 "text/event-stream"
+                 "data: {\"id\":\"response\",\"model\":\"test-model\",\"choices\":[{\"delta\":{\"content\":\"fresh key works\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n"
+           | _ -> http_response client 404 "text/plain" "not found"
+       with _ -> ());
+      Unix.close client;
+      serve ()
+    in
+    (try serve () with _ -> Unix._exit 0)
+  end;
+  (pid, port, server)
+
+let stop_auth_server (pid, _, server) =
+  (try Unix.close server with Unix.Unix_error _ -> ());
+  (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+  try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ()
+
+let test_e2e_current_credentials () =
+  let server = spawn_auth_server () in
+  Fun.protect
+    ~finally:(fun () -> stop_auth_server server)
+    (fun () ->
+      let _, port, _ = server in
+      with_integration "current-credentials" (fun t ->
+          let common =
+            [
+              ( "AGENTD_PROVIDERS_AUTHTEST_BASE_URL",
+                Printf.sprintf "http://127.0.0.1:%d/v1" port );
+              ("AGENTD_PROVIDERS_AUTHTEST_API_KEY_ENV", "AUTHTEST_API_KEY");
+              ("AGENTD_PROVIDERS_AUTHTEST_DEFAULT_MODEL", "test-model");
+              ("AGENTD_TRACE", Filename.concat t.root "provider-trace.log");
+            ]
+          in
+          let stale =
+            agentd_do t [ "--provider"; "authtest"; "hello" ]
+              (common @ [ ("AUTHTEST_API_KEY", "stale") ])
+          in
+          check int "the stale key is rejected" 1 (exit_code stale);
+          check bool "the fixture reports HTTP 401" true
+            (contains_substring ~sub:"HTTP 401" stale.stderr);
+          let daemon_id () =
+            with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+                match Registry.owner_of t.proj with
+                | Some daemon -> Some daemon.Registry.id
+                | None -> None)
+          in
+          let first_id = daemon_id () in
+          check bool "the stale daemon remains running" true (first_id <> None);
+          let input = Filename.concat t.root "shell-input" in
+          write_file input "hello\n";
+          let current =
+            agentd_shell ~stdin_path:input t [ "--provider"; "authtest" ]
+              (common @ [ ("AUTHTEST_API_KEY", "current") ])
+          in
+          check int "the current key succeeds in the shell" 0 (exit_code current);
+          check string "the shell receives the provider response" "fresh key works\n"
+            current.stdout;
+          check bool "the existing daemon is reused" true (daemon_id () = first_id);
+          with_env_var "XDG_STATE_HOME" t.state (fun () ->
+              let loaded = Option.get (Session.newest ~cwd:t.proj) in
+              let recorded =
+                Option.value (Paths.read_file_opt loaded.Session.path) ~default:""
+              in
+              check bool "the key is absent from the session" false
+                (contains_substring ~sub:"Bearer current" recorded
+                || contains_substring ~sub:"api_key" recorded));
+          let trace =
+            Option.value
+              (Paths.read_file_opt (Filename.concat t.root "provider-trace.log"))
+              ~default:""
+          in
+          check bool "the key is absent from the provider trace" false
+            (contains_substring ~sub:"Bearer current" trace
+            || contains_substring ~sub:"api_key" trace)))
+
 (* A piped prompt becomes the prompt. *)
 let test_e2e_stdin_prompt () =
   with_integration ~script_text:"text stdin answer\nend-turn\n" "stdin" (fun t ->
@@ -1670,6 +1820,7 @@ let tests =
     test_case "cross daemon" `Quick test_e2e_cross_daemon;
     test_case "stale daemon" `Quick test_e2e_stale_daemon;
     test_case "newer daemon" `Quick test_e2e_newer_daemon;
+    test_case "current credentials replace stale daemon keys" `Quick test_e2e_current_credentials;
     test_case "interrupt" `Slow test_e2e_interrupt;
     test_case "interrupt process group" `Slow test_e2e_interrupt_group;
   ]
