@@ -91,8 +91,9 @@ email-aware: it drives <code>agentd-do --json</code> and <code>--resume</code>.
 
 <p>
 <code>AGENTD_MAIL_ADDRESS</code>, <code>AGENTD_MAIL_IMAP_HOST</code>, and a password are required;
-the rest have defaults. Provider credentials are read by the daemon as usual, so export
-them where the poller runs. The script is Python 3 with the standard library only
+the rest have defaults. Provider credentials are read from the poller's environment and sent
+to the daemon over the local RPC, so export them where the poller runs. The script is Python 3
+with the standard library only
 (<code>imaplib</code>, <code>smtplib</code>, <code>email</code>); agentd itself and its dependencies are
 unchanged.
 </p>
