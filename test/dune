@@ -5,4 +5,4 @@
 (test
  (name test_e2e)
  (libraries agentd_lib alcotest eio eio.unix eio_main unix)
- (deps ../bin/agentctl.exe ../bin/agentd.exe))
+ (deps ../bin/agentctl.exe ../bin/agentd.exe ../etc/emacs/agentd.el))
