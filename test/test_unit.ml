@@ -1164,9 +1164,25 @@ let test_model_inference () =
     (List.assoc_opt "authorization" (Provider.discovery_headers ~cfg openai_def))
 
 
+let test_ids () =
+  let id = Ids.uuid () in
+  check int "uuid length" 36 (String.length id);
+  List.iter (fun i -> check char "dash" '-' id.[i]) [ 8; 13; 18; 23 ];
+  check char "version 4" '4' id.[14];
+  check bool "variant" true (List.mem id.[19] [ '8'; '9'; 'a'; 'b' ]);
+  String.iteri
+    (fun i c ->
+      if not (List.mem i [ 8; 13; 18; 23 ]) then
+        check bool "hex digit" true
+          (match c with '0' .. '9' | 'a' .. 'f' -> true | _ -> false))
+    id;
+  let ids = List.init 100 (fun _ -> Ids.uuid ()) in
+  check int "uuids are distinct" 100 (List.length (List.sort_uniq compare ids))
+
 let tests =
   [
     test_case "jsonu sanitizes invalid utf8" `Quick test_jsonu;
+    test_case "uuids" `Quick test_ids;
     test_case "types json roundtrip and context" `Quick test_types_roundtrip;
     test_case "paths" `Quick test_paths;
     test_case "text helpers" `Quick test_text;
