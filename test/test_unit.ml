@@ -1156,8 +1156,15 @@ let test_todo () =
             0
         | _ -> fail "repeated work"
       in
-      check int "finished" 0 (Todo.run ~cwd ~submit);
-      check int "three batches" 3 !calls)
+      let idle_calls = ref 0 in
+      let idle () =
+        incr idle_calls;
+        if !idle_calls = 1 then raise Sys.Break;
+        false
+      in
+      check int "idle interrupt finishes TODO mode" 0 (Todo.run ~idle ~cwd ~submit);
+      check int "three batches" 3 !calls;
+      check int "idle interrupt stops rescanning" 1 !idle_calls)
 
 let test_task_environment () =
   let cfg = { Config.env = [ ("AGENTD_PROVIDERS_CUSTOM_API_KEY_ENV", "CUSTOM_KEY") ] } in

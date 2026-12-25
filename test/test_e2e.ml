@@ -291,23 +291,58 @@ print("queued-three=%s" % ("queued: three" in text))
           check int "three prompts resumed one session" 3 (count {|"kind":"user"|} 0 0))
   | _ -> ()
 
+let wait_for_todo_output path text timeout =
+  let deadline = Unix.gettimeofday () +. timeout in
+  let rec wait () =
+    let contents = Option.value (Paths.read_file_opt path) ~default:"" in
+    if contains_substring ~sub:text contents then true
+    else if Unix.gettimeofday () >= deadline then false
+    else begin
+      Unix.sleepf 0.05;
+      wait ()
+    end
+  in
+  wait ()
+
 let test_e2e_todo () =
   let script =
-    {|tool write {"path":"later.ml","content":"(* TODO: follow up *)"}
-end-turn
-text first
+    {|text first
 end-turn
 text second
+end-turn
+text third
 end-turn
 |}
   in
   with_integration ~script_text:script "todo" (fun t ->
       write_file (Filename.concat t.proj "todo") "first task";
-      let result = agentctl t [ "--todo"; "--provider"; "mock" ] [] in
-      check int "todo exits" 0 (exit_code result);
-      check string "shows tool progress and rescans unchanged notes"
-        "[write] later.ml\n\tcreated later.ml (1 line, 21 bytes)\nfirst\nsecond"
-        (String.trim result.stdout))
+      let io_dir = temp_dir "agentd-todo-io" in
+      let out_path = Filename.concat io_dir "stdout" in
+      let err_path = Filename.concat io_dir "stderr" in
+      let pid =
+        spawn_proc ~prog:t.agentctl ~args:[ "--todo"; "--provider"; "mock" ]
+          ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
+      in
+      Fun.protect
+        ~finally:(fun () ->
+            (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+            (try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ()))
+        (fun () ->
+            check bool "first run finishes" true (wait_for_todo_output out_path "first\n" 10.);
+            check bool "client stays alive while idle" true
+              (match Unix.waitpid [ Unix.WNOHANG ] pid with 0, _ -> true | _ -> false);
+            write_file (Filename.concat t.proj "later.ml") "(* TODO: follow up *)";
+            check bool "a later file change starts another run" true
+              (wait_for_todo_output out_path "second\n" 10.);
+            write_file (Filename.concat t.proj "todo") "another task";
+            check bool "a changed TODO file is processed" true
+              (wait_for_todo_output out_path "third\n" 10.);
+            Unix.sleepf 0.2;
+            Unix.kill pid Sys.sigint;
+            let result = read_proc_result io_dir pid 10. in
+            check int "idle Ctrl-C stops TODO mode" 0 (exit_code result);
+            check bool "unchanged notes are not retried" false
+              (contains_substring ~sub:"first\nfirst" result.stdout)))
 
 let test_e2e_todo_interrupt () =
   let script =
@@ -328,6 +363,10 @@ let test_e2e_todo_interrupt () =
           ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
       in
       Unix.sleepf 0.8;
+      Unix.kill pid Sys.sigint;
+      check bool "correction finishes" true
+        (wait_for_todo_output out_path "corrected answer\n" 10.);
+      Unix.sleepf 0.2;
       Unix.kill pid Sys.sigint;
       let result = read_proc_result io_dir pid 10. in
       check int "correction finishes TODO mode" 0 (exit_code result);
