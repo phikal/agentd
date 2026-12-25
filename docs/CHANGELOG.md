@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Git-style executable hooks are gone, with their documentation, their `before-prompt`,
+  `after-prompt`, `before-tool`, and `after-tool` events, the `hooks.timeout` and `no_hooks`
+  settings, and `AGENTD_NO_HOOKS`. Everything a host program needs from a run is already
+  observable from outside the daemon through sessions, `--json`, transcripts, and traces.
+
 - A client that stops reading (an interactive session with prompts typed ahead, or any client
   killed mid-stream) no longer takes the daemon down with it. Writing into a connection the
   daemon had given up on failed inside a mutex-protected section, which disabled that connection's

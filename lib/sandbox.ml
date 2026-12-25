@@ -3,8 +3,8 @@
 (* Optional bubblewrap sandbox for tool execution. When active, shell commands and background
    tasks run with the whole filesystem read-only except the session working directory, so the
    agent cannot write outside the directory it was started in. The daemon itself, its provider
-   connections, executable hooks, and the client/daemon Unix sockets stay outside the sandbox,
-   keeping model requests, hooks, and client and daemon-to-daemon communication working, and
+   connections, and the client/daemon Unix sockets stay outside the sandbox,
+   keeping model requests and client and daemon-to-daemon communication working, and
    reads remain unrestricted. The native write and edit tools also refuse paths outside the
    session directory, including symlinked parents.
 

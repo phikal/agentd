@@ -317,24 +317,6 @@ let test_registry () =
       Registry.unregister daemon_a;
       check int "all daemons unregistered" 0 (List.length (Registry.list ())))
 
-let test_hooks_discovery () =
-  with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
-      let cwd = temp_dir "agentd-hooks-proj" in
-      Fun.protect
-        ~finally:(fun () -> rm_rf cwd)
-        (fun () ->
-          let global_dir = Filename.concat config "agentd/hooks" in
-          let project_dir = Filename.concat cwd ".agentd/hooks" in
-          write_exec (Filename.concat global_dir "after-prompt") "#!/bin/sh\nexit 0\n";
-          write_exec (Filename.concat project_dir "after-prompt") "#!/bin/sh\nexit 0\n";
-          write_file (Filename.concat project_dir "before-prompt") "#!/bin/sh\nexit 0\n";
-          let found = Hooks.find_hooks cwd "after-prompt" in
-          check int "global then project" 2 (List.length found);
-          check string "global first" (Filename.concat global_dir "after-prompt")
-            (List.hd found);
-          check int "non-executable hook ignored" 0
-            (List.length (Hooks.find_hooks cwd "before-prompt"))))
-
 let test_config () =
   with_isolated_xdg (fun ~dir:_ ~config ~state:_ ->
       write_file (Filename.concat config "agentd/config.sh")
@@ -1215,7 +1197,6 @@ let tests =
     test_case "prompt commit guidance" `Quick test_prompt_commit_guidance;
     test_case "provider request json" `Quick test_provider_json;
     test_case "model inference" `Quick test_model_inference;
-    test_case "hook discovery" `Quick test_hooks_discovery;
   ]
 
 let () =

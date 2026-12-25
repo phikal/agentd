@@ -151,27 +151,9 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
       let resume_session_id =
         Option.map (fun (l : Session.loaded) -> l.header.id) existing
       in
-      let pre_hook_ctx : Hooks.context =
-        {
-          env;
-          sw;
-          cfg;
-          cwd = req.cwd;
-          session_id = resume_session_id;
-          provider = Some def.Config.id;
-          model = Some model;
-          effort = resolved.effort;
-        }
-      in
       (match prompt_text with
       | None -> fail ?session_id:resume_session_id "no prompt provided"
-      | Some prompt_text -> (
-          match
-            Hooks.before_prompt pre_hook_ctx ~prompt:prompt_text
-              ~resumed:(existing <> None)
-          with
-          | Some failure -> fail ?session_id:resume_session_id failure
-          | None ->
+      | Some prompt_text ->
       let effective_selection =
         Selection.normalize
           {
@@ -216,9 +198,6 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
               let append_item item =
                 items := !items @ [ item ];
                 emit_item item
-              in
-              let final_hook_ctx : Hooks.context =
-                { pre_hook_ctx with session_id = Some session_id }
               in
               append_item (Types.User { text = prompt_text; origin = prompt_origin });
                   let system = Prompt.build ~cfg ~cwd:req.cwd ~model () in
@@ -296,10 +275,6 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                         effort = resolved.effort;
                       }
                     in
-                    Hooks.after_prompt final_hook_ctx
-                      ~outcome:(Types.outcome_name outcome) ~text ~error
-                      ~turns:!turns_done ~elapsed_ms ~cost:!total_cost
-                      ~usage:!total_usage ~context_tokens:!context_tokens;
                     req.on_event (Done result);
                     result
                   in
@@ -491,48 +466,36 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                                            origin = Some Types.Skipped;
                                          })
                                   else
-                                    match
-                                      Hooks.before_tool final_hook_ctx ~call_id
-                                        ~tool_name ~arguments
-                                    with
-                                    | Some failure ->
-                                        append_item
-                                          (Types.Tool_result
-                                             { call_id; output = failure; origin = None })
-                                    | None -> (
-                                        try
-                                          Cancel.check req.cancel;
-                                          let tool_ctx : Tools.ctx =
-                                            {
-                                              env;
-                                              sw;
-                                              cwd = req.cwd;
-                                              session_id = owner_id;
-                                              tasks;
-                                              cfg;
-                                              model;
-                                              cancel = req.cancel;
-                                              remote = req.remote;
-                                            }
-                                          in
-                                          let output =
-                                            Tools.run tool_ctx ~name:tool_name
-                                              ~args:arguments
-                                          in
-                                          append_item
-                                            (Types.Tool_result
-                                               { call_id; output; origin = None });
-                                          Hooks.after_tool final_hook_ctx ~call_id
-                                            ~tool_name ~arguments ~output
-                                        with Cancel.Cancelled ->
-                                          interrupted := true;
-                                          append_item
-                                            (Types.Tool_result
-                                               {
-                                                 call_id;
-                                                 output = "[interrupted]";
-                                                 origin = Some Types.Interrupted;
-                                               })))
+                                    try
+                                      Cancel.check req.cancel;
+                                      let tool_ctx : Tools.ctx =
+                                        {
+                                          env;
+                                          sw;
+                                          cwd = req.cwd;
+                                          session_id = owner_id;
+                                          tasks;
+                                          cfg;
+                                          model;
+                                          cancel = req.cancel;
+                                          remote = req.remote;
+                                        }
+                                      in
+                                      let output =
+                                        Tools.run tool_ctx ~name:tool_name
+                                          ~args:arguments
+                                      in
+                                      append_item
+                                        (Types.Tool_result { call_id; output; origin = None })
+                                    with Cancel.Cancelled ->
+                                      interrupted := true;
+                                      append_item
+                                        (Types.Tool_result
+                                           {
+                                             call_id;
+                                             output = "[interrupted]";
+                                             origin = Some Types.Interrupted;
+                                           }))
                                 calls;
                               if !interrupted then finish `Interrupted None None else loop ()
                             end
@@ -541,7 +504,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                       end
                     end
                   in
-                  (try loop () with Cancel.Cancelled -> finish `Interrupted None None))))
+                  (try loop () with Cancel.Cancelled -> finish `Interrupted None None)))
 
 let compact_session ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
     ~(requested : Selection.t) ~cwd ~session_id ~focus ~(on_event : event -> unit) =

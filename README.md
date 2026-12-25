@@ -21,8 +21,7 @@ Core functionality
   running when a command outlives its timeout.
 - Plain-text JSONL sessions that resume later, with manual and automatic
   context compaction.
-- Git-style executable hooks for prompts and tool calls, plus an
-  optional [bubblewrap] sandbox that confines tool writes to the session
+- An optional [bubblewrap] sandbox that confines tool writes to the session
   directory.
 - Automation: a `--json` record stream and newline-delimited JSON over
   Unix sockets for scripts, mail, and orchestrators.

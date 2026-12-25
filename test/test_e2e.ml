@@ -466,127 +466,6 @@ let test_e2e_cross_daemon () =
       check bool "parent reports child" true
         (String.contains status.stdout '1' && String.starts_with ~prefix:"root: " status.stdout))
 
-let test_e2e_hooks () =
-  let script =
-    "tool bash {\"command\": \"echo allowed\"}\n\
-     end-turn\n\
-     tool bash {\"command\": \"echo forbidden\"}\n\
-     end-turn\n\
-     text done\n\
-     end-turn\n"
-  in
-  with_integration ~script_text:script "hooks" (fun t ->
-      let hooks = Filename.concat t.proj ".agentd/hooks" in
-      write_exec (Filename.concat hooks "before-prompt")
-        "#!/bin/sh\n\
-         payload=$(cat)\n\
-         printf '%s\\n' \"$payload\" > before-prompt.json\n\
-         printf '%s|%s\\n' \"$AGENTD_HOOK\" \"$AGENTD_PROVIDER\" > before-prompt.env\n\
-         pwd > hook.cwd\n";
-      write_exec (Filename.concat hooks "after-prompt")
-        "#!/bin/sh\n\
-         payload=$(cat)\n\
-         printf '%s\\n' \"$payload\" > after-prompt.json\n\
-         printf '%s\\n' \"$AGENTD_OUTCOME\" > after-prompt.outcome\n\
-         echo project >> order.log\n";
-      write_exec (Filename.concat hooks "before-tool")
-        "#!/bin/sh\n\
-         payload=$(cat)\n\
-         printf '%s\\n' \"$payload\" >> before-tool.log\n\
-         case \"$payload\" in\n\
-           *forbidden*) echo \"forbidden command\" >&2; exit 1;;\n\
-         esac\n\
-         exit 0\n";
-      write_exec (Filename.concat hooks "after-tool")
-        "#!/bin/sh\n\
-         payload=$(cat)\n\
-         printf '%s\\n' \"$payload\" >> after-tool.log\n";
-      write_exec (Filename.concat t.config "agentd/hooks/after-prompt")
-        "#!/bin/sh\necho global >> \"$AGENTD_CWD/order.log\"\n";
-      let result = agentctl t [ "do"; "--provider"; "mock"; "--json"; "run hooks" ] [] in
-      check int "hook run exit 0" 0 (exit_code result);
-      let records = json_lines result.stdout in
-      let result_record = List.find (fun j -> Jsonu.get_string "type" j = Some "result") records in
-      check (option string) "hook run outcome" (Some "complete")
-        (Jsonu.get_string "outcome" result_record);
-      let session_id = Option.get (Jsonu.get_string "session_id" result_record) in
-      let tool_results =
-        List.filter (fun j -> Jsonu.get_string "kind" j = Some "tool_result") records
-      in
-      check int "two tool results" 2 (List.length tool_results);
-      let outputs =
-        List.map (fun j -> Option.value (Jsonu.get_string "output" j) ~default:"") tool_results
-      in
-      check bool "allowed command ran" true
-        (List.exists (fun o -> String.contains o 'a' && String.starts_with ~prefix:"allowed" o) outputs);
-      check bool "forbidden command blocked" true
-        (List.exists
-           (fun o ->
-             String.starts_with ~prefix:"before-tool hook failed" o
-             && String.contains o 'f')
-           outputs);
-      let before_prompt = Option.get (Paths.read_file_opt (Filename.concat t.proj "before-prompt.json")) in
-      let before_json = Option.get (Jsonu.parse_opt (String.trim before_prompt)) in
-      check (option string) "before-prompt payload prompt" (Some "run hooks")
-        (Jsonu.get_string "prompt" before_json);
-      check string "before-prompt env" "before-prompt|mock\n"
-        (Option.get (Paths.read_file_opt (Filename.concat t.proj "before-prompt.env")));
-      check string "hook cwd" (t.proj ^ "\n")
-        (Option.get (Paths.read_file_opt (Filename.concat t.proj "hook.cwd")));
-      let after_prompt = Option.get (Paths.read_file_opt (Filename.concat t.proj "after-prompt.json")) in
-      let after_json = Option.get (Jsonu.parse_opt (String.trim after_prompt)) in
-      check (option string) "after-prompt outcome" (Some "complete")
-        (Jsonu.get_string "outcome" after_json);
-      check (option string) "after-prompt session" (Some session_id)
-        (Jsonu.get_string "session_id" after_json);
-      check string "after-prompt env outcome" "complete\n"
-        (Option.get (Paths.read_file_opt (Filename.concat t.proj "after-prompt.outcome")));
-      check string "hooks run global then project" "global\nproject\n"
-        (Option.get (Paths.read_file_opt (Filename.concat t.proj "order.log")));
-      let before_tool_log =
-        String.split_on_char '\n'
-          (Option.value (Paths.read_file_opt (Filename.concat t.proj "before-tool.log")) ~default:"")
-        |> List.filter (fun l -> l <> "")
-      in
-      check int "before-tool called for both" 2 (List.length before_tool_log);
-      let after_tool_log =
-        String.split_on_char '\n'
-          (Option.value (Paths.read_file_opt (Filename.concat t.proj "after-tool.log")) ~default:"")
-        |> List.filter (fun l -> l <> "")
-      in
-      check int "after-tool only for executed" 1 (List.length after_tool_log))
-
-let test_e2e_hooks_control () =
-  let script = "text hi\nend-turn\n" in
-  with_integration ~script_text:script "hooks-abort" (fun t ->
-      write_exec (Filename.concat t.proj ".agentd/hooks/before-prompt")
-        "#!/bin/sh\necho \"not allowed now\" >&2\nexit 1\n";
-      let result = agentctl t [ "do"; "--provider"; "mock"; "hi" ] [] in
-      check int "aborted exit 1" 1 (exit_code result);
-      check bool "hook stderr reported" true
-        (String.starts_with ~prefix:"agentctl: before-prompt hook failed: not allowed now"
-           result.stderr);
-      check bool "aborted run records no session" false
-        (Sys.file_exists (Filename.concat t.state "agentd/sessions")));
-  with_integration ~script_text:script "hooks-disabled" (fun t ->
-      write_exec (Filename.concat t.proj ".agentd/hooks/before-prompt")
-        "#!/bin/sh\nexit 1\n";
-      let result = agentctl t [ "do"; "--provider"; "mock"; "hi" ] [ ("AGENTD_NO_HOOKS", "1") ] in
-      check int "no_hooks disables hooks" 0 (exit_code result);
-      check string "no_hooks still answers" "hi\n" result.stdout);
-  with_integration ~script_text:script "hooks-timeout" (fun t ->
-      write_exec (Filename.concat t.proj ".agentd/hooks/before-prompt")
-        "#!/bin/sh\nsleep 5\necho late >&2\nexit 1\n";
-      let started = Unix.gettimeofday () in
-      let result =
-        agentctl t [ "do"; "--provider"; "mock"; "hi" ] [ ("AGENTD_HOOKS_TIMEOUT", "100ms") ]
-      in
-      let elapsed = Unix.gettimeofday () -. started in
-      check int "timeout exit 1" 1 (exit_code result);
-      check bool "timeout reported" true
-        (String.starts_with ~prefix:"agentctl: before-prompt hook timed out" result.stderr);
-      check bool "timeout fired promptly" true (elapsed < 3.0))
-
 let test_e2e_interrupt () =
   with_integration ~script_text:"text partial\ndelay 8000\ntext never\nend-turn\n" "interrupt"
     (fun t ->
@@ -978,8 +857,6 @@ let tests =
     test_case "cross daemon" `Quick test_e2e_cross_daemon;
     test_case "stale daemon" `Quick test_e2e_stale_daemon;
     test_case "newer daemon" `Quick test_e2e_newer_daemon;
-    test_case "hooks" `Quick test_e2e_hooks;
-    test_case "hook control" `Quick test_e2e_hooks_control;
     test_case "interrupt" `Slow test_e2e_interrupt;
     test_case "interrupt process group" `Slow test_e2e_interrupt_group;
   ]

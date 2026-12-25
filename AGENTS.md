@@ -40,8 +40,6 @@ Modules under `lib/`:
 - `agent.ml` and `compact.ml`: the turn loop, tool dispatch, session persistence, and context
   compaction.
 - `tools.ml` and `task.ml`: read/write/edit/bash/wait tools and background process tasks.
-- `hooks.ml`: Git-style executable lifecycle hooks (`before-prompt`, `after-prompt`,
-  `before-tool`, `after-tool`) with JSON stdin, environment variables, and timeouts.
 - `daemon.ml`, `registry.ml`, `protocol.ml`, `client.ml`: daemon, directory ownership registry,
   JSONL RPC framing, and client connection helpers.
 - `prompt.ml`, `render.ml`, `diag.ml`: model-facing prompt text, plain REPL rendering, and
@@ -87,8 +85,6 @@ requests use `Types.context_window` starting at the newest `compact_seed`.
   `lib/providers/provider_mock.ml`).
 - `AGENTD_TRACE=path` logs redacted HTTP request bodies and SSE lines.
 - `AGENTD_TRANSCRIPT=path` appends the model-facing conversation.
-- Executable hooks live in `~/.config/agentd/hooks/<name>` and `<project>/.agentd/hooks/<name>`;
-  use `AGENTD_NO_HOOKS=1` to disable them while testing.
 - Point `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_RUNTIME_DIR` at scratch directories when
   testing so the user's own sessions and daemons stay untouched.
 - `agentctl list|status|start|stop` inspects daemons. Stop only daemons you started.

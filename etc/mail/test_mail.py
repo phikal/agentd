@@ -221,7 +221,6 @@ def main():
         "XDG_STATE_HOME": state,
         "XDG_RUNTIME_DIR": run,
         "AGENTD_MOCK_SCRIPT": mock_script,
-        "AGENTD_NO_HOOKS": "1",
         "AGENTD_MAIL_ADDRESS": "agent@example.com",
         "AGENTD_MAIL_USERNAME": "agent@example.com",
         "AGENTD_MAIL_PASSWORD": "secret",
