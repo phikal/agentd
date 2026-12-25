@@ -32,6 +32,10 @@ class App:
         self.session = None
         self.provider = ""
         self.model = ""
+        # Explicit selection passed to the next `agentd-do` as --provider/--model.
+        self.selected_provider = ""
+        self.selected_model = ""
+        self.picker = None  # {"kind", "title", "options": [(label, value)], "index"}
         self.lines = []  # (tag, text) tagged transcript lines
         self.prompt = ""
         self.history = []  # submitted prompts, oldest first
@@ -49,28 +53,36 @@ class App:
 
     # ---- running the clients ----
 
-    def list_runs(self):
+    def agentctl_json(self, args):
+        """Run an `agentctl` subcommand with --json and return (records, error)."""
         try:
             result = subprocess.run(
-                [self.agentctl, "queue", "--json"],
+                [self.agentctl] + args,
                 cwd=self.cwd,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=5,
+                timeout=10,
             )
-        except (OSError, subprocess.TimeoutExpired):
-            return []
-        runs = []
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return [], str(error)
+        if result.returncode != 0:
+            message = result.stderr.strip() or "agentctl %s exited %d" % (args[0], result.returncode)
+            return [], message
+        records = []
         for line in result.stdout.splitlines():
             line = line.strip()
             if not line:
                 continue
             try:
-                runs.append(json.loads(line))
+                records.append(json.loads(line))
             except ValueError:
                 pass
+        return records, None
+
+    def list_runs(self):
+        runs, _error = self.agentctl_json(["queue", "--json"])
         return runs
 
     def start(self, prompt):
@@ -79,6 +91,10 @@ class App:
         command = [self.agentd_do, "--json"]
         if self.session:
             command += ["--resume", self.session]
+        if self.selected_provider:
+            command += ["--provider", self.selected_provider]
+        if self.selected_model:
+            command += ["--model", self.selected_model]
         command += ["--", prompt]
         self.command_active = True
         self.input_finished = False
@@ -235,6 +251,8 @@ class App:
             if (provider, model) != (self.provider, self.model):
                 self.lines.append(("notice", "agentd-do: %s | %s" % (provider, model)))
             self.provider, self.model = provider, model
+            if self.selected_model == "auto" and model:
+                self.selected_model = model
         elif record.get("type") == "result":
             outcome = record.get("outcome", "error")
             if outcome not in ("complete", "running"):
@@ -280,6 +298,9 @@ class App:
             return
         self.prompt = ""
         self.history_pos = None
+        if prompt.startswith("/"):
+            self.command(prompt)
+            return
         if not self.history or self.history[-1] != prompt:
             self.history.append(prompt)
         self.scroll = 0
@@ -287,6 +308,79 @@ class App:
             self.queue.append(prompt)
         else:
             self.start(prompt)
+
+    # ---- provider and model selection ----
+
+    def command(self, line):
+        parts = line[1:].split(None, 1)
+        name = parts[0].lower() if parts else ""
+        argument = parts[1].strip() if len(parts) > 1 else ""
+        if name == "provider":
+            if argument:
+                self.selected_provider = "" if argument in ("auto", "default", "-") else argument
+                # A model id from the previous provider rarely exists on the new one, so let
+                # the picker (or /models inference) choose one.
+                self.selected_model = "auto" if self.selected_provider else ""
+                self.lines.append(("notice", "provider: %s" % (self.selected_provider or "auto")))
+            else:
+                self.open_provider_picker()
+        elif name == "model":
+            if argument:
+                self.selected_model = argument
+                self.lines.append(("notice", "model: %s" % argument))
+            else:
+                self.open_model_picker()
+        else:
+            self.lines.append(("notice", "unknown command /%s; try /provider or /model" % name))
+
+    def open_provider_picker(self):
+        providers, error = self.agentctl_json(["providers", "--json"])
+        if error:
+            self.lines.append(("error", error))
+            return
+        options = []
+        for provider in providers:
+            if provider.get("internal"):
+                continue
+            label = "%s  %s" % (provider.get("id", "?"), provider.get("display_name", ""))
+            if not provider.get("available"):
+                label += "  (unavailable: %s)" % provider.get("reason", "unknown reason")
+            options.append((label, provider.get("id", "")))
+        if not options:
+            self.lines.append(("notice", "no providers configured"))
+            return
+        self.picker = {
+            "kind": "provider",
+            "title": "provider: Enter selects, Esc cancels",
+            "options": options,
+            "index": 0,
+        }
+
+    def open_model_picker(self):
+        provider = self.selected_provider or self.provider
+        args = ["models", "--json"] + ([provider] if provider else [])
+        records, error = self.agentctl_json(args)
+        if error:
+            self.lines.append(("error", error))
+            return
+        options = [("auto  (infer from the provider's /models)", "auto")]
+        options += [(record.get("model", "?"), record.get("model", "")) for record in records]
+        self.picker = {
+            "kind": "model",
+            "title": "model for %s: Enter selects, Esc cancels" % (provider or "the default provider"),
+            "options": options,
+            "index": 0,
+        }
+
+    def pick(self, value):
+        if self.picker["kind"] == "provider":
+            self.selected_provider = value
+            self.selected_model = "auto"
+            self.lines.append(("notice", "provider: %s" % value))
+        else:
+            self.selected_model = value
+            self.lines.append(("notice", "model: %s" % value))
+        self.picker = None
 
     def drop_queued(self):
         if not self.queue:
@@ -343,15 +437,29 @@ class App:
         # above the input line, leaving one row for the transcript and one for
         # the prompt and status bar.
         visible = self.queue[: max(0, height - 3)]
-        lines = ["  queued: " + prompt.replace("\n", " ") for prompt in visible]
+        lines = [("queue", "  queued: " + prompt.replace("\n", " ")) for prompt in visible]
         if len(self.queue) > len(visible):
             hidden = len(self.queue) - len(visible)
-            lines[-1] = lines[-1] + "  (+%d more)" % hidden if lines else ""
+            if lines:
+                lines[-1] = ("queue", lines[-1][1] + "  (+%d more)" % hidden)
+        return lines
+
+    def picker_lines(self, height):
+        total = max(1, height - 3)
+        visible = max(1, total - 1)
+        options = self.picker["options"]
+        index = self.picker["index"]
+        start = max(0, min(index - visible // 2, max(0, len(options) - visible)))
+        lines = [("picker", "  " + self.picker["title"])]
+        for position in range(start, min(len(options), start + visible)):
+            label = options[position][0]
+            tag = "picked" if position == index else "picker"
+            lines.append((tag, "  " + label))
         return lines
 
     def draw(self, screen, attrs):
         height, width = screen.getmaxyx()
-        pending = self.queue_lines(height)
+        pending = self.picker_lines(height) if self.picker is not None else self.queue_lines(height)
         body_height = max(1, height - 2 - len(pending))
         visual = []
         for tag, text in self.lines:
@@ -364,11 +472,12 @@ class App:
         for row, (tag, text) in enumerate(visual[start:end]):
             screen.addnstr(row, 0, text, width - 1, attrs[tag])
         queue_top = height - 2 - len(pending)
-        for offset, text in enumerate(pending):
-            screen.addnstr(queue_top + offset, 0, text, width - 1, attrs["queue"])
+        for offset, (tag, text) in enumerate(pending):
+            screen.addnstr(queue_top + offset, 0, text, width - 1, attrs[tag])
         prompt = "> " + self.prompt
         screen.addnstr(height - 2, 0, prompt[-max(1, width - 1):], width - 1)
-        left = " %s | %s | %s" % (self.provider or "-", self.model or "-",
+        left = " %s | %s | %s" % (self.selected_provider or self.provider or "-",
+                                  self.selected_model or self.model or "-",
                                   "working" if self.busy else "idle")
         right = "queued %d " % len(self.queue) if self.queue else ""
         status = left.ljust(max(0, width - len(right) - len(left))) + right
@@ -390,6 +499,8 @@ class App:
             "notice": curses.A_DIM,
             "error": curses.A_BOLD | curses.A_UNDERLINE,
             "queue": curses.A_DIM,
+            "picker": curses.A_DIM,
+            "picked": curses.A_REVERSE | curses.A_BOLD,
             "status": curses.A_NORMAL,
         }
         try:
@@ -400,7 +511,20 @@ class App:
                 if key == -1:
                     time.sleep(0.05)
                     continue
-                if key in (curses.KEY_ENTER, 10, 13):
+                if self.picker is not None:
+                    options = self.picker["options"]
+                    if key == curses.KEY_UP:
+                        self.picker["index"] = (self.picker["index"] - 1) % len(options)
+                    elif key == curses.KEY_DOWN:
+                        self.picker["index"] = (self.picker["index"] + 1) % len(options)
+                    elif key in (curses.KEY_ENTER, 10, 13):
+                        self.pick(options[self.picker["index"]][1])
+                    elif key in (27, 3):
+                        self.picker = None
+                        if key == 27:
+                            while screen.getch() != -1:
+                                pass
+                elif key in (curses.KEY_ENTER, 10, 13):
                     self.submit()
                 elif key in (curses.KEY_BACKSPACE, 8, 127):
                     self.prompt = self.prompt[:-1]
@@ -452,7 +576,10 @@ def main():
         print("usage: agentd-tui\n\nType a prompt and press Enter. Prompts typed while "
               "the agent is\nworking are queued; C-u drops the newest queued prompt or clears "
               "the input\nline, and Up/Down recall earlier prompts. PgUp/PgDn scroll, "
-              "C-c interrupts a\nrun or quits, C-d quits when idle.")
+              "C-c interrupts a\nrun or quits, C-d quits when idle.\n\n"
+              "/provider opens a provider picker (or /provider ID selects one), and /model "
+              "opens a\nmodel picker for the current provider (or /model ID selects one; "
+              "/model auto\ninfers a model from /models).")
         return 0
     app = App(
         os.environ.get("AGENTD_TUI_AGENTD_DO", "agentd-do"),
