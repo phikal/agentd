@@ -3,7 +3,7 @@
 """End-to-end test for etc/mail/agentd-mail.
 
 Runs the poller against a fake IMAP server and a fake SMTP server, with the
-real `agentctl` binary and the scripted mock provider, and checks that replies
+real `agent-do` binary and the scripted mock provider, and checks that replies
 are threaded and that one agentd session is reused per mail thread.
 
 Usage: python3 etc/mail/test_mail.py   (after `make` in the repository root)
@@ -25,6 +25,7 @@ from email.utils import parseaddr
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SCRIPT = os.path.join(HERE, "agentd-mail")
+AGENT_DO = os.path.join(ROOT, "_build", "default", "bin", "agent_do.exe")
 AGENTCTL = os.path.join(ROOT, "_build", "default", "bin", "agentctl.exe")
 
 
@@ -191,8 +192,9 @@ def check(condition, message):
 
 
 def main():
-    if not os.path.exists(AGENTCTL):
-        sys.exit(f"missing {AGENTCTL}; run `make` first")
+    for binary in (AGENT_DO, AGENTCTL):
+        if not os.path.exists(binary):
+            sys.exit(f"missing {binary}; run `make` first")
 
     temp = tempfile.mkdtemp(prefix="agentd-mail-test-")
     home = os.path.join(temp, "home")
@@ -233,7 +235,7 @@ def main():
         "AGENTD_MAIL_SMTP_AUTH": "none",
         "AGENTD_MAIL_ALLOW": "bob@example.com",
         "AGENTD_MAIL_DIR": work,
-        "AGENTD_MAIL_AGENTCTL": AGENTCTL,
+        "AGENTD_MAIL_AGENT_DO": AGENT_DO,
         "AGENTD_MAIL_PROVIDER": "mock",
         "AGENTD_MAIL_STATE_FILE": os.path.join(state, "threads.json"),
     }
@@ -360,7 +362,7 @@ def main():
         check(imap.logins == 4, f"each poll logs in once (got {imap.logins})")
     finally:
         subprocess.run(
-            [AGENTCTL, "daemon", "stop", work],
+            [AGENTCTL, "stop", work],
             env=env,
             cwd=work,
             capture_output=True,

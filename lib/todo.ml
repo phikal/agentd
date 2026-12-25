@@ -193,7 +193,7 @@ let with_watcher ~env ~cwd f =
 
 (* [on_idle] is called once before the first idle wait, so a caller can say that it found no
    pending notes and is watching for changes. *)
-let run ?(on_idle = fun () -> ()) ~idle ~cwd ~submit () =
+let run ?(on_idle = fun () -> ()) ?(program_name = "agent-todo") ~idle ~cwd ~submit () =
   let announced = ref false in
   let rec loop seen =
     let fresh = scan ~cwd |> Notes.filter (fun key _ -> not (Notes.mem key seen)) in
@@ -212,11 +212,11 @@ let run ?(on_idle = fun () -> ()) ~idle ~cwd ~submit () =
   in
   try loop Notes.empty with
   | Unix.Unix_error (error, _, _) ->
-      prerr_endline ("agentctl: todo: " ^ Unix.error_message error);
+      prerr_endline (program_name ^ ": " ^ Unix.error_message error);
       1
   | Failure message ->
-      prerr_endline ("agentctl: todo: " ^ message);
+      prerr_endline (program_name ^ ": " ^ message);
       1
   | Sys_error message ->
-      prerr_endline ("agentctl: todo: " ^ message);
+      prerr_endline (program_name ^ ": " ^ message);
       1

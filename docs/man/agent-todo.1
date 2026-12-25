@@ -1,0 +1,134 @@
+.Dd December 25, 2026
+.Dt AGENT-TODO 1
+.Os
+.Sh NAME
+.Nm agent-todo
+.Nd process TODO notes and watch for changes
+.Sh SYNOPSIS
+.Nm
+.Op Fl -json
+.Op Fl v , Fl -verbose
+.Op Fl -new
+.Op Fl p , Fl -provider Ar name
+.Op Fl m , Fl -model Ar id
+.Op Fl e , Fl -effort Ar level
+.Sh DESCRIPTION
+.Nm
+is the unattended TODO-note interface for
+.Xr agentd 1 .
+It takes no prompt arguments and does not read prompt text from standard input.
+It looks for TODO files, including names such as
+.Pa TODO.md ,
+and TODO comments under the current directory.
+In Git, it scans tracked and non-ignored untracked files.
+It skips symlinks, binary files, and files larger than 4 MiB.
+.Pp
+After each successful run, it submits new or changed notes in the same session
+until no new work remains.
+Unchanged notes are not retried.
+While idle, it waits for file changes and rescans; the first time it has nothing
+to do it says so on standard error and names the directory it is watching.
+Tool calls and assistant output are shown as they arrive.
+.Pp
+Use only in trusted trees: the agent can edit files, run commands, and commit
+changes without confirmation.
+Use
+.Xr agent-do 1
+for a single prompt and
+.Xr agent-shell 1
+for an interactive conversation.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl -json
+Write the JSONL conversation and result record stream described in
+.Xr agent-do 1
+instead of plain text.
+.It Fl -new
+Start a sub-agent in the current directory instead of using the closest
+owning agent, even when a daemon already owns a parent directory.
+.It Fl p , Fl -provider Ar name
+Select the provider for these runs.
+.It Fl m , Fl -model Ar id
+Select the model, overriding
+.Ev AGENTD_MODEL .
+When no model is configured or the value is
+.Cm auto ,
+infer one from the provider's
+.Pa /models
+listing.
+.It Fl e , Fl -effort Ar level
+Select reasoning effort for these runs.
+.It Fl v , Fl -verbose
+Show provider and usage diagnostics on standard error and include file contents
+returned by
+.Cm read
+tool calls.
+.It Fl h , Fl -help
+Show command help.
+.It Fl -version
+Show the version.
+.El
+.Sh INTERRUPTION AND DAEMON LIFETIME
+Press Ctrl-C while idle to stop TODO mode normally.
+During a run, press Ctrl-C to interrupt the current run and pause for a
+correction.
+Enter a correction to continue in the same session, press Enter to retry the
+TODO prompt, or press Ctrl-C again to stop; end-of-file also stops.
+.Pp
+TODO mode uses the daemon that owns the current directory but does not start a
+replacement if that daemon exits while TODO mode is idle.
+It then reports the missing daemon and exits nonzero.
+Use
+.Cm agentctl list ,
+.Cm agentctl status ,
+and
+.Cm agentctl runs
+to inspect daemon and run state.
+.Sh OUTPUT
+Plain output uses the annotations described in the
+.Sy OUTPUT ANNOTATIONS
+section of
+.Xr agent-do 1 .
+Queue and retry notices, idle notifications, correction prompts, and errors go
+to standard error.
+In
+.Fl -json
+mode, each run writes a session record, conversation records, and a closing
+result record; long-lived TODO mode can therefore produce more than one framed
+run stream on standard output.
+.Sh ENVIRONMENT
+The configuration, provider credential, sandbox, and XDG variables are the same
+as for
+.Xr agent-do 1
+and
+.Xr agentd 1 .
+In particular,
+.Ev AGENTD_MAX_TURNS
+can bound each unattended run and the sandbox described in
+.Xr agentd 1
+can confine tool writes.
+.Sh EXIT STATUS
+.Nm
+exits 0 after a normal idle interrupt, 130 when an interrupted run is stopped
+from the correction prompt, 1 on a run, daemon, or scanning error, and 2 on
+command-line usage errors.
+.Sh EXAMPLES
+Process existing notes and watch for more:
+.Bd -literal -offset indent
+agent-todo
+.Ed
+.Pp
+Use an explicit provider and emit JSONL records:
+.Bd -literal -offset indent
+agent-todo --provider mock --json
+.Ed
+.Pp
+Stop the owning daemon and its sub-daemons after TODO mode exits:
+.Bd -literal -offset indent
+agentctl stop
+.Ed
+.Sh SEE ALSO
+.Xr agent-do 1 ,
+.Xr agent-shell 1 ,
+.Xr agentctl 1 ,
+.Xr agentd 1

@@ -10,16 +10,19 @@ make MODE=byte                           # build bytecode (ocamlc) instead of na
 make switch                              # force a local ./_opam switch and reinstall deps
 make tests                               # dune runtest (unit + end-to-end)
 make install PREFIX=~/.local             # dune install
-dune exec -- agentctl --help             # run from the build tree
+dune exec -- agent-do --help             # run from the build tree
 ```
 
-The binaries are `_build/default/bin/agentd.exe` and `_build/default/bin/agentctl.exe`.
-`agentctl` starts the sibling `agentd` automatically. OCaml 5 and the libraries pinned in
-`agentd.opam` are the whole dependency set; do not add C code or a second language.
+The build-tree binaries are `_build/default/bin/agentd.exe`, `agentctl.exe`, `agent_do.exe`,
+`agent_shell.exe`, and `agent_todo.exe`; the last three install as `agent-do`, `agent-shell`, and
+`agent-todo`. The prompt clients start the sibling `agentd` automatically. OCaml 5 and the
+libraries pinned in `agentd.opam` are the whole dependency set; do not add C code or a second
+language.
 
 ## Architecture
 
-`agentd` is a per-directory daemon; `agentctl` is a thin line-oriented CLI client. A daemon owns
+`agentd` is a per-directory daemon; `agent-do`, `agent-shell`, and `agent-todo` are the prompt
+clients, while `agentctl` administers daemons, sessions, and runs. A daemon owns
 one directory tree and every session, provider stream, tool execution, and background task for
 that tree. Clients talk to the closest owning daemon over a Unix socket using newline-delimited
 JSON. Daemons forward requests and file-tool calls to the owning daemon when another daemon owns
@@ -46,8 +49,8 @@ Modules under `lib/`:
   optional trace/transcript logs.
 
 `etc/` holds examples built on the CLI rather than on new core code; `etc/mail/` is an email
-front end that drives `agentctl do --json` and `--resume` from IMAP and SMTP, `etc/tui/` is a
-curses front end with a prompt queue built on `agentctl do --json`, `etc/web/` is a local web
+front end that drives `agent-do --json` and `--resume` from IMAP and SMTP, `etc/tui/` is a
+curses front end with a prompt queue built on `agent-do --json`, `etc/web/` is a local web
 interface with the same prompt queue, and `etc/irc/` is a local IRC server whose channels are
 agentd sessions.
 

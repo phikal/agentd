@@ -1,0 +1,394 @@
+.Dd December 25, 2026
+.Dt AGENT-DO 1
+.Os
+.Sh NAME
+.Nm agent-do
+.Nd run one prompt to completion and exit
+.Sh SYNOPSIS
+.Nm
+.Op Fl -json
+.Op Fl v , Fl -verbose
+.Op Fl -new
+.Op Fl r , Fl -resume Op = Ns Ar id
+.Op Fl p , Fl -provider Ar name
+.Op Fl m , Fl -model Ar id
+.Op Fl e , Fl -effort Ar level
+.Op Ar prompt ...
+.Sh DESCRIPTION
+.Nm
+is the one-shot user interface for
+.Xr agentd 1 .
+It connects to the closest daemon owning the current working directory over a
+Unix domain socket, starting a daemon at the Git repository root (or at the
+current directory outside Git) when none owns the directory.
+With
+.Fl -new ,
+it instead starts a sub-agent rooted at the current directory, even when a
+daemon already owns a parent directory.
+.Pp
+Positional arguments form the prompt.
+Piped or redirected input is appended after positional prompt arguments as
+context; when there are no arguments, that input becomes the prompt.
+With neither a positional prompt nor standard input,
+.Nm
+resumes the most recent session for the current directory, if one exists.
+Use
+.Fl -resume Ns = Ns Cm latest
+to resume the newest session explicitly, including when supplying a follow-up
+prompt.
+Use
+.Xr agent-shell 1
+for an interactive conversation and
+.Xr agent-todo 1
+to process TODO notes.
+.Pp
+All output is strictly line-oriented: complete plain-text lines with no cursor
+movement or raw terminal mode.
+One-shot and
+.Fl -json
+output never contains escape sequences.
+The final assistant message and tool annotations go to standard output.
+Queue and retry notices go to standard error as they happen; the provider
+banner, usage statistics, and the resume and re-attach hints go to standard
+error and are shown only with
+.Fl -verbose ;
+errors always go to standard error.
+Model output is printed with terminal control sequences removed.
+Original output remains unchanged in sessions and structured output.
+.Pp
+In
+.Fl -json
+mode, standard output is a JSONL stream framed by two records: a leading
+.Ql type=session
+record carrying the session header fields without a timestamp
+.Pq with Cm id No omitted when recording is disabled ,
+the records the run appends as they are written
+.Pq Cm user , assistant , reasoning , tool_call , tool_result , turn_usage , No and Cm turn_boundary ,
+plus a
+.Ql type=queued
+record (\(Fn ahead N\)) when the run had to wait behind another,
+and a closing
+.Ql type=result
+record carrying
+.Cm outcome
+.Pq Cm complete , error , interrupted , No or Cm max_turns ,
+.Cm text , error , turns , elapsed_ms , context_tokens , cost , session_id ,
+and
+.Cm run_id ,
+which is usable with
+.Cm agentctl attach Ar id
+to revisit the run's journal.
+Errors and warnings go to standard error in both modes.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl -json
+Write a JSONL stream of conversation and result records instead of plain text.
+.It Fl -new
+Start a sub-agent in the current directory instead of using the closest
+owning agent, even when a daemon already owns a parent directory.
+.It Fl r , Fl -resume Op = Ns Ar id
+Resume a session by
+.Ar id
+or unique prefix, or
+.Cm latest
+for the most recent session for this directory.
+A short option takes its value with an equals sign
+.Pq Fl r Ns = Ns Ar id .
+Use
+.Cm agentctl sessions
+to list the sessions recorded for this directory.
+Resuming without a prompt continues where the session stopped.
+.It Fl p , Fl -provider Ar name
+Select the provider for this run.
+.It Fl m , Fl -model Ar id
+Select the model for this run, overriding
+.Ev AGENTD_MODEL .
+When no model is configured or the value is
+.Cm auto ,
+infer one from the provider's
+.Pa /models
+listing.
+.It Fl e , Fl -effort Ar level
+Select reasoning effort for this run.
+.It Fl v , Fl -verbose
+Show the diagnostics that are not part of the assistant's response on standard
+error, and include the file contents returned by a
+.Cm read
+tool call; by default those contents are omitted and only the
+.Cm [read] Ar path
+annotation is shown.
+.It Fl h , Fl -help
+Show command help.
+.It Fl -version
+Show the version.
+.El
+.Sh RUNS, QUEUEING, AND RE-ATTACHMENT
+A prompt becomes a run owned by the daemon, identified by a run id.
+The run continues in the daemon even if the client disconnects, and its events
+and final result are kept in a daemon-side journal so the client can attach,
+detach, and re-attach without losing output.
+.Pp
+Runs for the same working directory execute one at a time in submission order.
+A prompt submitted while another run is active for that directory waits in the
+queue and reports its position on standard error.
+Unless
+.Fl -resume
+is explicitly given, a queued prompt inherits the session of the nearest
+predecessor that produced one, so overlapping prompts share a conversation.
+Cancelling a queued run removes it from the queue without executing it.
+The daemon never formats output for the user; every rendered byte is produced
+by the client.
+.Pp
+Sending
+.Dv SIGINT
+or
+.Dv SIGTERM
+to
+.Nm
+cancels the run instead of discarding it: completed work is saved and the
+session stays resumable.
+The exit status is 130 for a cancelled run.
+If the connection to the daemon is lost before the run finishes,
+.Nm
+reconnects and re-attaches automatically; with
+.Fl -verbose ,
+the re-attach hint on standard error shows the explicit command.
+.Pp
+In
+.Fl -json
+mode, the closing result record includes the
+.Sy run_id ,
+so a finished or detached run can be revisited with
+.Cm agentctl attach Ar id ;
+attaching replays the run's journal from the beginning.
+.Sh OUTPUT ANNOTATIONS
+A line that reports something other than model text starts with an annotation:
+one bracketed lowercase label naming the kind of record, followed by a one-line
+summary.
+A tool call is labelled with the tool's name and a finished run with its
+outcome, the same names the records use in the
+.Fl -json
+stream and in the session files described in
+.Xr agentd 1 ;
+every other kind is one word.
+Multi-line detail, such as tool results and a background task's output, follows
+its annotation on tab-indented rows, so output is never mistaken for another
+annotation.
+.Bl -tag -width "[wait] id"
+.It Cm [bash] Ar command
+A
+.Cm bash
+tool call, with the command it runs.
+.It Cm [read] Ar path , Cm [write] Ar path , Cm [edit] Ar path
+A file tool call, with the path it addresses.
+The contents a
+.Cm read
+returns are shown only with
+.Fl -verbose .
+.It Cm [wait] Ar id
+A
+.Cm wait
+tool call, with the id or name of the background task.
+.It Cm [task] Ar name Ns Cm \&: Ar status
+A background task finished, with its exit status; the rest of its output is on
+the tab-indented rows that follow.
+.It Cm [compacted]
+A compaction seed replaced the older context.
+.It Cm [interrupted]
+The run was cancelled; completed work is kept and the session stays resumable.
+.It Cm [max_turns]
+The run stopped after the configured provider round-trip limit.
+.It Cm [exit Ar n ]
+A command run by
+.Cm bash
+exited with status
+.Ar n .
+.It Cm [signal Ar name ]
+A command run by
+.Cm bash
+was killed by a signal, named as in
+.Xr signal 7
+.Pq Cm TERM , Cm KILL , No and so on .
+A signal outside the standard set keeps its number.
+.El
+.Pp
+The run outcomes
+.Cm [interrupted]
+and
+.Cm [max_turns]
+and the error message of a failed run are written to standard error.
+Queue notices
+.Pq Ql agent-do: queued
+and retry notices
+.Pq Ql retrying
+are written to standard error as they happen; in a record stream they are also
+records of their own.
+The provider banner, usage statistics, and the resume and re-attach hints are
+written to standard error only when
+.Fl -verbose
+is given.
+.Sh PROJECT CONTEXT
+The model receives the base system prompt
+.Pq plus configured additions ,
+an Environment section
+.Pq working directory, home, OS, shell, local time as HH:MM, model, Git root, available command-line tools ,
+discovered
+.Pa AGENTS.md
+instructions and skill descriptions, and the tools.
+.Pp
+.Pa AGENTS.md
+loads from
+.Pa ~/.config/agentd/AGENTS.md
+first, then from the Git repository root down to the current directory
+.Pq outside Git, only Pa ./AGENTS.md .
+Skills are discovered at
+.Pa <dir>/.agents/skills/<name>/SKILL.md
+from the current directory up to the repository root, then
+.Pa ~/.config/agentd/skills/ ,
+then
+.Pa ~/.agents/skills/ ;
+nearer directories shadow wider ones, and only the YAML
+.Cm name
+and
+.Cm description
+front matter fields are shown to the model.
+.Ev AGENTD_NO_AGENTS_MD , Ev AGENTD_NO_SKILLS ,
+and
+.Ev AGENTD_NO_ENV
+switch the sections off.
+.Sh TOOLS AND BACKGROUND TASKS
+The model can call
+.Cm read , edit , write , bash ,
+and
+.Cm wait .
+File tools resolve relative paths against the session directory; when another
+daemon owns the target path, the serving daemon forwards the call to that
+daemon.
+.Cm write
+and
+.Cm edit
+report the change as a unified diff produced by
+.Xr diff 1 ;
+without it the summary line is returned without hunks, and the edit still
+happens.
+.Pp
+.Cm bash
+runs commands in the session directory with combined standard output and
+error.
+A command that outlives its timeout detaches into a background task rather
+than being killed; use
+.Cm wait
+to collect its output or kill it.
+Background tasks started in a session are bound to that session.
+.Pp
+There are no permission prompts:
+.Xr agentd 1
+is not a security boundary.
+Use the sandbox described in the SANDBOX section of
+.Xr agentd 1
+as a guardrail,
+.Ev AGENTD_MAX_TURNS
+to bound unattended runs, and a container or virtual machine for untrusted
+input.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME , Ev XDG_RUNTIME_DIR
+Locate configuration, sessions, and the daemon registry and sockets.
+.It Ev AGENTD_BIN
+Path to the
+.Nm agentd
+binary used when starting a daemon.
+.It Ev AGENTD_ Ns Ar SETTING
+Configuration variables such as
+.Ev AGENTD_PROVIDER ,
+.Ev AGENTD_MODEL ,
+.Ev AGENTD_EFFORT ,
+and
+.Ev AGENTD_SANDBOX ;
+see the configuration documentation in
+.Xr agentd 1
+for the full list.
+.It Ev OPENAI_API_KEY , Ev ANTHROPIC_API_KEY , Ev OPENROUTER_API_KEY , Ev OPENCODE_API_KEY , Ev DEEPSEEK_API_KEY
+Export the key for your provider before the daemon starts.
+Both OpenCode providers use
+.Ev OPENCODE_API_KEY .
+Custom compatible endpoints use
+.Ev AGENTD_API_KEY
+by default.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.config/agentd/config.sh
+Optional shell configuration sourced by
+.Nm agentd .
+.It Pa ~/.local/state/agentd/sessions/
+Recorded sessions as JSONL, grouped by encoded working directory.
+.It Pa $XDG_RUNTIME_DIR/agentd/
+Daemon registry entries and Unix sockets.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 when a run completes
+.Pq outcome Dq complete ,
+130 when a run is interrupted or cancelled, and 1 on any other error or
+incomplete outcome.
+It exits 2 on command-line usage errors.
+.Sh EXAMPLES
+Run a one-shot prompt:
+.Bd -literal -offset indent
+agent-do "fix the failing test"
+.Ed
+.Pp
+Review piped changes:
+.Bd -literal -offset indent
+git diff | agent-do "review these changes"
+.Ed
+.Pp
+Continue the newest session, then update its recorded selection explicitly:
+.Bd -literal -offset indent
+agent-do --resume=latest "then update the changelog"
+agent-do --resume=SESSION_ID "use this exact session"
+.Ed
+.Pp
+Start a run, detach, and follow it later from another shell:
+.Bd -literal -offset indent
+agent-do --json "update the documentation"
+agentctl runs          # find the run id
+agentctl attach run-id
+.Ed
+.Pp
+Extract fields from the JSONL stream with
+.Xr jq 1 :
+.Bd -literal -offset indent
+agent-do --json "summarize this" |
+    jq -r 'select(.type == "result") | .text' > summary.txt
+
+printf "explain x" | agent-do --json |
+    jq -r 'select(.type == "result") | .session_id'
+.Ed
+.Pp
+Write
+.Sq --
+before a prompt that begins with a dash:
+.Bd -literal -offset indent
+agent-do -- "-x is broken"
+.Ed
+.Sh SEE ALSO
+.Xr agent-shell 1 ,
+.Xr agent-todo 1 ,
+.Xr agentctl 1 ,
+.Xr agentd 1
+.Pp
+The
+.Pa etc/mail/ ,
+.Pa etc/tui/ ,
+.Pa etc/web/ ,
+and
+.Pa etc/irc/
+directories shipped with the source drive
+.Nm Fl -json
+and
+.Fl -resume .
+.Pa docs/philosophy.md
+describes the design choices behind
+.Nm agentd .

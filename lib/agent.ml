@@ -86,7 +86,7 @@ let load_existing ~cwd ~resume_id ~continue_session =
       | Some loaded -> Ok (Some loaded)
       | None ->
           Error
-            "no session to continue for this directory; run 'agentctl do' to start a new one")
+            "no session to continue for this directory; run 'agent-do' to start a new one")
   | None, false -> Ok None
 
 type resolution = {

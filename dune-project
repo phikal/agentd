@@ -6,7 +6,7 @@
  (name agentd)
  (synopsis "line-oriented multi-agent coding assistant")
  (description
-  "A minimalist line-oriented coding assistant split into a per-directory daemon (agentd) and a command-line client (agentctl).")
+  "A minimalist line-oriented coding assistant with a per-directory daemon (agentd), dedicated prompt clients (agent-do, agent-shell, agent-todo), and an administration client (agentctl).")
  (license AGPL-3.0-or-later)
  (depends
   ocaml

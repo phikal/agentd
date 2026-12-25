@@ -1,7 +1,7 @@
 # Philosophy
 
-agentd is a minimalist coding agent: a line-oriented CLI client and a per-directory daemon,
-written in memory-safe OCaml 5 with a small dependency set.
+agentd is a minimalist coding agent: small line-oriented CLI clients and a per-directory
+daemon, written in memory-safe OCaml 5 with a small dependency set.
 
 ## General approach
 
@@ -10,8 +10,9 @@ written in memory-safe OCaml 5 with a small dependency set.
 - **Extensibility comes from substrates already present:** config blocks, plain-text `AGENTS.md`
   and skills, text files, and subprocesses. There is no plugin runtime or embedded scripting
   language.
-- **Compose as Unix tools.** One-shot mode (`agentctl do`) with clean stdout and resumable
-  sessions is the extension point. `agentctl --json` streams records for orchestrators.
+- **Compose as Unix tools.** One-shot mode (`agent-do`) with clean stdout and resumable
+  sessions is the extension point. `agent-do --json` streams records for orchestrators,
+  while `agentctl` remains a separate administration tool.
 - **Tell the model rather than building machinery around it.** A convention in `AGENTS.md` or a
   skill usually replaces a feature.
 
@@ -26,8 +27,8 @@ A capability the model needs is a CLI tool with a README; a skill tells it when 
 There is no in-process plugin ABI and no marketplace. A capability the model needs is a CLI tool
 with a README and a skill that says when to reach for one, and everything a host program needs is
 already observable from outside the daemon through JSONL sessions, `--json`, transcripts, and
-traces. Front ends (see `etc/mail/`, `etc/tui/`, and `etc/web/`) drive `agentctl` rather than
-being loaded into it.
+traces. Front ends (see `etc/mail/`, `etc/tui/`, and `etc/web/`) drive `agent-do` for prompts
+and `agentctl` for administration rather than being loaded into the daemon.
 
 ### No permission prompts
 
