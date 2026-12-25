@@ -119,6 +119,22 @@ let test_paths () =
       check bool "subpath of itself" true (Paths.is_subpath ~root:"/a/b" "/a/b");
       check bool "sibling prefix is not a subpath" false (Paths.is_subpath ~root:"/a/b" "/a/bc");
       check bool "trailing slash on root" true (Paths.is_subpath ~root:"/a/b/" "/a/b/c");
+      check bool "editor lock is recognized by name" true
+        (Paths.editor_lock "/work/.#notes.txt");
+      check bool "editor autosave is recognized by name" true
+        (Paths.editor_lock "/work/#notes.txt#");
+      check bool "editor backup is recognized by name" true
+        (Paths.editor_lock "/work/notes.txt~");
+      check bool "Vim swap is recognized by name" true
+        (Paths.editor_lock "/work/.notes.txt.swp");
+      check bool "Vim collision swap is recognized by name" true
+        (Paths.editor_lock "/work/.notes.txt.swo");
+      check bool "last Vim collision swap is recognized by name" true
+        (Paths.editor_lock "/work/.notes.txt.saa");
+      check bool "ordinary Vim suffix is not a swap" false
+        (Paths.editor_lock "/work/.notes.txt.szz");
+      check bool "ordinary path is not an editor lock" false
+        (Paths.editor_lock "/work/notes.txt");
       check bool "expand_home lone tilde" true (Paths.expand_home "~" = "/home/me");
       check string "display shortens home" "~/x" (Paths.display_path "/home/me/x");
       check string "display home itself" "~" (Paths.display_path "/home/me");
@@ -139,6 +155,33 @@ let test_paths () =
           let path = Filename.concat dir "file.txt" in
           Paths.write_file path "one\ntwo";
           check (option string) "read_file_opt" (Some "one\ntwo") (Paths.read_file_opt path);
+          let lock = Filename.concat dir (".#" ^ Filename.basename path) in
+          Unix.symlink "missing-editor-target" lock;
+          check bool "dangling editor lock is detected" true (Paths.editor_lock path);
+          Unix.unlink lock;
+          check bool "ordinary file has no editor lock" false (Paths.editor_lock path);
+          let swap = Filename.concat dir ("." ^ Filename.basename path ^ ".swp") in
+          Paths.write_file swap "swap";
+          check bool "Vim swap sibling is detected" true (Paths.editor_lock path);
+          Unix.unlink swap;
+          let collision = Filename.concat dir ("." ^ Filename.basename path ^ ".swo") in
+          Unix.symlink "missing-editor-target" collision;
+          check bool "dangling Vim collision swap is detected" true (Paths.editor_lock path);
+          Unix.unlink collision;
+          let hidden_swap =
+            Filename.concat dir (".." ^ Filename.basename path ^ ".swp")
+          in
+          Paths.write_file hidden_swap "swap";
+          check bool "Vim hidden-file swap sibling is detected" true
+            (Paths.editor_lock (Filename.concat dir ".file.txt"));
+          Unix.unlink hidden_swap;
+          Paths.write_file (path ^ "~") "backup";
+          check bool "Emacs backup sibling is detected" true (Paths.editor_lock path);
+          Unix.unlink (path ^ "~");
+          Paths.write_file (path ^ ".~1~") "versioned backup";
+          check bool "versioned Emacs backup sibling is detected" true
+            (Paths.editor_lock path);
+          Unix.unlink (path ^ ".~1~");
           check (option string) "missing file reads as none" None
             (Paths.read_file_opt (path ^ ".missing"));
           Paths.write_file_atomic path "atomic\n";
@@ -938,7 +981,26 @@ let test_tools () =
            (Tools.run confined ~name:"write" ~args:{|{"path":"/elsewhere/x","content":""}|}));
       let remote_ctx = { ctx with remote = (fun ~path:_ ~tool:_ ~args:_ -> Some "forwarded output") } in
       check string "remote forwarding shortcut" "forwarded output"
-        (Tools.run remote_ctx ~name:"read" ~args:{|{"path":"/elsewhere/x"}|}))
+        (Tools.run remote_ctx ~name:"read" ~args:{|{"path":"/elsewhere/x"}|});
+      let forwarded = ref 0 in
+      let guarded_ctx =
+        { ctx with
+          remote =
+            (fun ~path:_ ~tool:_ ~args:_ ->
+              incr forwarded;
+              Some "forwarded output") }
+      in
+      let lock = Filename.concat dir ".#locked.txt" in
+      Unix.symlink "missing-editor-target" lock;
+      check bool "write refuses an editor lock before forwarding" true
+        (contains_substring ~sub:"editor lock or swap file"
+           (Tools.run guarded_ctx ~name:"write"
+              ~args:{|{"path":"locked.txt","content":"new"}|}));
+      check bool "edit refuses an editor lock before forwarding" true
+        (contains_substring ~sub:"editor lock or swap file"
+           (Tools.run guarded_ctx ~name:"edit"
+              ~args:{|{"path":"locked.txt","old_string":"old","new_string":"new"}|}));
+      check int "editor locks are not forwarded" 0 !forwarded)
 
 let test_runs () =
   Eio_main.run @@ fun env ->

@@ -244,6 +244,15 @@ let sandbox_write_denied ctx action path =
          (display_tool_path ctx path)
          (display_tool_path ctx (Paths.canonical ctx.cwd)))
 
+let write_denied ctx action path =
+  match sandbox_write_denied ctx action path with
+  | Some denied -> Some denied
+  | None when Paths.editor_lock path ->
+      Some
+        (Printf.sprintf "%s: %s: write denied: editor lock or swap file" action
+           (display_tool_path ctx path))
+  | None -> None
+
 let write_tool ctx args =
   match parse_args args with
   | Error e -> e
@@ -253,7 +262,7 @@ let write_tool ctx args =
       | Ok raw_path, Ok content -> (
           let path = Paths.resolve ~cwd:ctx.cwd raw_path in
           (* Check before forwarding: the owning daemon only confines writes to its own root. *)
-          match sandbox_write_denied ctx "write" path with
+          match write_denied ctx "write" path with
           | Some denied -> denied
           | None -> (
               match ctx.remote ~path ~tool:"write" ~args with
@@ -403,7 +412,7 @@ let edit_tool ctx args =
       | Ok raw_path, Ok edits -> (
           let path = Paths.resolve ~cwd:ctx.cwd raw_path in
           (* Check before forwarding: the owning daemon only confines writes to its own root. *)
-          match sandbox_write_denied ctx "edit" path with
+          match write_denied ctx "edit" path with
           | Some denied -> denied
           | None -> (
               match ctx.remote ~path ~tool:"edit" ~args with

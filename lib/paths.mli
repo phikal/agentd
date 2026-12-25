@@ -26,6 +26,10 @@ val canonical : string -> string
 val normalize : string -> string
 
 val is_subpath : root:string -> string -> bool
+
+(* Whether a path is an Emacs/Vim lock, autosave, backup, or swap file. *)
+val editor_lock : string -> bool
+
 val expand_home : string -> string
 
 (* Resolve a user-supplied path against a working directory. *)
