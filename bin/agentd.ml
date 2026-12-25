@@ -4,8 +4,11 @@ open Agentd_lib
 open Cmdliner
 
 let root_term =
-  let doc = "Directory this daemon owns, including subdirectories without their own daemon." in
-  Arg.(value & opt string "" & info [ "root" ] ~docv:"DIR" ~doc)
+  let doc =
+    "Directory this daemon owns, including subdirectories without their own daemon. \
+     Defaults to the current working directory."
+  in
+  Arg.(value & pos 0 string "" & info [] ~docv:"DIRECTORY" ~doc)
 
 let run root =
   let root = if root = "" then Sys.getcwd () else root in

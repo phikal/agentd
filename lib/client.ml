@@ -31,7 +31,7 @@ let spawn_daemon ~(env : Eio_unix.Stdenv.base) ~root =
     | None -> ""
   in
   let cmd =
-    Printf.sprintf "%s%s --root %s </dev/null >/dev/null 2>&1 &"
+    Printf.sprintf "%s%s %s </dev/null >/dev/null 2>&1 &"
       detach (shell_quote exe) (shell_quote root)
   in
   try Eio.Process.run (Eio.Stdenv.process_mgr env) [ "/bin/sh"; "-c"; cmd ]

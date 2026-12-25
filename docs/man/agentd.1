@@ -6,12 +6,15 @@
 .Nd per-directory daemon for the agentd coding assistant
 .Sh SYNOPSIS
 .Nm
-.Op Fl -root Ar directory
+.Op Ar directory
 .Sh DESCRIPTION
 .Nm
 is the server behind
 .Xr agentctl 1 .
-It owns one directory tree and keeps that tree's sessions, provider streams,
+It owns the directory tree named by its
+.Ar directory
+argument (the current working directory by default), including subdirectories
+without their own daemon, and keeps that tree's sessions, provider streams,
 tool executions, background tasks, and queued prompt runs alive across client
 invocations and connections.
 Clients talk to the closest daemon over a Unix domain socket using
@@ -44,13 +47,6 @@ It exits cleanly on
 or
 .Dv SIGTERM
 after removing its registry entry.
-.Sh OPTIONS
-.Bl -tag -width Ds
-.It Fl -root Ar directory
-Directory tree this daemon owns, including subdirectories without their own
-daemon.
-Defaults to the current working directory.
-.El
 .Sh INSTALLATION
 .Nm
 and
