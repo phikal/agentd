@@ -21,23 +21,36 @@ let find_agentd_binary () =
       | Some path -> path
       | None -> Option.value (Paths.which "agentd") ~default:"agentd")
 
-let spawn_daemon ~(env : Eio_unix.Stdenv.base) ~root =
+let spawn_daemon ~(env : Eio_unix.Stdenv.base) ~root : (unit, string) result =
   let exe = find_agentd_binary () in
-  (* Start the daemon in its own session and process group so terminal signals sent to the
-     client (Ctrl-C's SIGINT, SIGHUP) do not stop it while a run is in flight. *)
-  let detach =
-    match Paths.which "setsid" with
-    | Some setsid -> shell_quote setsid ^ " "
-    | None -> ""
-  in
-  let cmd =
-    Printf.sprintf "%s%s %s </dev/null >/dev/null 2>&1 &"
-      detach (shell_quote exe) (shell_quote root)
-  in
-  try Eio.Process.run (Eio.Stdenv.process_mgr env) [ "/bin/sh"; "-c"; cmd ]
-  with _ -> ()
+  if not (Sys.file_exists exe) then
+    Error (Printf.sprintf "agentd executable not found: %s" exe)
+  else
+    (* Start the daemon in its own session and process group so terminal signals sent to the
+       client (Ctrl-C's SIGINT, SIGHUP) do not stop it while a run is in flight. *)
+    let detach =
+      match Paths.which "setsid" with
+      | Some setsid -> shell_quote setsid ^ " "
+      | None -> ""
+    in
+    let cmd =
+      Printf.sprintf "%s%s %s </dev/null >/dev/null 2>&1 &"
+        detach (shell_quote exe) (shell_quote root)
+    in
+    try
+      ignore (Eio.Process.run (Eio.Stdenv.process_mgr env) [ "/bin/sh"; "-c"; cmd ]);
+      Ok ()
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (Printf.sprintf "cannot start %s: %s" exe (Printexc.to_string exn))
 
-let call conn ~method_name ~params : (Jsonu.t, string) result =
+(* How long a request that is expected to answer promptly may take. Streaming requests are not
+   bounded this way: a model turn can legitimately stay silent for minutes while it reasons or
+   runs a tool, so only the handshake and the short control methods carry a limit. *)
+let call_timeout = 30.0
+
+let call ~(env : Eio_unix.Stdenv.base) ?(timeout = call_timeout) conn ~method_name ~params :
+    (Jsonu.t, string) result =
   let id = next_id () in
   Protocol.send conn (Protocol.request ~id ~method_name ~params ());
   let rec loop () =
@@ -55,17 +68,22 @@ let call conn ~method_name ~params : (Jsonu.t, string) result =
                   Error (Option.value (Jsonu.get_string "error" msg) ~default:"request failed")
               | None -> loop ()))
   in
-  loop ()
+  try Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) timeout loop with
+  | Eio.Time.Timeout ->
+      Error (Printf.sprintf "agentd did not answer within %.0fs" timeout)
 
-(* Ask the connected daemon which protocol generation it speaks. A daemon built before the field
-   existed answers [hello] without one, and one built before this method answers "unknown
-   method"; both read as 0. [None] means the handshake itself failed, which says nothing about
-   the daemon's generation. *)
-let daemon_protocol conn =
-  match call conn ~method_name:"hello" ~params:(Jsonu.obj []) with
-  | Ok result -> Some (Option.value (Jsonu.get_int "protocol" result) ~default:0)
-  | Error message when String.starts_with ~prefix:"unknown method" message -> Some 0
-  | Error _ -> None
+(* What the handshake says about the daemon on the other end of [conn]. A daemon that answers
+   [hello] without a [protocol] field, or one built before the method existed ("unknown method"),
+   speaks generation 0. [Unresponsive] means the request timed out, which is a wedged daemon
+   rather than a disconnected one; [Lost] means the connection failed. *)
+type probe = Protocol of int | Unresponsive | Lost
+
+let daemon_protocol ~(env : Eio_unix.Stdenv.base) conn =
+  match call ~env ~timeout:5.0 conn ~method_name:"hello" ~params:(Jsonu.obj []) with
+  | Ok result -> Protocol (Option.value (Jsonu.get_int "protocol" result) ~default:0)
+  | Error message when String.starts_with ~prefix:"unknown method" message -> Protocol 0
+  | Error message when String.starts_with ~prefix:"agentd did not answer" message -> Unresponsive
+  | Error _ -> Lost
 
 (* Send one method over a daemon's socket; returns [true] on a successful reply. *)
 let call_daemon ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) ~method_name =
@@ -75,7 +93,7 @@ let call_daemon ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) ~method
     Protocol.with_connection
       (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t)
       (fun conn ->
-        match call conn ~method_name ~params:(Jsonu.obj []) with
+        match call ~env ~timeout:5.0 conn ~method_name ~params:(Jsonu.obj []) with
         | Ok _ -> true
         | Error _ -> false)
   with Eio.Io _ | Unix.Unix_error _ | End_of_file -> false
@@ -136,8 +154,10 @@ let kill_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
    a daemon that has never heard of the methods it needs. Such a daemon is detected by the
    protocol generation it reports from [hello]: when it is older it is stopped and a daemon from
    this binary takes over its root, and when it is newer the client reports that it is the one
-   out of date. *)
-let with_daemon ?(new_daemon = false) ~(env : Eio_unix.Stdenv.base) ~cwd
+   out of date.
+
+   [attempts] bounds the wait for a daemon to appear or answer, in 50ms steps. *)
+let with_daemon ?(new_daemon = false) ?(attempts = 80) ~(env : Eio_unix.Stdenv.base) ~cwd
     (f : Protocol.conn -> Registry.daemon -> 'a) : ('a, string) result =
   let cwd = Paths.canonical cwd in
   let root = if new_daemon then cwd else match Prompt.git_root cwd with Some root -> root | None -> cwd in
@@ -146,8 +166,11 @@ let with_daemon ?(new_daemon = false) ~(env : Eio_unix.Stdenv.base) ~cwd
   (* [owner] is the daemon to talk to: the closest owner of [cwd], or the daemon rooted at [cwd]
      itself when a sub-agent was requested. *)
   let owner () = if new_daemon then Registry.find_by_root root else Registry.owner_of cwd in
+  let spawn_error = ref None in
   let spawn () =
-    spawn_daemon ~env ~root;
+    (match spawn_daemon ~env ~root with
+    | Ok () -> spawn_error := None
+    | Error message -> spawn_error := Some message);
     let rec wait_ready n =
       if n <= 0 then ()
       else
@@ -159,9 +182,13 @@ let with_daemon ?(new_daemon = false) ~(env : Eio_unix.Stdenv.base) ~cwd
     in
     wait_ready 80
   in
+  let failure default = match !spawn_error with Some message -> Error message | None -> Error default in
+  (* A daemon that is alive but silent is given a couple of chances before the client reports it
+     instead of hanging on requests that will never be answered. *)
+  let unresponsive_budget = 2 in
   (* [replaced] bounds the recovery to one restart, so a daemon that is still out of date after
      being respawned reports its protocol instead of looping. *)
-  let rec try_connect attempts spawned replaced =
+  let rec try_connect attempts spawned replaced stuck =
     match owner () with
     | Some daemon -> (
         match
@@ -172,10 +199,11 @@ let with_daemon ?(new_daemon = false) ~(env : Eio_unix.Stdenv.base) ~cwd
               Protocol.with_connection
                 (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t)
                 (fun conn ->
-                  match daemon_protocol conn with
-                  | None -> `Lost
-                  | Some protocol when protocol = Protocol.version -> `Current (f conn daemon)
-                  | Some protocol -> `Other (daemon, protocol)))
+                  match daemon_protocol ~env conn with
+                  | Protocol protocol when protocol = Protocol.version -> `Current (f conn daemon)
+                  | Protocol protocol -> `Other (daemon, protocol)
+                  | Unresponsive -> `Unresponsive daemon
+                  | Lost -> `Lost))
           with Eio.Io _ | Unix.Unix_error _ | End_of_file -> Error ()
         with
         | Ok (`Current result) -> Ok result
@@ -202,26 +230,36 @@ let with_daemon ?(new_daemon = false) ~(env : Eio_unix.Stdenv.base) ~cwd
                        stale.Registry.root stale.pid protocol stale.Registry.root)
               | _ ->
                   spawn ();
-                  try_connect (attempts - 1) true true
+                  try_connect (attempts - 1) true true stuck
+            end
+        | Ok (`Unresponsive stuck_daemon) ->
+            if stuck >= unresponsive_budget then
+              Error
+                (Printf.sprintf
+                   "the agentd owning %s (pid %d) is not answering; stop it with: agentctl kill %s"
+                   stuck_daemon.Registry.root stuck_daemon.pid stuck_daemon.Registry.root)
+            else begin
+              Eio.Time.sleep clock 0.2;
+              try_connect (attempts - 1) spawned replaced (stuck + 1)
             end
         | Error () | Ok `Lost ->
-            if attempts <= 0 then Error "cannot connect to agentd"
+            if attempts <= 0 then failure (Printf.sprintf "cannot connect to agentd for %s" root)
             else begin
               Eio.Time.sleep clock 0.05;
-              try_connect (attempts - 1) spawned replaced
+              try_connect (attempts - 1) spawned replaced stuck
             end)
     | None ->
-        if attempts <= 0 then Error "no agentd running for this directory"
+        if attempts <= 0 then failure (Printf.sprintf "no agentd running for %s" root)
         else if not spawned then begin
           spawn ();
-          try_connect (attempts - 1) true replaced
+          try_connect (attempts - 1) true replaced stuck
         end
         else begin
           Eio.Time.sleep clock 0.05;
-          try_connect (attempts - 1) spawned replaced
+          try_connect (attempts - 1) spawned replaced stuck
         end
   in
-  try_connect 80 false false
+  try_connect attempts false false 0
 
 (* Outcome of a streaming request. [Disconnected] means the connection went away before the
    final response; callers use it to re-attach instead of failing the run. *)
