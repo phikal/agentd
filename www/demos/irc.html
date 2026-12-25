@@ -15,6 +15,9 @@
 <nav>
 <a href="../index.html">agentd</a> |
 <a href="index.html">demos</a>: <strong>IRC front end</strong> |
+<a href="../man/agent-do.1.html">agent-do(1)</a> |
+<a href="../man/agent-shell.1.html">agent-shell(1)</a> |
+<a href="../man/agent-todo.1.html">agent-todo(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -69,9 +72,9 @@ client and join a channel, for example in irssi:
 <code>/connect 127.0.0.1 6667</code> and <code>/join #room</code>. Provider credentials and
 selection are agentd's usual configuration: <code>AGENTD_PROVIDER</code>,
 <code>AGENTD_MODEL</code>, the provider credential variables, and
-<code>$XDG_CONFIG_HOME/agentd/config.sh</code> are inherited by each <code>agentctl</code>
+<code>$XDG_CONFIG_HOME/agentd/config.sh</code> are inherited by each <code>agent-do</code>
 run. Nothing in the core is IRC-aware: the server drives
-<code>agentctl do --json</code> and <code>--resume</code>.
+<code>agent-do --json</code> and <code>--resume</code>.
 </p>
 
 <h2>Configuration</h2>
@@ -88,8 +91,8 @@ table are in
     accepts everyone and logs a warning.</li>
 <li><code>AGENTD_IRC_DIR</code> -- root for the per-channel workspaces,
     <code>~/agentd-irc</code> by default.</li>
-<li><code>AGENTD_IRC_AGENTCTL</code> -- the client executable to run (default
-    <code>agentctl</code>).</li>
+<li><code>AGENTD_IRC_AGENT_DO</code> -- the client executable to run (default
+    <code>agent-do</code>).</li>
 <li><code>AGENTD_IRC_TIMEOUT</code> -- seconds allowed for one agent run (default
     <code>120</code>).</li>
 <li><code>AGENTD_IRC_STATE_FILE</code> -- channel-to-session mappings, in
@@ -111,7 +114,7 @@ sandbox setting still applies when <code>bwrap</code> is available; set
 
 <p>
 <code>python3 etc/irc/test_irc.py</code> runs the server against the real
-<code>agentctl</code> and the scripted mock provider with an isolated XDG environment and
+<code>agent-do</code> and the scripted mock provider with an isolated XDG environment and
 checks channel and private-message routing, separate sessions, resume behavior, sender
 filtering, automatic channel sessions, and basic IRC client commands. It prints:
 </p>

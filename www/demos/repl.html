@@ -16,6 +16,9 @@
 <nav>
 <a href="../">agentd</a> |
 <a href=".">demos</a>: <strong>the REPL</strong> |
+<a href="../man/agent-do.1.html">agent-do(1)</a> |
+<a href="../man/agent-shell.1.html">agent-shell(1)</a> |
+<a href="../man/agent-todo.1.html">agent-todo(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -27,7 +30,7 @@
 <main>
 
 <p>
-<code>agentctl</code> with no arguments reads complete lines with a plain <code>&gt;</code> prompt
+<code>agent-shell</code> with no arguments reads complete lines with a plain <code>&gt;</code> prompt
 and never enters raw mode. Two prompts were asked here: the first made the model write
 <code>hello.py</code> and run it, a <code>!python3 hello.py</code> shell escape ran the file
 directly, and the second was a follow-up in the same conversation before Ctrl-D ended the
@@ -35,7 +38,7 @@ session.
 </p>
 
 <pre>
-$ agentctl --provider mock
+$ agent-shell --provider mock
 &gt; <kbd>write and run a hello world script</kbd>
 [write] hello.py
 	created hello.py (1 line, 22 bytes)
@@ -85,7 +88,7 @@ forced. <code>ui.color</code> (<code>AGENTD_UI_COLOR</code>) and
 There are no slash commands: a line is either a prompt or a <code>!</code>/<code>!!</code>
 shell escape, and Ctrl-D ends the session. At the prompt, Ctrl-C redraws the prompt; during a
 run it cancels the run while keeping the session open and resumable. The selection for the
-session is fixed by the options <code>agentctl</code> was started with
+session is fixed by the options <code>agent-shell</code> was started with
 (<code>--provider</code>, <code>--model</code>, <code>--effort</code>, <code>--resume</code>)
 and resumed sessions, and no slash commands change it.
 </p>

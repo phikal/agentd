@@ -16,6 +16,9 @@
 <nav>
 <a href="../index.html">agentd</a> |
 <a href="index.html">demos</a>: <strong>web front end</strong> |
+<a href="../man/agent-do.1.html">agent-do(1)</a> |
+<a href="../man/agent-shell.1.html">agent-shell(1)</a> |
+<a href="../man/agent-todo.1.html">agent-todo(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -28,7 +31,7 @@
 
 <p>
 <code>etc/web/agentd-web</code> is a small local web interface built on the same
-<code>agentctl do --json</code> records as the <a href="tui.html">terminal front end</a>. It
+<code>agent-do --json</code> records as the <a href="tui.html">terminal front end</a>. It
 serves one conversation for the directory it was started in: the transcript, an input box, an
 interrupt button, and a prompt queue that the browser polls for and updates as runs progress.
 Nothing in the core is web-aware.
@@ -42,7 +45,7 @@ line from the page header:
 </p>
 
 <pre><samp>&gt; <kbd>write and run a hello world script</kbd>
-agentctl: mock | mock
+agent-do: mock | mock
 [write] hello.py
   created hello.py (1 line, 22 bytes)
 
@@ -52,7 +55,7 @@ what does hello.py print?                 [drop]
 mock | mock | working | queued 1</samp></pre>
 
 <pre><samp>&gt; <kbd>write and run a hello world script</kbd>
-agentctl: mock | mock
+agent-do: mock | mock
 [write] hello.py
   created hello.py (1 line, 22 bytes)
 [bash] python3 hello.py
@@ -67,7 +70,7 @@ mock | mock | idle</samp></pre>
 The first screen shows the queue above the input box while the first run is in flight, with
 the second prompt waiting and the status line naming the queue depth. The second screen is
 the finished conversation: the queued prompt started with
-<code>agentctl do --json --resume <var>SESSION</var></code>, so the model still has
+<code>agent-do --json --resume <var>SESSION</var></code>, so the model still has
 <code>hello.py</code> and its own earlier answer in context.
 </p>
 
@@ -82,9 +85,9 @@ the finished conversation: the queued prompt started with
 <p>
 Run it in the directory the agent should work on, then open
 <a href="http://127.0.0.1:8000/">http://127.0.0.1:8000/</a>. <code>--port</code> selects
-another port, the listen address is always loopback, and <code>AGENTD_WEB_AGENTCTL</code>
-overrides the <code>agentctl</code> executable. Provider selection, credentials,
-<code>AGENTD_MOCK_SCRIPT</code>, and <code>config.sh</code> are read by <code>agentctl</code>
+another port, the listen address is always loopback, and <code>AGENTD_WEB_AGENT_DO</code>
+overrides the <code>agent-do</code> executable. Provider selection, credentials,
+<code>AGENTD_MOCK_SCRIPT</code>, and <code>config.sh</code> are read by <code>agent-do</code>
 as usual.
 </p>
 
@@ -96,7 +99,7 @@ as usual.
 <li><code>queued: what does hello.py print?</code> -- a prompt submitted while the first run
     was in flight. The <code>drop</code> button beside it removes it from the queue before it
     runs.</li>
-<li><code>Interrupt</code> -- sends <code>SIGINT</code> to the running <code>agentctl</code>,
+<li><code>Interrupt</code> -- sends <code>SIGINT</code> to the running <code>agent-do</code>,
     which cancels the run in the daemon and reports it as <code>[interrupted]</code>; a later
     prompt resumes the same session.</li>
 <li>the status line -- names the provider and model and reads <code>working</code> or
@@ -124,7 +127,7 @@ and it gives whoever can reach the port the agent's tools and permissions. It li
 <h2>The end-to-end test</h2>
 
 <p>
-<code>python3 etc/web/test_web.py</code> drives the real <code>agentctl</code> with the
+<code>python3 etc/web/test_web.py</code> drives the real <code>agent-do</code> with the
 scripted mock provider through the HTTP API and checks queueing, dropping a queued prompt,
 answers arriving in order, interruption, resuming after an interrupt, and the single shared
 session. It prints:

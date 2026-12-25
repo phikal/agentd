@@ -14,6 +14,9 @@
 <nav>
 <a href="../">agentd</a> |
 <strong>demos</strong> |
+<a href="../man/agent-do.1.html">agent-do(1)</a> |
+<a href="../man/agent-shell.1.html">agent-shell(1)</a> |
+<a href="../man/agent-todo.1.html">agent-todo(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -32,8 +35,8 @@ are shortened for reading; nothing else is edited.
 </p>
 
 <ul>
-<li><a href="one-shot.html">One-shot runs</a> -- <code>agentctl do</code>, the <code>--json</code>
-    record stream, continuing a session with <code>agentctl continue</code>, and the daemon
+<li><a href="one-shot.html">One-shot runs</a> -- <code>agent-do</code>, the <code>--json</code>
+    record stream, continuing a session with <code>agent-do --resume=latest</code>, and the daemon
     commands.</li>
 <li><a href="repl.html">The REPL</a> -- an interactive conversation with a tool call, the
     <code>[tool]</code> rendering, and a <code>!</code> shell escape.</li>
@@ -41,9 +44,9 @@ are shortened for reading; nothing else is edited.
     outlives its timeout, detaches into a task, and is collected later with
     <code>wait</code>.</li>
 <li><a href="mail.html">Mail front end</a> -- <code>etc/mail/agentd-mail</code>, which answers
-    mail through <code>agentctl do --json</code> and one session per mail thread.</li>
+    mail through <code>agent-do --json</code> and one session per mail thread.</li>
 <li><a href="tui.html">Terminal front end</a> -- <code>etc/tui/agentd-tui</code>, a curses
-    front end with a prompt queue built on <code>agentctl do --json</code> and
+    front end with a prompt queue built on <code>agent-do --json</code> and
     <code>--resume</code>.</li>
 <li><a href="web.html">Web front end</a> -- <code>etc/web/agentd-web</code>, a local browser
     page with the same prompt queue and an interrupt button, driven by the JSON record

@@ -16,6 +16,9 @@
 <nav>
 <a href="../index.html">agentd</a> |
 <a href="index.html">demos</a>: <strong>mail front end</strong> |
+<a href="../man/agent-do.1.html">agent-do(1)</a> |
+<a href="../man/agent-shell.1.html">agent-shell(1)</a> |
+<a href="../man/agent-todo.1.html">agent-todo(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -32,10 +35,10 @@ connects an agent to an ordinary email account. Mail sent to the agent's address
 prompt, the final answer is mailed back with <code>In-Reply-To</code> and <code>References</code>
 headers so an ordinary mail client shows the exchange as one thread, and each thread is one
 agentd session, so a reply continues the same conversation. Nothing in the core is
-email-aware: it drives <code>agentctl do --json</code> and <code>--resume</code>.
+email-aware: it drives <code>agent-do --json</code> and <code>--resume</code>.
 </p>
 
-<svg viewBox="0 0 780 165" width="780" height="165" role="img" aria-label="a mail client sends mail over SMTP to a mailbox; agentd-mail reads it over IMAP, runs agentctl do --json against agentd, which calls the provider, and mails the answer back over SMTP as a threaded reply.">
+<svg viewBox="0 0 780 165" width="780" height="165" role="img" aria-label="a mail client sends mail over SMTP to a mailbox; agentd-mail reads it over IMAP, runs agent-do --json against agentd, which calls the provider, and mails the answer back over SMTP as a threaded reply.">
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L8,4 L0,8 Z" fill="currentColor"/>
@@ -65,7 +68,7 @@ email-aware: it drives <code>agentctl do --json</code> and <code>--resume</code>
   <g fill="currentColor" text-anchor="middle" font-size="11">
     <text x="140" y="44">SMTP</text>
     <text x="270" y="44">IMAP</text>
-    <text x="465" y="44">agentctl do --json</text>
+    <text x="465" y="44">agent-do --json</text>
     <text x="505" y="137">Re: subject, In-Reply-To, References</text>
     <text x="390" y="114">SMTP</text>
   </g>
@@ -121,7 +124,7 @@ MIME-Version: 1.0
 
 agentd-mail: 1 unseen message(s) in INBOX
 agentd-mail: mail from bob@example.com in thread &lt;a@example.com&gt; (session new)
-agentd-mail: running: agentctl do --json --provider mock
+agentd-mail: running: agent-do --json --provider mock
 agentd-mail: replied to bob@example.com (new session 7b6e1553-347b-40a9-8659-77b7ea1076b5)
 </pre>
 
@@ -149,7 +152,7 @@ the earlier exchange, and the reply extends the <code>References</code> chain.</
 
 <p>
 <code>python3 etc/mail/test_mail.py</code> runs the poller against a fake IMAP and SMTP server
-with the real <code>agentctl</code> and the scripted mock provider, and checks threading,
+with the real <code>agent-do</code> and the scripted mock provider, and checks threading,
 session reuse, the filters, and <code>--dry-run</code>. It prints:
 </p>
 
