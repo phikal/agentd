@@ -374,7 +374,8 @@ let run_once ~on_interrupt ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~pr
   in
   let result, was_interrupted =
     Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
-        Client.follow_run ~env ~cwd ~run_id ~on_event ~first:(fun ~on_event ->
+        Client.follow_run ~auto_spawn:(not opts.todo) ~env ~cwd ~run_id ~on_event
+          ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
   flush_line ();
@@ -451,7 +452,8 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
       in
       let result, was_interrupted =
         Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
-            Client.follow_run ~env ~cwd ~run_id ~on_event ~first:(fun ~on_event ->
+            Client.follow_run ~auto_spawn:true ~env ~cwd ~run_id ~on_event
+              ~first:(fun ~on_event ->
                 Client.stream conn ~method_name:"attach" ~params ~on_event))
       in
       if mode = Plain then flush_line ();
@@ -489,7 +491,8 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
   let on_event, flush_line = stream_renderer ~style ~verbose () in
   let result, _ =
     Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
-        Client.follow_run ~env ~cwd ~run_id ~on_event ~first:(fun ~on_event ->
+        Client.follow_run ~auto_spawn:true ~env ~cwd ~run_id ~on_event
+          ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
   flush_line ();
@@ -873,9 +876,9 @@ let do_main opts rest =
         let session = ref resume_id in
         let run_prompt ?on_interrupt prompt =
           match
-            Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-                run_once
-                  ~on_interrupt:(Option.value on_interrupt ~default:(fun () -> ()))
+            Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:(not opts.todo) ~env ~cwd
+              (fun conn daemon ->
+                run_once ~on_interrupt:(Option.value on_interrupt ~default:(fun () -> ()))
                   ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt)
           with
           | Ok code -> code

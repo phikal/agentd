@@ -167,8 +167,10 @@ let kill_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
    this binary takes over its root, and when it is newer the client reports that it is the one
    out of date.
 
-   [attempts] bounds the wait for a daemon to appear or answer, in 50ms steps. *)
-let with_daemon ?(new_daemon = false) ?(attempts = 80) ~(env : Eio_unix.Stdenv.base) ~cwd
+   [attempts] bounds the wait for a daemon to appear or answer, in 50ms steps. When
+   [auto_spawn] is false, an absent daemon is an error and an older daemon is not replaced. *)
+let with_daemon ?(new_daemon = false) ?(auto_spawn = true) ?(attempts = 80)
+    ~(env : Eio_unix.Stdenv.base) ~cwd
     (f : Protocol.conn -> Registry.daemon -> 'a) : ('a, string) result =
   let cwd = Paths.canonical cwd in
   let root = if new_daemon then cwd else match Prompt.git_root cwd with Some root -> root | None -> cwd in
@@ -231,7 +233,7 @@ let with_daemon ?(new_daemon = false) ?(attempts = 80) ~(env : Eio_unix.Stdenv.b
                 (Printf.sprintf
                    "the agentd owning %s speaks protocol %d, this agentctl speaks %d; update agentctl"
                    stale.Registry.root protocol Protocol.version)
-            else if replaced || attempts <= 0 then
+            else if replaced || attempts <= 0 || not auto_spawn then
               Error
                 (Printf.sprintf
                    "the agentd owning %s speaks protocol %d, this agentctl speaks %d; restart it \
@@ -268,7 +270,8 @@ let with_daemon ?(new_daemon = false) ?(attempts = 80) ~(env : Eio_unix.Stdenv.b
               try_connect (attempts - 1) spawned replaced stuck
             end)
     | None ->
-        if attempts <= 0 then failure (Printf.sprintf "no agentd running for %s" root)
+        if attempts <= 0 || not auto_spawn then
+          failure (Printf.sprintf "no agentd running for %s" root)
         else if not spawned then
           (match spawn () with
           | Error message -> Error message
@@ -318,7 +321,8 @@ let stream_call conn ~method_name ~params ~on_event : (Jsonu.t, string) result =
 (* Follow [run_id] until it finishes. [first] issues the initial streaming request; if the
    connection drops before the final result, the client reconnects and attaches from the last
    event sequence number it has seen, so no output is lost and the run is never restarted. *)
-let follow_run ~(env : Eio_unix.Stdenv.base) ~cwd ~run_id ~(on_event : Jsonu.t -> unit)
+let follow_run ~(auto_spawn : bool) ~(env : Eio_unix.Stdenv.base) ~cwd ~run_id
+    ~(on_event : Jsonu.t -> unit)
     ~(first : on_event:(Jsonu.t -> unit) -> stream_result) : (Jsonu.t, string) result =
   let last_seq = ref 0 in
   let track event =
@@ -342,7 +346,7 @@ let follow_run ~(env : Eio_unix.Stdenv.base) ~cwd ~run_id ~(on_event : Jsonu.t -
     else begin
       Eio.Time.sleep clock 0.1;
       match
-        with_daemon ~env ~cwd (fun conn _daemon ->
+        with_daemon ~auto_spawn ~env ~cwd (fun conn _daemon ->
             stream conn ~method_name:"attach" ~params:(attach_params ()) ~on_event:track)
       with
       | Error _ -> retry (attempts - 1)

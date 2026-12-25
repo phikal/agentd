@@ -344,6 +344,35 @@ end-turn
             check bool "unchanged notes are not retried" false
               (contains_substring ~sub:"first\nfirst" result.stdout)))
 
+let test_e2e_todo_does_not_restart_daemon () =
+  let script = "text first\nend-turn\ntext second\nend-turn\n" in
+  with_integration ~script_text:script "todo-no-restart" (fun t ->
+      write_file (Filename.concat t.proj "todo") "first task";
+      let io_dir = temp_dir "agentd-todo-no-restart-io" in
+      let out_path = Filename.concat io_dir "stdout" in
+      let err_path = Filename.concat io_dir "stderr" in
+      let pid =
+        spawn_proc ~prog:t.agentctl ~args:[ "--todo"; "--provider"; "mock" ]
+          ~env:(env_of t [ ("AGENTD_DAEMON_IDLE_TIMEOUT", "300ms") ]) ~cwd:t.proj
+          ~out_path ~err_path ()
+      in
+      Fun.protect
+        ~finally:(fun () ->
+            (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+            (try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ()))
+        (fun () ->
+            check bool "first run finishes" true (wait_for_todo_output out_path "first\n" 10.);
+            Unix.sleepf 1.0;
+            check string "the idle daemon exited" "no daemons running\n"
+              (agentctl t [ "list" ] []).stdout;
+            write_file (Filename.concat t.proj "later.ml") "(* TODO: follow up *)";
+            let result = read_proc_result io_dir pid 10. in
+            check int "TODO stops when its daemon is gone" 1 (exit_code result);
+            check bool "the missing daemon is reported" true
+              (contains_substring ~sub:"no agentd running" result.stderr);
+            check string "TODO does not start a replacement" "no daemons running\n"
+              (agentctl t [ "list" ] []).stdout))
+
 let test_e2e_todo_interrupt () =
   let script =
     "text partial work\ndelay 8000\nend-turn\n\
@@ -1264,6 +1293,7 @@ let test_e2e_daemon_idle_timeout () =
 let tests =
   [
     test_case "todo rescans" `Quick test_e2e_todo;
+    test_case "todo does not restart daemon" `Quick test_e2e_todo_does_not_restart_daemon;
     test_case "todo interrupt correction" `Slow test_e2e_todo_interrupt;
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "sexp records" `Quick test_e2e_sexp;
