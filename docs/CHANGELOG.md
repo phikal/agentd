@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- The website's demo section now covers every example front end: new web and IRC demo pages
+  show recorded mock-provider sessions of `etc/web/agentd-web` and `etc/irc/agentd-ircd`
+  alongside the existing mail, TUI, REPL, one-shot, and task pages, and the example READMEs
+  link to their demo pages.
+
 - An `etc/web/` example serves a small local web interface to agentd: a browser page with the
   transcript, an input box, an interrupt button, and a prompt queue like `etc/tui/`, driven by
   `agentctl do --json` and `--resume`, with a JSON state API and an end-to-end test
