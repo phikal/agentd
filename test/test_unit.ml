@@ -1040,7 +1040,12 @@ let test_prompt_commit_guidance () =
                            prompt);
                       check bool "co-author trailer names the user" true
                         (contains_substring
-                           ~sub:"Co-authored-by: Repo User <repo@example.com>" prompt))))))
+                           ~sub:"Co-authored-by: Repo User <repo@example.com>" prompt);
+                      (* The Environment section stamps the local time as HH:MM. *)
+                      let tm = Unix.localtime (Unix.time ()) in
+                      let hhmm = Printf.sprintf "%02d:%02d" tm.Unix.tm_hour tm.Unix.tm_min in
+                      check bool "environment carries the local HH:MM time" true
+                        (contains_substring ~sub:("- Current time: " ^ hhmm) prompt))))))
 
 let test_provider_json () =
   let request : Llm.request =

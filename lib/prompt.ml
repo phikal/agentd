@@ -3,8 +3,9 @@
 (* System prompt assembly: base prompt, environment section, AGENTS.md, and skills.
 
    The model receives the base prompt (plus configured additions and system_prompt_append), an
-   Environment section (working directory, home, OS, shell, model, Git root, available
-   command-line tools), discovered AGENTS.md instructions and skill descriptions, and the tools.
+   Environment section (working directory, home, OS, shell, local time, model, Git root,
+   available command-line tools), discovered AGENTS.md instructions and skill descriptions, and
+   the tools.
 
    AGENTS.md loads from ~/.config/agentd/AGENTS.md first, then from the Git repository root down
    to the current directory (outside Git, only ./AGENTS.md). Skills are discovered at
@@ -112,6 +113,12 @@ let git_user_identity ~cwd =
     | _, None -> None
   with _ -> None
 
+(* The local wall-clock time as HH:MM, so the model knows the time of day when it runs commands
+   or writes commit messages. *)
+let current_time () =
+  let tm = Unix.localtime (Unix.time ()) in
+  Printf.sprintf "%02d:%02d" tm.Unix.tm_hour tm.Unix.tm_min
+
 let environment_section ~cwd ~model ~shell ~cfg =
   let buf = Buffer.create 512 in
   let line label value = Buffer.add_string buf (Printf.sprintf "- %s: %s\n" label value) in
@@ -119,6 +126,7 @@ let environment_section ~cwd ~model ~shell ~cfg =
   line "Home directory" (Paths.display_path (Paths.home ()));
   line "Operating system" (uname_string ());
   line "Command shell" shell;
+  line "Current time" (current_time ());
   (if Sandbox.enabled cfg then
      line "Filesystem sandbox" (Printf.sprintf "writes confined to %s" (Paths.display_path cwd)));
   (match model with Some m -> line "Model" m | None -> ());
