@@ -49,7 +49,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.checkout.outputs.checked_out == 'true'
-        run: opam install . --deps-only --with-test --yes
+        run: opam install ./agentd.opam --deps-only --with-test --yes
 
       - name: Build
         if: steps.checkout.outputs.checked_out == 'true'
