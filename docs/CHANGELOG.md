@@ -12,7 +12,11 @@
   and no running background task keeps it alive. `0` disables the timer.
 
 - `agentctl do --sexp` writes the `--json` record stream as one s-expression plist per line, so
-  s-expression readers can follow a run without a JSON parser.
+  s-expression readers can follow a run without a JSON parser. `etc/emacs/agentd.el` is a
+  thin Emacs front end built on it: a global minor mode whose mode line lighter shows when the
+  current directory has a daemon, `agentd-prompt` to send a prompt and show the exchange in a
+  conversation buffer, and read-only protection for buffers visiting a file the agent is
+  editing while the run lasts.
 
 - A provider's answer names the model that actually served it. Attribution now follows that
   served model rather than the requested one, which matters behind a router such as

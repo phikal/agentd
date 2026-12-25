@@ -23,8 +23,10 @@ Core functionality
   context compaction.
 - An optional [bubblewrap] sandbox that confines tool writes to the session
   directory.
-- Automation: a `--json` record stream and newline-delimited JSON over
-  Unix sockets for scripts, mail, and orchestrators.
+- Automation: a `--json` record stream, the same records as s-expressions
+  for `--sexp` readers such as the example Emacs client in `etc/emacs/`,
+  and newline-delimited JSON over Unix sockets for scripts, mail, and
+  orchestrators.
 
 [OpenAI]: https://platform.openai.com/docs
 [Anthropic]: https://docs.anthropic.com/
