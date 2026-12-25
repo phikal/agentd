@@ -729,6 +729,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
                     (Printf.sprintf "a daemon already owns %s (pid %d)" existing.Registry.root
                        existing.pid)
               | None ->
+                  Registry.clear_stop_marker root;
                   (try Unix.unlink socket_path with Unix.Unix_error _ -> ());
                   let listener =
                     Eio.Net.listen ~sw ~backlog:64 (Eio.Stdenv.net env) (`Unix socket_path)

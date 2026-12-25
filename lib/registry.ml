@@ -22,6 +22,23 @@ let socket_for_root root =
 let entry_file_for_root root =
   Filename.concat (registry_dir ()) (String.sub (Paths.md5_hex root) 0 16 ^ ".json")
 
+let stop_marker_file root =
+  Filename.concat (registry_dir ()) ("stopped-" ^ String.sub (Paths.md5_hex root) 0 16)
+
+let clear_stop_marker root =
+  try Sys.remove (stop_marker_file root) with Sys_error _ | Unix.Unix_error _ -> ()
+
+let mark_stopped (d : daemon) =
+  try
+    Paths.mkdir_p (registry_dir ());
+    Paths.write_file_atomic (stop_marker_file d.root) d.id
+  with Sys_error _ | Unix.Unix_error _ -> ()
+
+let stop_requested root =
+  match Paths.read_file_opt (stop_marker_file root) with
+  | Some id -> String.trim id <> ""
+  | None -> false
+
 let to_json (d : daemon) : Jsonu.t =
   Jsonu.obj
     [
