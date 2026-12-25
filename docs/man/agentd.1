@@ -164,12 +164,6 @@ Disable background tasks and
 .Cm wait ;
 default
 .Cm 0 .
-.It Cm no_hooks Pq Ev AGENTD_NO_HOOKS
-Do not run executable hooks; default
-.Cm 0 .
-.It Cm hooks.timeout Pq Ev AGENTD_HOOKS_TIMEOUT
-Timeout for each executable hook; default
-.Cm 30s .
 .It Cm tool_output_cap Pq Ev AGENTD_TOOL_OUTPUT_CAP
 Maximum tool output bytes returned to the model; default
 .Cm 50k .
@@ -413,7 +407,7 @@ write and edit tools refuse paths outside that directory, including symlinked
 parents.
 Reads remain unrestricted.
 .Pp
-The daemon, provider HTTP connections, executable hooks, and client and
+The daemon, provider HTTP connections, and client and
 daemon-to-daemon Unix sockets stay outside the sandbox, and commands inside
 .Cm bash
 can still read the filesystem and connect to the daemon socket.
@@ -498,10 +492,6 @@ Optional shell configuration sourced by
 Global instructions included in the system prompt.
 .It Pa ~/.config/agentd/skills/ , Pa ~/.agents/skills/
 Global skill directories, searched after the project skill directories.
-.It Pa ~/.config/agentd/hooks/
-Global executable lifecycle hooks.
-.It Pa .agentd/hooks/
-Project executable lifecycle hooks.
 .It Pa ~/.local/state/agentd/sessions/
 Append-only JSONL session files under encoded working directories.
 .It Pa $XDG_RUNTIME_DIR/agentd/

@@ -82,10 +82,6 @@ let settings : setting list =
       description = "Do not advertise skills" };
     { key = "no_tasks"; env = "AGENTD_NO_TASKS"; default = "0"; value_kind = `Bool;
       description = "Disable background tasks" };
-    { key = "no_hooks"; env = "AGENTD_NO_HOOKS"; default = "0"; value_kind = `Bool;
-      description = "Do not run executable hooks" };
-    { key = "hooks.timeout"; env = "AGENTD_HOOKS_TIMEOUT"; default = "30s";
-      value_kind = `Duration; description = "Timeout for each executable hook" };
     { key = "tool_output_cap"; env = "AGENTD_TOOL_OUTPUT_CAP"; default = "50k"; value_kind = `Size;
       description = "Maximum tool output bytes returned to the model" };
     { key = "bash.timeout"; env = "AGENTD_BASH_TIMEOUT"; default = "2m"; value_kind = `Duration;

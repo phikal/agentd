@@ -21,14 +21,13 @@ written in memory-safe OCaml 5 with a small dependency set.
 
 A capability the model needs is a CLI tool with a README; a skill tells it when to reach for one.
 
-### Executable hooks, not a plugin runtime
+### No plugin runtime
 
-Extension points are Git-style executable hooks (`before-prompt`, `after-prompt`, `before-tool`,
-`after-tool`) discovered in `~/.config/agentd/hooks` and `.agentd/hooks` directories. They receive
-JSON on stdin and environment variables, so a hook can veto a prompt or tool call with its exit
-status or notify a messenger (email, XMPP, ...) when a run finishes. There is no in-process plugin
-ABI or marketplace; observability also remains available through JSONL sessions, `--json`,
-transcripts, and traces.
+There is no in-process plugin ABI and no marketplace. A capability the model needs is a CLI tool
+with a README and a skill that says when to reach for one, and everything a host program needs is
+already observable from outside the daemon through JSONL sessions, `--json`, transcripts, and
+traces. A front end (see `etc/mail/`) drives `agentctl` rather than being loaded
+into it.
 
 ### No permission prompts
 

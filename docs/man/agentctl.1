@@ -415,80 +415,6 @@ as a guardrail,
 .Cm max_turns
 to bound unattended runs, and a container or virtual machine for untrusted
 input.
-.Sh HOOKS
-Like Git hooks,
-.Nm
-runs executable files named after lifecycle events.
-Hooks are optional: only executable regular files are considered, and a
-non-executable file with the hook name is ignored.
-Global hooks in
-.Pa $XDG_CONFIG_HOME/agentd/hooks/<name>
-run first, then project hooks in
-.Pa .agentd/hooks/<name>
-from the Git repository root down to the session working directory
-.Pq outside Git, only the working directory .
-.Bl -tag -width before-prompt
-.It Cm before-prompt
-Before a user prompt enters the model loop.
-A nonzero exit aborts the run with the hook's message and nothing is recorded.
-.It Cm after-prompt
-After a run finishes
-.Pq Cm complete , error , interrupted , No or Cm max_turns .
-Its exit status is ignored; useful for notifications.
-.It Cm before-tool
-Before the model's tool call runs.
-A nonzero exit blocks the call and returns the failure message to the model.
-.It Cm after-tool
-After a tool call ran successfully.
-Its exit status is ignored; useful for auditing or notifications.
-.El
-.Pp
-Each hook receives the hook name, session id, and session working directory as
-.Va argv[1] , argv[2] ,
-and
-.Va argv[3] ;
-one line of JSON on standard input with
-.Cm hook , cwd , session_id , provider , model ,
-and
-.Cm effort ,
-plus event fields:
-.Cm prompt
-and
-.Cm resumed
-for
-.Cm before-prompt ;
-.Cm outcome , text , error , turns , elapsed_ms , cost , usage ,
-and
-.Cm context_tokens
-for
-.Cm after-prompt ;
-and
-.Cm tool
-.Pq call_id , tool_name , No parsed Cm arguments
-for tool hooks, plus
-.Cm output
-for
-.Cm after-tool .
-The environment also carries
-.Ev AGENTD_HOOK , AGENTD_CWD , AGENTD_SESSION_ID , AGENTD_PROVIDER , AGENTD_MODEL , AGENTD_EFFORT ,
-.Ev AGENTD_OUTCOME
-for
-.Cm after-prompt ,
-and
-.Ev AGENTD_TOOL
-for tool hooks; the daemon's environment is inherited otherwise.
-.Pp
-Hooks run in the session working directory and each gets
-.Cm hooks.timeout
-.Pq default 30 seconds ;
-a timed-out hook's process group is killed.
-.Cm before-*
-hooks stop at the first failing hook;
-.Cm after-*
-hooks all run.
-.Cm no_hooks
-.Pq Ev AGENTD_NO_HOOKS=1
-disables hooks entirely.
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
 .It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME , Ev XDG_RUNTIME_DIR
@@ -502,7 +428,6 @@ Configuration variables such as
 .Ev AGENTD_PROVIDER ,
 .Ev AGENTD_MODEL ,
 .Ev AGENTD_EFFORT ,
-.Ev AGENTD_NO_HOOKS ,
 and
 .Ev AGENTD_SANDBOX ;
 see the configuration documentation for the full list.
@@ -514,10 +439,6 @@ Provider credentials, resolved by the daemon process.
 .It Pa ~/.config/agentd/config.sh
 Optional shell configuration sourced by
 .Nm agentd .
-.It Pa ~/.config/agentd/hooks/
-Global executable lifecycle hooks.
-.It Pa .agentd/hooks/
-Project executable lifecycle hooks.
 .It Pa ~/.local/state/agentd/sessions/
 Recorded sessions as JSONL, grouped by encoded working directory.
 .It Pa $XDG_RUNTIME_DIR/agentd/
@@ -561,29 +482,6 @@ Queue a second prompt behind the active run for this directory:
 .Bd -literal -offset indent
 agentctl do "run the test suite"
 agentctl do -c "then update the changelog"
-.Ed
-.Pp
-Notify yourself when a run completes by installing an executable
-.Pa after-prompt
-hook as
-.Pa ~/.config/agentd/hooks/after-prompt
-(or under the project, at
-.Pa .agentd/hooks/after-prompt ) .
-The hook reads the run's JSON payload on standard input, where
-.Dq outcome ,
-.Dq text ,
-and
-.Dq error
-describe the result, and
-.Ev AGENTD_OUTCOME
-and
-.Ev AGENTD_CWD
-are also set in its environment:
-.Bd -literal -offset indent
-#!/bin/sh
-[ "$AGENTD_OUTCOME" = complete ] || exit 0
-printf 'agentd run finished in %s\en' "$AGENTD_CWD" |
-    mail -s "agentd: $AGENTD_OUTCOME" you@example.com
 .Ed
 .Sh SEE ALSO
 .Xr agentd 1
