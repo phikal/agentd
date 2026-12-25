@@ -7,6 +7,10 @@
   settings, and `AGENTD_NO_HOOKS`. Everything a host program needs from a run is already
   observable from outside the daemon through sessions, `--json`, transcripts, and traces.
 
+- A daemon now exits on its own after it has been idle for `daemon.idle_timeout`
+  (`AGENTD_DAEMON_IDLE_TIMEOUT`, 30 minutes by default): no client connection, no live run,
+  and no running background task keeps it alive. `0` disables the timer.
+
 - A client that stops reading (an interactive session with prompts typed ahead, or any client
   killed mid-stream) no longer takes the daemon down with it. Writing into a connection the
   daemon had given up on failed inside a mutex-protected section, which disabled that connection's

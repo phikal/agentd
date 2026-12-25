@@ -838,6 +838,24 @@ let test_e2e_daemon_lifecycle () =
         (exit_code (agentctl t [ "stop"; t.proj ] [])))
 
 
+let test_e2e_daemon_idle_timeout () =
+  with_integration ~script_text:"text hi\nend-turn\n" "idle-timeout" (fun t ->
+      let run env = agentctl t [ "do"; "--provider"; "mock"; "hi" ] env in
+      check int "run starts a daemon" 0 (exit_code (run [ ("AGENTD_DAEMON_IDLE_TIMEOUT", "700ms") ]));
+      check int "the daemon answers status" 0
+        (exit_code (agentctl t [ "status"; t.proj ] []));
+      (* The status call above counted as activity, so the timer starts over from it. *)
+      Unix.sleepf 1.6;
+      check int "the idle daemon exited" 1
+        (exit_code (agentctl t [ "status"; t.proj ] []));
+      check string "its registry entry is gone" "no daemons running\n"
+        (agentctl t [ "list" ] []).stdout;
+      check int "a later run starts a fresh daemon" 0
+        (exit_code (run [ ("AGENTD_DAEMON_IDLE_TIMEOUT", "0") ]));
+      Unix.sleepf 0.9;
+      check int "0 disables the idle timer" 0
+        (exit_code (agentctl t [ "status"; t.proj ] [])))
+
 let tests =
   [
     test_case "one-shot output" `Quick test_e2e_oneshot;
@@ -854,6 +872,7 @@ let tests =
     test_case "continue" `Quick test_e2e_continue;
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
+    test_case "daemon idle timeout" `Quick test_e2e_daemon_idle_timeout;
     test_case "cross daemon" `Quick test_e2e_cross_daemon;
     test_case "stale daemon" `Quick test_e2e_stale_daemon;
     test_case "newer daemon" `Quick test_e2e_newer_daemon;
