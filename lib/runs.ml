@@ -190,9 +190,17 @@ let finish (run : run) result =
           run.status <- Finished);
   Eio.Condition.broadcast run.cond
 
+(* Events are stored newest first with decreasing sequence numbers, so the events after [after]
+   are a prefix of [events_rev]: walk it, stopping at the first event the follower has already
+   seen, and prepend each to the result to restore ascending order. A follower that polls after
+   every event then pays only for the new events instead of rescanning the whole journal. *)
 let events_after (run : run) after =
   Eio.Mutex.use_ro run.mutex (fun () ->
-      List.rev run.events_rev |> List.filter (fun (seq, _) -> seq > after))
+      let rec take acc = function
+        | (seq, event) :: rest when seq > after -> take ((seq, event) :: acc) rest
+        | _ -> acc
+      in
+      take [] run.events_rev)
 
 let result_of (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.result)
 
