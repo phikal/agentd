@@ -106,12 +106,12 @@ let test_e2e_oneshot () =
       check int "plain exit 0" 0 (exit_code plain);
       check string "plain stdout" "hello from mock\n" plain.stdout;
       check bool "plain stderr has no diagnostics by default" true
-        (not (String.starts_with ~prefix:"agentd-do: mock | mock" plain.stderr));
+        (not (contains_substring ~sub:"provider:" plain.stderr));
       let verbose = agentd_do t [ "--provider"; "mock"; "--verbose"; "plain" ] [] in
       check int "verbose exit 0" 0 (exit_code verbose);
       check string "verbose stdout" "hello from mock\n" verbose.stdout;
-      check bool "verbose stderr banner" true
-        (String.starts_with ~prefix:"agentd-do: mock | mock" verbose.stderr))
+      check bool "verbose selection on separate lines" true
+        (String.starts_with ~prefix:"provider: mock\nmodel: mock\n" verbose.stderr))
 
 (* The TUI front end in etc/tui/: prompts typed while a run is still going are queued and
    sent afterwards, each resuming the session the first one started. Driven through a pty
@@ -1453,6 +1453,13 @@ let test_e2e_continue () =
 let test_e2e_repl_piped_input () =
   with_integration ~script_text:"text answer\nend-turn\n" "repl-piped" (fun t ->
       let input = Filename.concat t.root "repl-input.txt" in
+      let verbose =
+        agentd_shell ~stdin_path:"/dev/null" t [ "-v"; "-p"; "mock"; "-m"; "example" ] []
+      in
+      check int "verbose shell exit 0" 0 (exit_code verbose);
+      check string "no startup text on stdout" "" verbose.stdout;
+      check bool "selection before any prompt" true
+        (String.starts_with ~prefix:"provider: mock\nmodel: example\n" verbose.stderr);
       write_file input "hello\027[A world\n";
       let result = agentd_shell ~stdin_path:input t [ "--provider"; "mock" ] [] in
       check int "shell exit 0" 0 (exit_code result);

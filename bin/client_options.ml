@@ -6,7 +6,7 @@ let json_doc =
   "Write a JSONL stream of conversation and result records instead of plain text."
 
 let verbose_doc =
-  "Show diagnostics that are not part of the assistant's response on standard error."
+  "Show the provider and model on separate lines, along with other diagnostics, on standard error."
 
 let new_doc =
   "Start a sub-agent in the current directory instead of using the closest owning agent."

@@ -48,8 +48,8 @@ One-shot and
 .Fl -json
 output never contains escape sequences.
 The final assistant message and tool annotations go to standard output.
-Queue and retry notices go to standard error as they happen; the provider
-banner, usage statistics, and the resume and re-attach hints go to standard
+Queue and retry notices go to standard error as they happen; the provider and
+model, usage statistics, and the resume and re-attach hints go to standard
 error and are shown only with
 .Fl -verbose ;
 errors always go to standard error.
@@ -111,8 +111,9 @@ listing.
 .It Fl e , Fl -effort Ar level
 Select reasoning effort for this run.
 .It Fl v , Fl -verbose
-Show the diagnostics that are not part of the assistant's response on standard
-error, and include the file contents returned by a
+Show the provider and model on separate lines on standard error.
+Also show usage statistics on standard error.
+Include file contents returned by a
 .Cm read
 tool call; by default those contents are omitted and only the
 .Cm [read] Ar path
@@ -223,7 +224,7 @@ and retry notices
 .Pq Ql retrying
 are written to standard error as they happen; in a record stream they are also
 records of their own.
-The provider banner, usage statistics, and the resume and re-attach hints are
+The provider and model, usage statistics, and the resume and re-attach hints are
 written to standard error only when
 .Fl -verbose
 is given.

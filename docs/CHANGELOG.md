@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `agentd-shell -v` prints the resolved provider and model at startup, one per line on
+  standard error. `agentd-do -v`, `agentd-todo -v`, and `agentctl attach` use the same
+  format instead of a pipe-separated banner.
+
 - The prompt user interfaces are now separate executables: `agentd-do` replaces `agentctl do`,
   `agentd-shell` replaces `agentctl shell`, and `agentd-todo` replaces `agentctl todo`.
   Continue a conversation with `agentd-do --resume=latest` instead of `agentctl continue`.
