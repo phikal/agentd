@@ -1003,6 +1003,33 @@ let test_git_author_env () =
 
 (* The default prompt tells the model to commit often and name both the model and the user,
    and the Environment section carries the identities it needs to do so. *)
+let test_todo () =
+  let cwd = temp_dir "agentd-todo" in
+  Fun.protect ~finally:(fun () -> rm_rf cwd) (fun () ->
+      let write path = write_file (Filename.concat cwd path) in
+      write "todo.ml" "let todo = 1";
+      write "binary" "\000# TODO: binary";
+      write "source" "code // TODO: initial";
+      let calls = ref 0 in
+      let submit prompt =
+        incr calls;
+        match !calls with
+        | 1 ->
+            check bool "initial note" true (contains_substring ~sub:"source" prompt);
+            check bool "ignore binary" false (contains_substring ~sub:"binary" prompt);
+            check bool "ignore module name" false (contains_substring ~sub:"todo.ml" prompt);
+            write "source" "\ncode // TODO: initial";
+            write "TODO.md" "new work";
+            0
+        | 2 ->
+            check bool "new file" true (contains_substring ~sub:"TODO.md" prompt);
+            check bool "moved note" false (contains_substring ~sub:"source" prompt);
+            0
+        | _ -> fail "repeated work"
+      in
+      check int "finished" 0 (Todo.run ~cwd ~submit);
+      check int "two batches" 2 !calls)
+
 let test_task_environment () =
   let cfg = { Config.env = [ ("AGENTD_PROVIDERS_CUSTOM_API_KEY_ENV", "CUSTOM_KEY") ] } in
   List.iter (fun name ->
@@ -1224,6 +1251,7 @@ let tests =
     test_case "record rendering" `Quick test_render;
     test_case "run journals" `Quick test_runs;
     test_case "git author env" `Quick test_git_author_env;
+    test_case "todo files" `Quick test_todo;
     test_case "task environment" `Quick test_task_environment;
     test_case "prompt commit guidance" `Quick test_prompt_commit_guidance;
     test_case "provider request json" `Quick test_provider_json;

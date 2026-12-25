@@ -15,6 +15,7 @@
 .Op Fl -effort Ar level
 .Nm
 .Cm do
+.Op Fl -todo
 .Op Fl -json
 .Op Fl c
 .Op Fl -new
@@ -161,6 +162,19 @@ and
 .Cm attach .
 .It Fl c , Fl -continue
 Resume the most recent session for the current directory.
+.It Fl -todo
+Run without a prompt or standard input, with or without the
+.Cm do
+subcommand.
+Look for TODO files (including names such as
+.Pa TODO.md )
+and TODO comments under the current directory.
+In Git, scan tracked and non-ignored untracked files.
+Skip symlinks, binary files and files larger than 4 MiB.
+After each successful run, submit new or changed notes in the same session
+until no new work remains. Unchanged notes are not retried.
+Use only in trusted trees: the agent can edit files, run commands and
+commit changes without confirmation.
 .It Fl -new
 Start a sub-agent in the current directory instead of using the closest
 owning agent, even when a daemon already owns a parent directory.

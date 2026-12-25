@@ -6,6 +6,7 @@ open Cmdliner
 (* ---- CLI options ---- *)
 
 type opts = {
+  todo : bool;
   json : bool;
   sexp : bool;
   verbose : bool;
@@ -329,12 +330,11 @@ let emit_event_record ~mode ~cwd event =
     true
   end
 
-let run_once ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
+let run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
   let mode = output_mode opts in
   let run_id = Ids.uuid () in
-  let resume_id = match opts.resume with Some id when id <> "latest" -> Some id | _ -> None in
   let params =
-    prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id ~continue:opts.continue
+    prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id:!session ~continue:opts.continue
   in
   let on_event event =
     (* [retry] and [queued] are progress notices on stderr in every output mode; the record
@@ -358,6 +358,7 @@ let run_once ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt =
       prerr_endline ("agentctl: " ^ message);
       1
   | Ok result ->
+      session := Jsonu.get_string "session_id" result;
       report_run_result ~mode ~verbose:opts.verbose ~streamed:false ~was_interrupted ~run_id
         result
 
@@ -853,7 +854,7 @@ let do_main opts rest =
   let args_text = String.concat " " rest in
   let resuming = opts.resume <> None || opts.continue in
   if opts.resume = Some "latest" then list_sessions_exit ~new_daemon:opts.new_daemon ~env ~cwd
-  else if String.trim args_text = "" && Unix.isatty Unix.stdin && not resuming then begin
+  else if not opts.todo && String.trim args_text = "" && Unix.isatty Unix.stdin && not resuming then begin
     prerr_endline "agentctl: no prompt provided";
     2
   end
@@ -880,27 +881,27 @@ let do_main opts rest =
           | Some model when model <> "" -> { selection with model = Some model }
           | _ -> selection
         in
-        let stdin_text = if Unix.isatty Unix.stdin then "" else read_all_stdin () in
-        let prompt =
-          match (String.trim args_text, String.trim stdin_text) with
-          | "", "" -> ""
-          | a, "" -> a
-          | "", s -> s
-          | a, s -> a ^ "\n\n" ^ s
-        in
-        if String.trim prompt = "" && not resuming then begin
-          prerr_endline "agentctl: no prompt provided";
-          2
-        end
-        else
+        let session = ref resume_id in
+        let submit prompt =
           match
             Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-                run_once ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt)
+                run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~prompt)
           with
           | Ok code -> code
           | Error e ->
               prerr_endline ("agentctl: " ^ e);
-              1)
+              1
+        in
+        if opts.todo then Todo.run ~cwd ~submit
+        else
+          let stdin_text = if Unix.isatty Unix.stdin then "" else read_all_stdin () in
+          match (String.trim args_text, String.trim stdin_text) with
+          | "", "" when not resuming ->
+              prerr_endline "agentctl: no prompt provided";
+              2
+          | a, "" -> submit a
+          | "", s -> submit s
+          | a, s -> submit (a ^ "\n\n" ^ s))
 
 (* 'agentctl shell' (the default with no subcommand): interactive REPL. *)
 let shell_main opts =
@@ -1011,6 +1012,13 @@ let run opts =
       | [] -> ("shell", [])
   in
   match subcommand with
+  | _ when opts.todo ->
+      if (opts.prompt_args = [] || opts.prompt_args = [ "do" ])
+         && opts.resume = None && not opts.continue then do_main opts []
+      else begin
+        prerr_endline "agentctl: use --todo alone or with do, without a prompt or resume option";
+        2
+      end
   | "shell" when rest = [] -> shell_main opts
   | "shell" ->
       prerr_endline "agentctl: shell takes no arguments";
@@ -1083,8 +1091,13 @@ let prompt_args_term =
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
-let make_opts json sexp verbose new_daemon continue resume provider model effort prompt_args =
+let todo_term =
+  let doc = "Process TODO files and comments without reading stdin. Rescan after each run." in
+  Arg.(value & flag & info [ "todo" ] ~doc)
+
+let make_opts todo json sexp verbose new_daemon continue resume provider model effort prompt_args =
   {
+    todo;
     json;
     sexp;
     verbose;
@@ -1117,7 +1130,7 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ json_term $ sexp_term $ verbose_term $ new_term $ continue_term $ resume_term
+      const make_opts $ todo_term $ json_term $ sexp_term $ verbose_term $ new_term $ continue_term $ resume_term
       $ provider_term $ model_term $ effort_term $ prompt_args_term)
   in
   let term = Term.(const run $ opts_term) in
