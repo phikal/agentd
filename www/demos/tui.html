@@ -16,9 +16,9 @@
 <nav>
 <a href="../index.html">agentd</a> |
 <a href="index.html">demos</a>: <strong>terminal front end</strong> |
-<a href="../man/agent-do.1.html">agent-do(1)</a> |
-<a href="../man/agent-shell.1.html">agent-shell(1)</a> |
-<a href="../man/agent-todo.1.html">agent-todo(1)</a> |
+<a href="../man/agentd-do.1.html">agentd-do(1)</a> |
+<a href="../man/agentd-shell.1.html">agentd-shell(1)</a> |
+<a href="../man/agentd-todo.1.html">agentd-todo(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -31,14 +31,14 @@
 
 <p>
 <code>etc/tui/agentd-tui</code> is a small full-screen front end built on
-<code>agent-do --json</code>, in the same Python 3 and standard-library spirit as the
+<code>agentd-do --json</code>, in the same Python 3 and standard-library spirit as the
 <a href="mail.html">mail front end</a>. It shows the conversation above an input line and a
 status bar, and it queues prompts: the second prompt below was typed while the first run was
 still going, so it waited in the queue and then started as a run resuming the same session.
 </p>
 
 <pre><samp>&gt; <kbd>write and run a hello world script</kbd>
-agent-do: mock | mock
+agentd-do: mock | mock
 [write] hello.py
   created hello.py (1 line, 22 bytes)
 
@@ -47,7 +47,7 @@ agent-do: mock | mock
  mock | mock | working                           queued 1
 
 &gt; <kbd>write and run a hello world script</kbd>
-agent-do: mock | mock
+agentd-do: mock | mock
 [write] hello.py
   created hello.py (1 line, 22 bytes)
 [bash] python3 hello.py
@@ -84,7 +84,7 @@ provider and model and reads <code>queued 1</code> while a prompt is waiting.
     input line instead of becoming transcript lines, so their output cannot interleave with
     the run in front of them.</li>
 <li><code>&gt; what does hello.py print?</code> -- the same prompt dequeued: the TUI started
-    <code>agent-do --json --resume <var>SESSION</var></code> for it, so the model still has
+    <code>agentd-do --json --resume <var>SESSION</var></code> for it, so the model still has
     the file it wrote and its own answer in context.</li>
 <li>the status bar -- <code>working</code> while a run is in flight, and the queue depth on
     the right when prompts are waiting.</li>
