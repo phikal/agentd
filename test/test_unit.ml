@@ -1127,7 +1127,10 @@ let test_model_inference () =
     (choose Config.Anthropic [ "claude-opus-4-5-20251101"; "claude-sonnet-4-5-20250929" ]);
   check string "deepseek chat over reasoner" "deepseek-chat"
     (choose Config.Openai [ "deepseek-reasoner"; "deepseek-chat" ]);
-  check string "non-chat fallback" "only-embedding-1"
+  check bool "unlisted model" true
+    (Result.is_error (Provider.select_catalog_model ~kind:Config.Openai
+       ~requested:(Some "missing") openai_catalog));
+  check string "non-chat catalog" "(none)"
     (choose Config.Openai [ "only-embedding-1" ]);
   check (option string) "empty catalog" None (Provider.choose_model ~kind:Config.Openai []);
   let def =

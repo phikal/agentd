@@ -447,14 +447,6 @@ let list_sessions ~env conn ~cwd =
   | Error e -> Error e
   | Ok result -> Ok (Option.value (Jsonu.get_list "sessions" result) ~default:[])
 
-let session_selection (session : Jsonu.t) : Selection.t =
-  Selection.normalize
-    {
-      provider = nonempty (Jsonu.get_string "provider" session);
-      model = nonempty (Jsonu.get_string "model" session);
-      effort = nonempty (Jsonu.get_string "effort" session);
-    }
-
 let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
   state.pending_context <- [];
@@ -620,39 +612,14 @@ let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection =
       pending_context = [];
     }
   in
-  (match (opts.resume, opts.continue) with
-  | Some id, _ when id <> "latest" -> (
-      match list_sessions ~env conn ~cwd with
-      | Error _ -> ()
-      | Ok sessions -> (
-          match
-            List.find_opt
-              (fun (s : Jsonu.t) ->
-                match Jsonu.get_string "id" s with
-                | Some sid -> String.length id <= String.length sid && String.sub sid 0 (String.length id) = id
-                | None -> false)
-              sessions
-          with
-          | Some session ->
-              state.session_id <- Jsonu.get_string "id" session;
-              state.selection <- session_selection session
-          | None -> prerr_endline ("no session matching " ^ id)))
-  | _, true -> (
-      match list_sessions ~env conn ~cwd with
-      | Error _ -> ()
-      | Ok (session :: _) ->
-          state.session_id <- Jsonu.get_string "id" session;
-          state.selection <- session_selection session
-      | Ok [] -> ())
-  | _ -> ());
   match
-    resolve_selection ~env conn ~cwd ~selection:state.selection ~resume_id:state.session_id
-      ~continue:false
+    resolve_selection ~env conn ~cwd ~selection ~resume_id:opts.resume ~continue:opts.continue
   with
   | Error message ->
       prerr_endline ("agentctl: " ^ message);
       1
   | Ok resolved ->
+      state.session_id <- Jsonu.get_string "session_id" resolved;
       (match Jsonu.get_string "model" resolved with
       | Some model when model <> "" ->
           state.selection <- { state.selection with model = Some model }
@@ -843,7 +810,9 @@ let selection_from_opts ~(cfg : Config.t) ~(opts : opts) =
   Selection.normalize
     {
       provider;
-      model = opts.model;
+      model = (match opts.model with
+        | None when opts.resume = None && not opts.continue -> Config.string_opt cfg "model"
+        | model -> model);
       effort = opts.effort;
     }
 
@@ -1097,7 +1066,7 @@ let provider_term =
 
 let model_term =
   let doc =
-    "Select the model for this run. When omitted or $(b,auto), infer one from the provider's \
+    "Select the model (default: AGENTD_MODEL). Use $(b,auto) to infer one from the provider's \
      $(b,/models) listing."
   in
   Arg.(value & opt (some string) None & info [ "m"; "model" ] ~docv:"ID" ~doc)

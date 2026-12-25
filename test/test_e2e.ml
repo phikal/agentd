@@ -61,6 +61,10 @@ let test_e2e_oneshot () =
       check (option string) "outcome" (Some "complete") (Jsonu.get_string "outcome" result_record);
       check (option string) "text" (Some "hello from mock") (Jsonu.get_string "text" result_record);
       check bool "session id present" true (Jsonu.get_string "session_id" result_record <> None);
+      let changed = agentctl t [ "do"; "--provider"; "mock"; "--json"; "again" ]
+          [ ("AGENTD_MODEL", "changed") ] in
+      check bool "client model reaches running daemon" true
+        (List.exists (fun j -> Jsonu.get_string "model" j = Some "changed") (json_lines changed.stdout));
       (* Plain one-shot prints only the final answer on stdout; diagnostics are hidden
          unless --verbose is given, in which case they go to stderr. *)
       let plain = agentctl t [ "do"; "--provider"; "mock"; "plain" ] [] in
@@ -1003,7 +1007,7 @@ let test_e2e_continue () =
   with_integration
     ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\n" "continue"
     (fun t ->
-      let first = agentctl t [ "do"; "--provider"; "mock"; "--model"; "fast-model"; "--json"; "hi" ] [] in
+      let first = agentctl t [ "do"; "--provider"; "mock"; "-m"; "fast-model"; "--json"; "hi" ] [] in
       check int "first run exit 0" 0 (exit_code first);
       let first_session =
         List.find (fun j -> Jsonu.get_string "type" j = Some "session") (json_lines first.stdout)

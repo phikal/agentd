@@ -172,9 +172,10 @@ Without an id, list the sessions recorded for this directory.
 Resuming without a prompt continues where the session stopped.
 .It Fl -provider Ar name
 Select the provider for this run.
-.It Fl -model Ar id
-Select the model for this run.
-When omitted or set to
+.It Fl m , Fl -model Ar id
+Select the model for this run, overriding
+.Ev AGENTD_MODEL .
+When no model is configured or the value is
 .Cm auto ,
 infer one from the provider's
 .Pa /models
