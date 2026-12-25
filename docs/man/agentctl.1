@@ -34,6 +34,9 @@
 .Cm status
 .Op Ar directory
 .Nm
+.Cm runs
+.Op Ar directory
+.Nm
 .Cm stop
 .Op Ar directory
 .Nm
@@ -59,10 +62,11 @@ runs an interactive, line-oriented read-eval-print loop.
 runs a single prompt to completion and exits.
 .Cm agentctl attach
 follows a run already executing in the daemon.
-.Cm agentctl list
+.Cm agentctl list ,
+.Cm agentctl status ,
 and
-.Cm agentctl status
-manage daemons, and
+.Cm agentctl runs
+inspect daemons and their runs, and
 .Cm agentctl stop
 and
 .Cm agentctl kill
@@ -146,15 +150,28 @@ Errors and warnings go to standard error in both modes.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl -json
-Write a JSONL stream to standard output: a session record, conversation records
+With
+.Cm do
+and
+.Cm attach ,
+write a JSONL stream to standard output: a session record, conversation records
 as they are written, and a closing result record.
+With
+.Cm list ,
+.Cm status ,
+and
+.Cm runs ,
+write one JSON object per line instead of the human-readable listing.
 Mutually exclusive with
 .Fl -sexp ;
 giving both is a usage error.
 Valid with
-.Cm do
+.Cm do ,
+.Cm attach ,
+.Cm list ,
+.Cm status ,
 and
-.Cm attach .
+.Cm runs .
 .It Fl -sexp
 Write the same records as
 .Fl -json ,
@@ -307,11 +324,49 @@ and
 .Fl -sexp
 mode the session header is replayed first.
 .It Cm list
-List running daemons and their sockets.
+List running daemons with their root, process id, and socket.
+With
+.Fl -json
+write one JSON object per daemon carrying
+.Cm id , root , socket , pid ,
+and
+.Cm started ;
+the output is empty when no daemon is running.
 .It Cm status Op Ar directory
 Show the daemon owning
 .Ar directory
-(default: current directory).
+(default: current directory): its
+.Cm id , root , pid , socket ,
+protocol generation, version, children, and background tasks.
+With
+.Fl -json
+write the daemon's status response as one JSON object with
+.Cm daemon , version , protocol , children ,
+and
+.Cm tasks
+fields.
+.It Cm runs Op Ar directory
+List the runs the daemon owning
+.Ar directory
+(default: current directory) knows about, newest first, with each run's id,
+state
+.Pq Cm queued , Cm running , No or Cm finished ,
+provider and model, and session id; a queued run also shows its position as
+.Ql q Ns Ar n .
+Pass an id to
+.Cm agentctl attach
+to replay a detached or finished run's journal.
+With
+.Fl -json
+write one JSON object per run carrying
+.Cm run_id , cwd , session_id , provider , model , started , last_seq , state ,
+.Cm active ,
+and
+.Cm queue_position
+when queued.
+.Cm agentctl runs
+never starts a daemon and exits 1 when none owns
+.Ar directory .
 .It Cm stop Op Ar directory
 Gracefully stop the closest daemon owning
 .Ar directory
@@ -548,6 +603,7 @@ git diff | agentctl do "review these changes"
 Start a run, detach, and follow it later from another shell:
 .Bd -literal -offset indent
 agentctl do --json "update the documentation"
+agentctl runs          # find the run id
 agentctl attach run-id
 .Ed
 .Pp

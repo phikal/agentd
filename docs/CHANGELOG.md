@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- `agentctl runs [DIR]` lists the daemon's queued, running, and recent finished runs with their
+  run ids, so a detached run's id can be found for `agentctl attach` without having captured it
+  from the original run stream. `agentctl list --json` writes one daemon object per line and
+  `agentctl status --json` writes the status response as one object; `agentctl runs --json`
+  writes one object per run. `--sexp` remains limited to `do` and `attach`.
+
 - The command line now matches the manual's contract: `-h` is accepted as short help,
   command-line usage errors (including unknown options) exit 2 instead of cmdliner's
   internal 124, `--json` and `--sexp` together are rejected as mutually exclusive, and the
