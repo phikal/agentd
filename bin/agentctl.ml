@@ -846,7 +846,7 @@ let do_main opts rest =
   let args_text = String.concat " " rest in
   let resuming = opts.resume <> None || opts.continue in
   let stdin_text =
-    if opts.resume = Some "latest" || opts.todo || String.trim args_text <> "" then ""
+    if opts.resume = Some "latest" || opts.todo then ""
     else if Unix.isatty Unix.stdin then ""
     else read_all_stdin ()
   in
@@ -1172,7 +1172,12 @@ let cmd =
       const make_opts $ todo_term $ json_term $ sexp_term $ verbose_term $ new_term $ continue_term $ resume_term
       $ provider_term $ model_term $ effort_term $ prompt_args_term)
   in
-  let term = Term.(const run $ opts_term) in
+  let term =
+    Term.(
+      const
+        (fun opts -> try run opts with Sys_error message when message = "Broken pipe" -> 0)
+        $ opts_term)
+  in
   Cmd.v info term
 
 let () = exit (Cmd.eval' cmd)

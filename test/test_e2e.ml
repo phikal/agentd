@@ -34,8 +34,8 @@ let env_of t extra =
   integration_env ~home:t.home ~config:t.config ~state:t.state ~runtime:t.runtime
     (("AGENTD_MOCK_SCRIPT", t.script) :: extra)
 
-let agentctl ?stdin_path t args extra =
-  run_proc ?stdin_path ~prog:t.agentctl ~args ~env:(env_of t extra) ~cwd:t.proj ()
+let agentctl ?stdin_path ?closed_stdout t args extra =
+  run_proc ?stdin_path ?closed_stdout ~prog:t.agentctl ~args ~env:(env_of t extra) ~cwd:t.proj ()
 
 let stop_daemons t =
   ignore (agentctl t [ "stop"; t.proj ] []);
@@ -1139,6 +1139,35 @@ let test_e2e_stdin_prompt () =
           check int "the run has a session file" 1
             (List.length (Session.list ~cwd:t.proj))))
 
+(* Piped input is appended after positional prompt arguments as context. *)
+let test_e2e_stdin_context () =
+  with_integration ~script_text:"text reviewed\nend-turn\n" "stdin-context" (fun t ->
+      let input = Filename.concat t.root "diff.txt" in
+      write_file input "diff --git a/x b/x\n+changed\n";
+      let result =
+        agentctl ~stdin_path:input t [ "do"; "--provider"; "mock"; "--json"; "review these changes" ] []
+      in
+      check int "argument and stdin exit 0" 0 (exit_code result);
+      let user_record =
+        List.find_opt (fun j -> Jsonu.get_string "kind" j = Some "user") (json_lines result.stdout)
+      in
+      check (option string) "positional prompt followed by piped context"
+        (Some "review these changes\n\ndiff --git a/x b/x\n+changed")
+        (Option.bind user_record (fun j -> Jsonu.get_string "text" j)))
+
+(* A consumer that exits early closes the pipe: agentctl stops quietly instead of dumping an
+   uncaught Broken pipe exception and exiting 125. *)
+let test_e2e_closed_stdout () =
+  with_integration ~script_text:"text hello\nend-turn\n" "closed-stdout" (fun t ->
+      let result =
+        agentctl ~closed_stdout:true t [ "do"; "--provider"; "mock"; "--json"; "hi" ] []
+      in
+      check int "a closed pipe exits cleanly" 0 (exit_code result);
+      check bool "no broken-pipe diagnostics" false
+        (contains_substring ~sub:"Broken pipe" result.stderr);
+      check bool "no internal-error diagnostics" false
+        (contains_substring ~sub:"internal error" result.stderr))
+
 (* A provider error ends the run with outcome=error and a nonzero exit status. *)
 let test_e2e_error_outcome () =
   with_integration ~script_text:"error upstream is down\nend-turn\n" "error-outcome" (fun t ->
@@ -1355,6 +1384,8 @@ let tests =
     test_case "sandbox" `Quick test_e2e_sandbox;
     test_case "resume" `Quick test_e2e_resume;
     test_case "stdin prompt" `Quick test_e2e_stdin_prompt;
+    test_case "stdin context" `Quick test_e2e_stdin_context;
+    test_case "closed stdout" `Quick test_e2e_closed_stdout;
     test_case "error outcome" `Quick test_e2e_error_outcome;
     test_case "max_turns" `Quick test_e2e_max_turns;
     test_case "continue" `Quick test_e2e_continue;
