@@ -191,10 +191,17 @@ let with_watcher ~env ~cwd f =
       if started then f (fun () -> wait_for_change ~env watcher)
       else f (polling_wait ~env)
 
-let run ~idle ~cwd ~submit =
+(* [on_idle] is called once before the first idle wait, so a caller can say that it found no
+   pending notes and is watching for changes. *)
+let run ?(on_idle = fun () -> ()) ~idle ~cwd ~submit () =
+  let announced = ref false in
   let rec loop seen =
     let fresh = scan ~cwd |> Notes.filter (fun key _ -> not (Notes.mem key seen)) in
     if Notes.is_empty fresh then begin
+      if not !announced then begin
+        announced := true;
+        on_idle ()
+      end;
       let keep_waiting = try idle () with Sys.Break -> false in
       if keep_waiting then loop seen else 0
     end
@@ -204,6 +211,12 @@ let run ~idle ~cwd ~submit =
       | code -> code
   in
   try loop Notes.empty with
-  | (Failure _ | Unix.Unix_error _ | Sys_error _) as error ->
-      prerr_endline ("agentctl: --todo: " ^ Printexc.to_string error);
+  | Unix.Unix_error (error, _, _) ->
+      prerr_endline ("agentctl: --todo: " ^ Unix.error_message error);
+      1
+  | Failure message ->
+      prerr_endline ("agentctl: --todo: " ^ message);
+      1
+  | Sys_error message ->
+      prerr_endline ("agentctl: --todo: " ^ message);
       1
