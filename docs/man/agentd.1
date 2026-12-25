@@ -46,7 +46,10 @@ It exits cleanly on
 .Dv SIGINT
 or
 .Dv SIGTERM
-after removing its registry entry.
+after removing its registry entry, and on its own once it has been idle for
+.Cm daemon.idle_timeout
+(default 30 minutes), so a daemon does not outlive the work it was started
+for.
 .Sh INSTALLATION
 .Nm
 and
@@ -145,6 +148,12 @@ Context usage percent that triggers auto compaction; default
 .It Cm context_limit Pq Ev AGENTD_CONTEXT_LIMIT
 Context window in tokens used for compaction decisions; default
 .Cm 128000 .
+.It Cm daemon.idle_timeout Pq Ev AGENTD_DAEMON_IDLE_TIMEOUT
+Exit after this long with no client connection, live run, or running task;
+default
+.Cm 30m .
+.Cm 0
+keeps the daemon running until it is stopped.
 .It Cm session_retention_days Pq Ev AGENTD_SESSION_RETENTION_DAYS
 Delete sessions idle for this many days; default
 .Cm 30 .

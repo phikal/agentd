@@ -72,6 +72,10 @@ let settings : setting list =
       description = "Context usage percentage that triggers auto compaction" };
     { key = "context_limit"; env = "AGENTD_CONTEXT_LIMIT"; default = "128000"; value_kind = `Int;
       description = "Context window in tokens used for compaction decisions" };
+    { key = "daemon.idle_timeout"; env = "AGENTD_DAEMON_IDLE_TIMEOUT"; default = "30m";
+      value_kind = `Duration;
+      description =
+        "Exit a daemon that has had no client, run, or task for this long; 0 keeps it running" };
     { key = "session_retention_days"; env = "AGENTD_SESSION_RETENTION_DAYS"; default = "30";
       value_kind = `Int; description = "Delete sessions idle for this many days" };
     { key = "no_agents_md"; env = "AGENTD_NO_AGENTS_MD"; default = "0"; value_kind = `Bool;

@@ -14,7 +14,12 @@ type state = {
   jobs : (string, unit -> Agent.result) Hashtbl.t;
   stop_flag : bool ref;
   stopping : bool ref;
+  connections : int ref;
+  last_activity : float ref;
 }
+
+(* Mark the daemon as busy now, so the idle timer of [wait_for_exit] starts over. *)
+let touch st = st.last_activity := Unix.gettimeofday ()
 
 let net st = Eio.Stdenv.net st.env
 let clock st = Eio.Stdenv.clock st.env
@@ -656,6 +661,11 @@ let dispatch (st : state) conn ~id ~method_name ~params =
    request fibers; the runs they started keep going in the daemon and stay available for
    [attach]. *)
 let handle_connection (st : state) flow =
+  touch st;
+  incr st.connections;
+  Fun.protect
+    ~finally:(fun () -> decr st.connections)
+    (fun () ->
   Protocol.with_connection (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t) (fun conn ->
       Switch.run @@ fun conn_sw ->
       let rec loop () =
@@ -664,6 +674,7 @@ let handle_connection (st : state) flow =
             (* A detached client leaves its run in the journal; re-attaching re-renders it. *)
             ()
         | Some msg ->
+            touch st;
             let id = Jsonu.get_int "id" msg in
             let method_name = Jsonu.get_string "method" msg in
             let params =
@@ -681,7 +692,7 @@ let handle_connection (st : state) flow =
             | None -> ());
             loop ()
       in
-      loop ())
+      loop ()))
 
 let run ~(env : Eio_unix.Stdenv.base) ~root =
   let exception Shutdown in
@@ -746,6 +757,8 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
                     jobs = Hashtbl.create 8;
                     stop_flag = ref false;
                     stopping = ref false;
+                    connections = ref 0;
+                    last_activity = ref (Unix.gettimeofday ());
                   }
                 in
                 (match Registry.parent_of root with
@@ -772,10 +785,28 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
                       accept_loop ()
                     in
                     accept_loop ());
-                (* Exit when told to stop, or once a graceful stop has drained all live runs. *)
+                (* Exit when told to stop, once a graceful stop has drained all live runs, or after
+                   [daemon.idle_timeout] with no client, run, or task to keep the daemon worth
+                   its process. 0 disables the idle timer. *)
+                let idle_timeout_s =
+                  float_of_int (Config.duration_ms cfg "daemon.idle_timeout") /. 1000.
+                in
+                let busy () =
+                  !(st.connections) > 0 || has_live_runs st
+                  || Task.running_count st.tasks > 0
+                in
                 let rec wait_for_exit () =
                   if !(st.stop_flag) then ()
                   else if !(st.stopping) && not (has_live_runs st) then ()
+                  else if busy () then begin
+                    touch st;
+                    Eio.Time.sleep (Eio.Stdenv.clock env) 0.1;
+                    wait_for_exit ()
+                  end
+                  else if
+                    idle_timeout_s > 0.
+                    && Unix.gettimeofday () -. !(st.last_activity) >= idle_timeout_s
+                  then ()
                   else begin
                     Eio.Time.sleep (Eio.Stdenv.clock env) 0.1;
                     wait_for_exit ()
