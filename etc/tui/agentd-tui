@@ -30,6 +30,8 @@ class App:
         self.model = ""
         self.lines = []  # (tag, text) tagged transcript lines
         self.prompt = ""
+        self.history = []  # submitted prompts, oldest first
+        self.history_pos = None  # index while browsing history; None when editing fresh
         self.queue = []
         self.proc = None
         self.scroll = 0
@@ -153,12 +155,41 @@ class App:
         if not prompt:
             return
         self.prompt = ""
+        self.history_pos = None
+        if not self.history or self.history[-1] != prompt:
+            self.history.append(prompt)
         self.scroll = 0
         if self.busy or self.queue:
             self.queue.append(prompt)
             self.lines.append(("notice", "queued: " + prompt))
         else:
             self.start(prompt)
+
+    def drop_queued(self):
+        if not self.queue:
+            return False
+        dropped = self.queue.pop()
+        self.lines.append(("notice", "dropped: " + dropped))
+        return True
+
+    def recall(self, step):
+        if not self.history:
+            return
+        if self.history_pos is None:
+            if step > 0:
+                return
+            self.history_pos = len(self.history) - 1
+        else:
+            pos = self.history_pos + step
+            if pos < 0:
+                self.history_pos = 0
+            elif pos >= len(self.history):
+                self.history_pos = None
+                self.prompt = ""
+                return
+            else:
+                self.history_pos = pos
+        self.prompt = self.history[self.history_pos]
 
     def interrupt(self):
         if self.proc is not None:
@@ -232,6 +263,17 @@ class App:
                     self.submit()
                 elif key in (curses.KEY_BACKSPACE, 8, 127):
                     self.prompt = self.prompt[:-1]
+                    self.history_pos = None
+                elif key == curses.KEY_UP:
+                    self.recall(-1)
+                elif key == curses.KEY_DOWN:
+                    self.recall(1)
+                elif key == 21:  # C-u: clear the input line, else drop the newest queued prompt
+                    if self.prompt:
+                        self.prompt = ""
+                        self.history_pos = None
+                    else:
+                        self.drop_queued()
                 elif key == curses.KEY_PPAGE:
                     self.scroll += max(1, screen.getmaxyx()[0] - 3)
                 elif key == curses.KEY_NPAGE:
@@ -261,8 +303,9 @@ class App:
 def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
         print("usage: agentd-tui\n\nType a prompt and press Enter. Prompts typed while "
-              "the agent is\nworking are queued. PgUp/PgDn scroll, C-c interrupts a run "
-              "or quits,\nC-d quits when idle.")
+              "the agent is\nworking are queued; C-u drops the newest queued prompt or clears "
+              "the input\nline, and Up/Down recall earlier prompts. PgUp/PgDn scroll, "
+              "C-c interrupts a\nrun or quits, C-d quits when idle.")
         return 0
     app = App(os.environ.get("AGENTD_TUI_AGENTCTL", "agentctl"), os.getcwd())
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
