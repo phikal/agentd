@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- An `etc/web/` example serves a small local web interface to agentd: a browser page with the
+  transcript, an input box, an interrupt button, and a prompt queue like `etc/tui/`, driven by
+  `agentctl do --json` and `--resume`, with a JSON state API and an end-to-end test
+  (`etc/web/test_web.py`).
+
 - The `etc/tui/` front end keeps an in-memory input history (Up/Down), draws queued prompts on
   their own rows directly above the input line instead of as transcript lines, and lets `C-u`
   clear the input line or, when it is empty, drop the newest queued prompt without adding a
