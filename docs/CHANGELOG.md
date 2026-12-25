@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Queue and retry notices appear on standard error without `--verbose`, and a `queued` record is
+  emitted in `--json` streams as it already was for `--sexp`.
+
 - Piped input is appended after positional prompt arguments again, as the manual documents, so
   `git diff | agentctl do "review these changes"` includes the diff.
 
