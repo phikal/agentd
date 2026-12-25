@@ -55,8 +55,7 @@ tasks that keep running when a command outlives its timeout.</li>
 Plain-text JSONL sessions that resume later, with manual and automatic context
 compaction.</li>
 <li>
-Git-style executable hooks for prompts and tool calls, plus an optional bubblewrap
-sandbox that confines tool writes to the session directory.</li>
+An optional bubblewrap sandbox that confines tool writes to the session directory.</li>
 <li>
 Automation: a <code>--json</code> record stream and newline-delimited JSON over Unix
 sockets for scripts, mail, and orchestrators.</li>
@@ -75,7 +74,7 @@ agentctl daemon list           # inspect running daemons
 
 <h2>How it is put together</h2>
 
-<svg viewBox="0 0 640 350" width="640" height="350" role="img" aria-label="agentctl talks to the per-tree agentd daemon over a Unix socket using JSONL; the daemon talks to the provider over HTTPS, runs tools and hooks, and stores sessions in XDG_STATE_HOME.">
+<svg viewBox="0 0 640 350" width="640" height="350" role="img" aria-label="agentctl talks to the per-tree agentd daemon over a Unix socket using JSONL; the daemon talks to the provider over HTTPS, runs tools and background tasks, and stores sessions in XDG_STATE_HOME.">
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L8,4 L0,8 Z" fill="currentColor"/>
@@ -101,14 +100,14 @@ agentctl daemon list           # inspect running daemons
     <text x="510" y="53">agentd (per tree)</text>
     <text x="485" y="128">provider</text>
     <text x="485" y="188">tools</text>
-    <text x="485" y="248">hooks</text>
+    <text x="485" y="248">tasks</text>
     <text x="485" y="308">sessions</text>
   </g>
   <g fill="currentColor" text-anchor="middle">
     <text x="305" y="30" font-size="12">Unix socket, <a href="https://jsonlines.org/">JSONL</a></text>
     <text x="485" y="144" font-size="11">HTTPS, streamed</text>
-    <text x="485" y="204" font-size="11">read, write, edit, bash, background tasks</text>
-    <text x="485" y="264" font-size="11">global and project</text>
+    <text x="485" y="204" font-size="11">read, write, edit, bash</text>
+    <text x="485" y="264" font-size="11">keep running across clients</text>
     <text x="485" y="324" font-size="11">XDG_STATE_HOME</text>
   </g>
 </svg>

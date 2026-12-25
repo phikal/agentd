@@ -23,7 +23,7 @@ pages into a staging directory, and deploys the site on every push to `website` 
 dispatched by hand).
 
 The manual pages are the documentation as well as the installed reference: install,
-providers, sessions, tools, hooks, the sandbox, daemons, scripting, and the file and
+providers, sessions, tools, the sandbox, daemons, scripting, and the file and
 environment layout are documented there, so update `docs/man/` on `master` first.
 
 ## Conventions
