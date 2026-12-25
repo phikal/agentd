@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `agentd-tui` gains `/provider` and `/model` pickers (or `ID`/`auto` arguments) listing the
+  result of `agentctl providers` and `agentctl models`; the selection reaches the next prompt
+  as `--provider`/`--model`, and changing the provider resets the model to automatic.
+
 - `agentctl providers [--json]` lists the configured providers with whether each is usable and
   why not, and `agentctl models [PROVIDER]` lists the model ids a provider reports from its
   `/models` endpoint; both read configuration directly and never start a daemon. The scripted

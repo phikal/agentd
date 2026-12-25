@@ -28,6 +28,18 @@ agentd-tui                     # in the directory the agent should work on
 | `C-d` | quit when idle with an empty input line |
 | `PgUp`, `PgDn` | scroll the transcript |
 
+## Provider and model selection
+
+`/provider` opens a picker listing the configured providers from `agentctl providers` (with
+unavailable ones and the reason shown); `Enter` selects, `Esc` cancels. `/provider ID` selects
+without opening a picker, and `/provider auto` returns to the configured provider. `/model`
+opens a picker of the current provider's models from `agentctl models`, with an `auto` entry
+that infers a model from the provider's `/models` catalog; `/model ID` selects directly.
+
+The selection is passed to the next `agentd-do` prompt as `--provider`/`--model`, and changing
+the provider resets the model to `auto` so a model id from the old provider is not carried over.
+The status bar shows the pending selection before the last reported provider and model.
+
 ## Queueing
 
 While a run is in flight, submitted prompts are appended to a queue and drawn on their own
