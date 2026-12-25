@@ -25,6 +25,11 @@
   `model_label` and `served_model` fields of the turn's `turn_usage` record. The scripted
   `mock` provider gains a `model NAME` directive to exercise this.
 
+- The website's hooks demo is gone, the home page shows a short recorded session with semantic
+  `<kbd>`, `<samp>`, and `<var>` markup, and the older `agentctl daemon ...`, `agentctl -c
+  PROMPT`, and `agentctl --attach=ID` spellings in the demo pages are replaced with the current
+  commands.
+
 - A client that stops reading (an interactive session with prompts typed ahead, or any client
   killed mid-stream) no longer takes the daemon down with it. Writing into a connection the
   daemon had given up on failed inside a mutex-protected section, which disabled that connection's
