@@ -3,7 +3,8 @@
 `etc/web/agentd-web` is a small local web interface for agentd, built on the same
 `agentctl do --json` records as the [terminal front end](../tui/README.md). It serves one
 conversation for the directory it was started in: the transcript, an input box, an
-interrupt button, and the prompt queue are all updated in the browser as runs progress.
+interrupt button, and the prompt queue are all updated in the browser as runs progress. A
+recorded session is on the [web demo page](https://phikal.github.io/agentd/demos/web.html).
 
 It is Python 3 with the standard library only (`http.server`, `json`, `urllib`, `subprocess`);
 nothing in the core is web-aware.
