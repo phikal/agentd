@@ -21,6 +21,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SERVER = os.path.join(HERE, "agentd-ircd")
+AGENT_DO = os.path.join(ROOT, "_build", "default", "bin", "agent_do.exe")
 AGENTCTL = os.path.join(ROOT, "_build", "default", "bin", "agentctl.exe")
 
 
@@ -92,8 +93,9 @@ def start_server(env):
 
 
 def main():
-    if not os.path.exists(AGENTCTL):
-        raise SystemExit(f"missing {AGENTCTL}; run `make` first")
+    for binary in (AGENT_DO, AGENTCTL):
+        if not os.path.exists(binary):
+            raise SystemExit(f"missing {binary}; run `make` first")
     temp = tempfile.mkdtemp(prefix="agentd-irc-test-")
     home = os.path.join(temp, "home")
     config = os.path.join(temp, "config")
@@ -107,7 +109,7 @@ def main():
         # Each new session starts at the first scripted turn; resuming advances it.
         for answer in ("first answer", "second answer"):
             handle.write(f"text {answer}\nend-turn\n")
-    # No IRC-specific provider variable is needed: agentctl reads this just like
+    # No IRC-specific provider variable is needed: agent-do reads this just like
     # it does for any other client.
     config_dir = os.path.join(config, "agentd")
     os.makedirs(config_dir, exist_ok=True)
@@ -123,7 +125,7 @@ def main():
         "AGENTD_IRC_NICK": "agentd",
         "AGENTD_IRC_ALLOW": "alice",
         "AGENTD_IRC_DIR": work,
-        "AGENTD_IRC_AGENTCTL": AGENTCTL,
+        "AGENTD_IRC_AGENT_DO": AGENT_DO,
         "AGENTD_IRC_STATE_FILE": os.path.join(state, "irc.json"),
     }
     server = None
