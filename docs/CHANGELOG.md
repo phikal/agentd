@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `write` and `edit` refuse Emacs interlock, autosave, and backup files and Vim swap siblings,
+  including dangling symlinks, before forwarding the request to another daemon. Shell commands
+  are not affected.
+
 - Daemon startup rejects a pre-existing runtime directory that is not owned by the current user
   or does not have mode `0700`, instead of silently changing its permissions and using it for
   sockets and registry entries.

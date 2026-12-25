@@ -134,6 +134,66 @@ let is_subpath ~root path =
       && String.sub path 0 (String.length root) = root
       && path.[String.length root] = '/')
 
+(* Whether [path] is an editor sidecar or has one belonging to it. *)
+let editor_lock path =
+  let dir = Filename.dirname path in
+  let name = Filename.basename path in
+  let vim_extension extension =
+    String.length extension = 3 && extension.[0] = 's'
+    &&
+    let second = extension.[1] and last = extension.[2] in
+    second >= 'a' && second <= 'w' && last >= 'a' && last <= 'z'
+    && (second < 'w' || last <= 'p')
+  in
+  let vim_name file_name =
+    match String.rindex_opt file_name '.' with
+    | Some dot when dot > 0 && String.length file_name - dot = 4 ->
+        vim_extension (String.sub file_name (dot + 1) 3)
+    | _ -> false
+  in
+  let emacs_name file_name =
+    let file_length = String.length file_name in
+    (file_length >= 3 && file_name.[0] = '.' && file_name.[1] = '#')
+    || (file_length >= 3 && file_name.[0] = '#' && file_name.[file_length - 1] = '#')
+    || String.ends_with ~suffix:"~" file_name
+  in
+  let emacs_version file_name =
+    let prefix = name ^ ".~" in
+    let prefix_length = String.length prefix in
+    String.starts_with ~prefix file_name && String.ends_with ~suffix:"~" file_name
+    && String.length file_name > prefix_length + 1
+    &&
+    let version =
+      String.sub file_name prefix_length (String.length file_name - prefix_length - 1)
+    in
+    String.for_all
+      (fun c -> (c >= '0' && c <= '9') || c = '.' || c = '-' || c = ':') version
+  in
+  let direct = emacs_name name || vim_name name in
+  if direct then true
+  else
+    (* Directory entries include dangling symlinks, unlike [Sys.file_exists]. *)
+    let entries = try Sys.readdir dir with _ -> [||] in
+    let emacs_sidecar entry =
+      entry = ".#" ^ name || entry = "#" ^ name ^ "#" || entry = name ^ "~"
+      || emacs_version entry
+    in
+    let vim_sidecar entry =
+      let bases = [ name; "." ^ name ] in
+      List.exists
+        (fun base ->
+          let prefix = base ^ "." in
+          String.starts_with ~prefix entry
+          &&
+          let extension =
+            String.sub entry (String.length prefix)
+              (String.length entry - String.length prefix)
+          in
+          vim_extension extension)
+        bases
+    in
+    Array.exists (fun entry -> emacs_sidecar entry || vim_sidecar entry) entries
+
 let expand_home path =
   if path = "~" then home ()
   else if String.length path >= 2 && path.[0] = '~' && path.[1] = '/' then
