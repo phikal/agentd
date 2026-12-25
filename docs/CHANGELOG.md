@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- The Emacs front end (`etc/emacs/agentd.el`) is gone, with `agentctl do --sexp` and
+  `agentctl attach --sexp`, the mutually exclusive `--json`/`--sexp` check, and `lib/sexp.ml`
+  that serialized records for it. The JSON record stream, `lib/paths.ml`'s editor lock and
+  swap protection, and the rest of the CLI are unchanged.
+
 - `agentctl` gains `help [COMMAND]` and `version` subcommands. `agentctl help` prints the
   top-level help, `agentctl do --help` (and `-h`) prints a short page for that subcommand
   listing only the options it accepts, and an option given to a subcommand that does not

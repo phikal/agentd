@@ -8,7 +8,6 @@ open Cmdliner
 type opts = {
   todo : bool;
   json : bool;
-  sexp : bool;
   verbose : bool;
   new_daemon : bool;
   continue : bool;
@@ -21,12 +20,11 @@ type opts = {
 
 let nonempty = function Some "" | None -> None | Some v -> Some v
 
-(* How a run writes its records to standard output: nothing but the assistant's text, one JSON
-   object per line, or one s-expression per line for readers that parse those ([--sexp]). *)
-type output_mode = Plain | Json | Sexp
+(* How a run writes its records to standard output: nothing but the assistant's text, or one
+   JSON object per line ([--json]). *)
+type output_mode = Plain | Json
 
-let output_mode (opts : opts) =
-  if opts.json then Json else if opts.sexp then Sexp else Plain
+let output_mode (opts : opts) = if opts.json then Json else Plain
 
 (* Plain output is a terminal boundary. Structured records bypass this sanitizer so their
    contents and framing remain unchanged. *)
@@ -48,13 +46,9 @@ let print_record ~(mode : output_mode) json =
       print_string (Jsonu.to_string json);
       print_char '\n';
       flush stdout
-  | Sexp ->
-      print_string (Sexp.of_json_line json);
-      print_char '\n';
-      flush stdout
 
-(* Add the [type] field an s-expression record stream dispatches on to a record that only carries
-   its own [kind], keeping the record's fields in order. *)
+(* Add the [type] field a record stream dispatches on to a record that only carries its own
+   [kind], keeping the record's fields in order. *)
 let typed_record kind json =
   let fields = match json with `Assoc fields -> fields | other -> [ ("value", other) ] in
   `Assoc (("type", `String kind) :: fields)
@@ -305,44 +299,25 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result 
 
 (* ---- One-shot run ---- *)
 
-(* Write the record stream for one event, in [--json] or [--sexp] mode. Returns whether the mode
-   streams records at all, so a plain run falls through to its own rendering. *)
+(* Write the record stream for one event, in [--json] mode. Returns whether the mode streams
+   records at all, so a plain run falls through to its own rendering. *)
 let emit_event_record ~mode ~cwd event =
   if mode = Plain then false
   else begin
-    (match (Jsonu.get_string "kind" event, mode) with
-    | Some "started", _ ->
+    (match Jsonu.get_string "kind" event with
+    | Some "started" ->
         print_record ~mode
           (session_record ~cwd
              ~session_id:(Jsonu.get_string "session_id" event)
              ~provider:(Option.value (Jsonu.get_string "provider" event) ~default:"")
              ~model:(Option.value (Jsonu.get_string "model" event) ~default:"")
              ~effort:(Jsonu.get_string "effort" event))
-    | Some "text_delta", Sexp -> (
-        match Jsonu.get_string "text" event with
-        | Some text ->
-            print_record ~mode
-              (Jsonu.obj
-                 [
-                   Jsonu.field "type" (`String "text");
-                   Jsonu.field "text" (`String text);
-                 ])
-        | None -> ())
-    | Some "item", _ -> (
+    | Some "item" -> (
         match Jsonu.get_obj "record" event with
-        | Some record ->
-            (* An item record carries its own [kind], so the s-expression stream types it
-               [item]; a session control record already carries its own [type]. *)
-            let record =
-              match (mode, Jsonu.get_string "type" record) with
-              | Sexp, Some _ -> record
-              | Sexp, None -> typed_record "item" record
-              | _ -> record
-            in
-            print_record ~mode record
+        | Some record -> print_record ~mode record
         | None -> ())
-    | Some "retry", _ -> print_record ~mode (typed_record "retry" event)
-    | Some "queued", _ -> print_record ~mode (typed_record "queued" event)
+    | Some "retry" -> print_record ~mode (typed_record "retry" event)
+    | Some "queued" -> print_record ~mode (typed_record "queued" event)
     | _ -> ());
     true
   end
@@ -1177,7 +1152,6 @@ let allowed_options = function
       [
         "todo";
         "json";
-        "sexp";
         "verbose";
         "new";
         "continue";
@@ -1187,7 +1161,7 @@ let allowed_options = function
         "effort";
       ]
   | "shell" -> [ "verbose"; "new"; "continue"; "resume"; "provider"; "model"; "effort" ]
-  | "attach" -> [ "json"; "sexp"; "verbose" ]
+  | "attach" -> [ "json"; "verbose" ]
   | "sessions" | "list" | "status" | "runs" | "stop" | "kill" -> [ "json" ]
   | "help" | "version" -> []
   | _ -> []
@@ -1199,7 +1173,6 @@ let supplied_options (opts : opts) =
     [
       ("--todo", opts.todo);
       ("--json", opts.json);
-      ("--sexp", opts.sexp);
       ("--verbose", opts.verbose);
       ("--new", opts.new_daemon);
       ("--continue", opts.continue);
@@ -1241,10 +1214,6 @@ let json_doc =
   "Write JSON output: with 'agentctl do' and 'attach', a JSONL stream of conversation and result \
    records; with 'list', 'status', 'runs', 'sessions', 'stop', and 'kill', one JSON object per \
    line."
-
-let sexp_doc =
-  "Like --json, but write one s-expression per line: a keyword plist that an s-expression reader \
-   such as Emacs reads without a JSON parser."
 
 let verbose_doc =
   "Show the diagnostics that are not part of the assistant's response on standard error."
@@ -1293,7 +1262,6 @@ let print_command_help command =
     [
       ("todo", "--todo", todo_doc);
       ("json", "--json", json_doc);
-      ("sexp", "--sexp", sexp_doc);
       ("verbose", "-v, --verbose", verbose_doc);
       ("new", "--new", new_doc);
       ("continue", "-c, --continue", continue_doc);
@@ -1379,11 +1347,6 @@ let argv_with_short_help argv =
       rewrite 0 []
 
 let run opts =
-  if opts.json && opts.sexp then begin
-    prerr_endline "agentctl: --json and --sexp are mutually exclusive";
-    2
-  end
-  else
   let subcommand, rest =
     if aliased_binary () then
       (* A renamed binary (e.g. a 'deepseek' symlink to agentctl) behaves like 'agentctl do',
@@ -1434,7 +1397,6 @@ let run opts =
           2)
 
 let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
-let sexp_term = Arg.(value & flag & info [ "sexp" ] ~doc:sexp_doc)
 let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)
 let new_term = Arg.(value & flag & info [ "new" ] ~doc:new_doc)
 let continue_term = Arg.(value & flag & info [ "c"; "continue" ] ~doc:continue_doc)
@@ -1453,11 +1415,10 @@ let prompt_args_term =
 
 let todo_term = Arg.(value & flag & info [ "todo" ] ~doc:todo_doc)
 
-let make_opts todo json sexp verbose new_daemon continue resume provider model effort prompt_args =
+let make_opts todo json verbose new_daemon continue resume provider model effort prompt_args =
   {
     todo;
     json;
-    sexp;
     verbose;
     new_daemon;
     continue;
@@ -1489,7 +1450,7 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ todo_term $ json_term $ sexp_term $ verbose_term $ new_term $ continue_term $ resume_term
+      const make_opts $ todo_term $ json_term $ verbose_term $ new_term $ continue_term $ resume_term
       $ provider_term $ model_term $ effort_term $ prompt_args_term)
   in
   let term =

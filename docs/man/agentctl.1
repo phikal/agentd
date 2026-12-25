@@ -184,9 +184,6 @@ With
 and
 .Cm kill ,
 write one JSON object per line instead of the human-readable listing.
-Mutually exclusive with
-.Fl -sexp ;
-giving both is a usage error.
 Valid with
 .Cm do ,
 .Cm attach ,
@@ -199,22 +196,6 @@ and
 .Cm kill .
 Any other option used with a subcommand that does not accept it is a usage
 error.
-.It Fl -sexp
-Write the same records as
-.Fl -json ,
-one s-expression per line: a keyword plist in which object keys are keywords,
-JSON null and false are
-.Cm nil ,
-true is
-.Cm t ,
-arrays are lists, and strings are double-quoted.
-It exists so front ends written in an s-expression language (see
-.Pa etc/emacs/ )
-can read the stream without a JSON parser.
-Valid with
-.Cm do
-and
-.Cm attach .
 .It Fl c , Fl -continue
 Resume the most recent session for the current directory.
 .It Fl -todo
@@ -349,8 +330,6 @@ is executing.
 The run's journal is replayed from the beginning, so output produced before
 attaching is not lost; in
 .Fl -json
-and
-.Fl -sexp
 mode the session header is replayed first.
 .It Cm list
 List running daemons with their root, process id, and socket.
@@ -680,9 +659,6 @@ directory shipped with the source drives
 and
 .Fl -resume
 from IMAP and SMTP,
-.Pa etc/emacs/
-is a thin Emacs front end built on
-.Nm do Fl -sexp ,
 .Pa etc/tui/
 is a curses front end that queues prompts typed while a run is in flight, and
 .Pa docs/philosophy.md

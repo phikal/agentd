@@ -1433,24 +1433,6 @@ let test_resolve_cheap () =
       | Ok _ -> fail "an unknown provider must not pass the offline preflight"
       | Error message -> check string "offline preflight reports unknown provider" "unknown provider nope" message)
 
-(* The --sexp stream: one keyword plist per line, JSON null and false as nil, true as t,
-   strings quoted with the escapes an s-expression reader understands, floats with a decimal
-   point. *)
-let test_sexp () =
-  let sexp json = Sexp.of_json_line (Option.get (Jsonu.parse_opt json)) in
-  check string "plist fields keep their order"
-    {|(:type "item" :kind "tool_call" :count 2)|}
-    (sexp {|{"type":"item","kind":"tool_call","count":2}|});
-  check string "null, booleans, and optional fields" {|(:effort nil :ok t :bad nil)|}
-    (sexp {|{"effort":null,"ok":true,"bad":false}|});
-  check string "strings escape quotes, backslashes, and newlines"
-    {|(:text "a\"b\\c\nd\te\rf\x01")|}
-    (sexp {|{"text":"a\"b\\c\nd\te\rf\u0001"}|});
-  check string "nested objects and arrays" {|(:usage (:input 7 :output 3) :runs (1 2))|}
-    (sexp {|{"usage":{"input":7,"output":3},"runs":[1,2]}|});
-  check string "floats keep a decimal point" {|(:cost 0.0025 :whole 2.0)|}
-    (sexp {|{"cost":0.0025,"whole":2.0}|})
-
 let test_ids () =
   let id = Ids.uuid () in
   check int "uuid length" 36 (String.length id);
@@ -1469,7 +1451,6 @@ let test_ids () =
 let tests =
   [
     test_case "jsonu sanitizes invalid utf8" `Quick test_jsonu;
-    test_case "sexp records" `Quick test_sexp;
     test_case "uuids" `Quick test_ids;
     test_case "types json roundtrip and context" `Quick test_types_roundtrip;
     test_case "paths" `Quick test_paths;

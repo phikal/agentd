@@ -86,111 +86,6 @@ let test_e2e_oneshot () =
       check bool "verbose stderr banner" true
         (String.starts_with ~prefix:"agentctl: mock | mock" verbose.stderr))
 
-(* --sexp writes the same records as --json, one s-expression plist per line. *)
-let test_e2e_sexp () =
-  with_integration ~script_text:"text hello from mock\nusage in=7 out=3\nend-turn\n" "sexp"
-    (fun t ->
-      let result = agentctl t [ "do"; "--provider"; "mock"; "--sexp"; "hello" ] [] in
-      check int "exit 0" 0 (exit_code result);
-      let lines = String.split_on_char '\n' (String.trim result.stdout) in
-      check bool "each record is one list" true
-        (List.for_all (fun l -> String.starts_with ~prefix:"(:type " l) lines);
-      check bool "session record" true
-        (List.exists
-           (fun l -> contains_substring ~sub:{|:provider "mock"|} l)
-           lines);
-      check bool "streamed text record" true
-        (List.exists (fun l -> l = {|(:type "text" :text "hello from mock")|}) lines);
-      let result_line = List.find (fun l -> contains_substring ~sub:{|:outcome |} l) lines in
-      check bool "result outcome and text" true
-        (contains_substring ~sub:{|:outcome "complete"|} result_line
-        && contains_substring ~sub:{|:text "hello from mock"|} result_line);
-      (* The records read back as s-expressions in an s-expression language. *)
-      (match Paths.which "emacs" with
-      | None -> ()
-      | Some emacs ->
-          let programme =
-            Printf.sprintf
-              {|(with-temp-buffer (insert-file-contents "%s") (let (records) (condition-case nil (while t (push (read (current-buffer)) records)) (end-of-file nil)) (let ((result (car records))) (princ (concat (plist-get result :outcome) "|" (plist-get result :text))))))|}
-              (Filename.concat t.root "records.sexp")
-          in
-          write_file (Filename.concat t.root "records.sexp") result.stdout;
-          let checked =
-            run_proc ~prog:emacs ~args:[ "--batch"; "--eval"; programme ] ~env:(env_of t [])
-              ~cwd:t.proj ()
-          in
-          check string "emacs reads every record back" "complete|hello from mock"
-            checked.stdout))
-
-(* The Emacs front end in etc/emacs/: the minor mode reports the daemon that owns a
-   directory, a prompt is rendered into its conversation buffer, and a buffer visiting a file
-   the agent edits is read-only while the run lasts and reloaded and writable afterwards. *)
-let test_e2e_emacs_front_end () =
-  let candidates = [ "../etc/emacs/agentd.el"; "../../etc/emacs/agentd.el" ] in
-  match (Paths.which "emacs", List.find_opt Sys.file_exists candidates) with
-  | Some emacs, Some front_end ->
-      let front_end = Paths.canonical front_end in
-      let script =
-        "tool edit {\"path\": \"notes.txt\", \"old_string\": \"beta\", \"new_string\": \"gamma\"}\n\
-         tool write {\"path\": \"locked.txt\", \"content\": \"updated\"}\n\
-         end-turn\n\
-         delay 150\n\
-         text notes.txt now ends in gamma.\n\
-         end-turn\n"
-      in
-      with_integration ~script_text:script "emacs" (fun t ->
-          write_file (Filename.concat t.proj "notes.txt") "alpha\nbeta\n";
-          write_file (Filename.concat t.proj "locked.txt") "original";
-          let programme =
-            Printf.sprintf
-              {|(progn
-                  (load-file %S)
-                  (require 'agentd)
-                  (setq agentd-program %S)
-                  (let* ((default-directory %S)
-                         (file-buffer (find-file-noselect "notes.txt"))
-                         (locked (find-file-noselect "locked.txt"))
-                         (protected nil)
-                         (proc (progn (with-current-buffer locked (setq buffer-read-only t))
-                                      (agentd-prompt "change beta to gamma"))))
-                    (while (process-live-p proc)
-                      (accept-process-output proc 0.05)
-                      (when (buffer-local-value 'buffer-read-only file-buffer)
-                        (setq protected t)))
-                    (accept-process-output proc 0.3)
-                    (princ (format "protected=%%s\n" protected))
-                    (princ (format "writable-after=%%s\n"
-                                   (not (buffer-local-value 'buffer-read-only file-buffer))))
-                    (princ (format "locked=%%s\n" (with-current-buffer locked
-                                                   (and buffer-read-only (buffer-string)))))
-                    (princ (format "content=%%s\n"
-                                   (with-current-buffer file-buffer (buffer-string))))
-                    (princ (format "daemon=%%s\n" (and (agentd--owned-p default-directory) t)))
-                    (princ (format "conversation=%%s\n"
-                                   (with-current-buffer
-                                       (agentd--conversation-buffer default-directory)
-                                     (buffer-string))))))|}
-              front_end t.agentctl (t.proj ^ "/")
-          in
-          let checked =
-            run_proc ~prog:emacs
-              ~args:[ "--batch"; "--eval"; programme ]
-              ~env:(env_of t [ ("AGENTD_PROVIDER", "mock") ]) ~cwd:t.proj ()
-          in
-          let out = checked.stdout in
-          let has line = contains_substring ~sub:line out in
-          check int "emacs exits 0" 0 (exit_code checked);
-          check bool "the open file is read-only while the agent edits it" true
-            (has "protected=t");
-          check bool "the buffer is writable again afterwards" true
-            (has "writable-after=t");
-          check bool "read-only buffers stay read-only after reload" true (has "locked=updated");
-          check bool "the buffer is reloaded from disk" true (has "content=alpha\ngamma\n");
-          check bool "the agent's directory is known" true (has "daemon=t");
-          check bool "the conversation shows the answer" true
-            (has "notes.txt now ends in gamma."))
-  | _ -> ()
-
 (* The TUI front end in etc/tui/: prompts typed while a run is still going are queued and
    sent afterwards, each resuming the session the first one started. Driven through a pty
    because curses needs a terminal. *)
@@ -1559,16 +1454,10 @@ let test_e2e_inspect_json () =
       | _ -> fail "both runs must report a run_id");
       let plain_runs = agentctl t [ "runs" ] [] in
       check bool "plain runs names the finished runs" true
-        (contains_substring ~sub:"finished  mock/mock  session " plain_runs.stdout);
-      (* --sexp is still limited to do and attach. *)
-      List.iter
-        (fun args ->
-          let rejected = agentctl t (args @ [ "--sexp" ]) [] in
-          check int ("--sexp rejected for " ^ String.concat " " args) 2 (exit_code rejected))
-        [ [ "list" ]; [ "status"; t.proj ]; [ "runs"; t.proj ] ])
+        (contains_substring ~sub:"finished  mock/mock  session " plain_runs.stdout))
 
-(* The command line agrees with the manual: -h is short help, usage errors exit 2, and
-   mutually exclusive output modes are rejected instead of silently picking one. *)
+(* The command line agrees with the manual: -h is short help and usage errors exit 2 instead
+   of cmdliner's internal status. *)
 let test_e2e_cli_usage () =
   with_integration "cli-usage" (fun t ->
       let short = agentctl t [ "-h" ] [] in
@@ -1576,10 +1465,6 @@ let test_e2e_cli_usage () =
       check bool "-h prints help" true (contains_substring ~sub:"agentctl - line-oriented" short.stdout);
       let bogus = agentctl t [ "do"; "--bogus"; "hi" ] [] in
       check int "unknown option exits 2" 2 (exit_code bogus);
-      let both = agentctl t [ "do"; "--json"; "--sexp"; "hi" ] [] in
-      check int "--json --sexp exits 2" 2 (exit_code both);
-      check bool "the conflict is explained" true
-        (contains_substring ~sub:"mutually exclusive" both.stderr);
       (* 'help' and 'version' are subcommands, and per-subcommand help lists only the options
          that command accepts. *)
       let helped = agentctl t [ "help" ] [] in
@@ -1591,13 +1476,13 @@ let test_e2e_cli_usage () =
       check bool "help do names the subcommand" true
         (contains_substring ~sub:"agentctl do - " do_help.stdout);
       check bool "help do lists its options" true
-        (contains_substring ~sub:"--sexp" do_help.stdout);
+        (contains_substring ~sub:"--json" do_help.stdout);
       let list_help = agentctl t [ "list"; "--help" ] [] in
       check int "list --help exits 0" 0 (exit_code list_help);
       check bool "list --help names the subcommand" true
         (contains_substring ~sub:"agentctl list - " list_help.stdout);
       check bool "list --help omits unrelated options" false
-        (contains_substring ~sub:"--sexp" list_help.stdout);
+        (contains_substring ~sub:"--todo" list_help.stdout);
       let version = agentctl t [ "version" ] [] in
       check int "version exits 0" 0 (exit_code version);
       check string "version prints the version" (Version.version ^ "\n") version.stdout;
@@ -1664,8 +1549,6 @@ let tests =
     test_case "todo does not restart daemon" `Quick test_e2e_todo_does_not_restart_daemon;
     test_case "todo interrupt correction" `Slow test_e2e_todo_interrupt;
     test_case "one-shot output" `Quick test_e2e_oneshot;
-    test_case "sexp records" `Quick test_e2e_sexp;
-    test_case "emacs front end" `Quick test_e2e_emacs_front_end;
     test_case "tui front end" `Quick test_e2e_tui_front_end;
     test_case "tool loop" `Quick test_e2e_tools;
     test_case "plain tool annotations" `Quick test_e2e_plain_tool_annotations;
