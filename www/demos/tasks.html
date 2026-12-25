@@ -28,7 +28,7 @@
 <p>
 A <code>bash</code> command that outlives its timeout is not killed. It detaches into a
 background task owned by the daemon, the tool returns immediately with the task id, and the
-output is collected later with <code>task_wait</code> (or inspected from the REPL with
+output is collected later with <code>wait</code> (or inspected from the REPL with
 <code>/tasks</code>).
 </p>
 
@@ -41,10 +41,10 @@ while the task was still running, and the second prompt collected it:
 <pre>
 $ agentctl --provider mock
 &gt; [bash] sleep 6; echo build finished
-	command still running after 1s; started background task t1 (use task_wait to collect output)
+	command still running after 1s; started background task t1 (use wait to collect output)
 Started the build in the background; it is still running.
 &gt; t1  running  sleep 6; echo build finished
-&gt; [task_wait] t1
+&gt; [wait] t1
 	t1: exited 0
 	build finished
 The build finished.
@@ -67,9 +67,9 @@ collect its output
 <ul>
 <li>The first <code>[bash]</code> result reports the timeout and the task id instead of a
     killed command: <code>command still running after 1s; started background task t1 (use
-    task_wait to collect output)</code>.</li>
+    wait to collect output)</code>.</li>
 <li>The first <code>/tasks</code> shows <code>t1  running  sleep 6; echo build finished</code>.</li>
-<li><code>[task_wait] t1</code> blocks until the task ends and returns its exit status and
+<li><code>[wait] t1</code> blocks until the task ends and returns its exit status and
     collected output: <code>t1: exited 0</code> followed by <code>build finished</code>.</li>
 <li>The second <code>/tasks</code> shows <code>t1  exited 0</code>, the finished state.</li>
 </ul>
@@ -80,15 +80,15 @@ The default timeout is <code>bash.timeout</code> (2 minutes); the model can pass
 <code>background</code> directly to start a task without waiting at all. Tasks are bound to the
 session that started them, so <code>/tasks kill &lt;id&gt;</code> or <code>/tasks kill all</code>
 stops them, and they keep running across client invocations because the daemon owns them,
-not the client. <code>task_wait</code> takes a timeout (<code>task.wait_timeout</code>, 10 minutes
+not the client. <code>wait</code> takes a timeout (<code>task.wait_timeout</code>, 10 minutes
 by default) and a <code>kill</code> flag. <code>no_tasks</code>
-(<code>AGENTD_NO_TASKS=1</code>) removes the whole mechanism, including the <code>task_wait</code>
+(<code>AGENTD_NO_TASKS=1</code>) removes the whole mechanism, including the <code>wait</code>
 tool.
 </p>
 
 <p>
 The same model-facing tools are <code>read</code>, <code>edit</code>, <code>write</code>,
-<code>bash</code>, and <code>task_wait</code>. File tools resolve relative paths against the
+<code>bash</code>, and <code>wait</code>. File tools resolve relative paths against the
 session directory and are forwarded to the daemon that owns the target path when it is not
 this one.
 </p>
