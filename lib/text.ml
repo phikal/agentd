@@ -177,3 +177,21 @@ let replace ~limit ~needle ~replacement text =
 let replace_all ~needle ~replacement text = replace ~limit:max_int ~needle ~replacement text
 
 let replace_first ~needle ~replacement text = replace ~limit:1 ~needle ~replacement text
+
+(* Collapse newlines and carriage returns to single spaces for one-line summaries. *)
+let one_line text =
+  let buf = Buffer.create (String.length text) in
+  String.iter
+    (fun c -> if c = '\n' || c = '\r' then Buffer.add_char buf ' ' else Buffer.add_char buf c)
+    text;
+  Buffer.contents buf
+
+(* Truncate [text] to at most [width] bytes, ending with an ellipsis when shortened. Invalid
+   UTF-8 is replaced first so a cut cannot split a character. *)
+let elide ~width text =
+  let text = sanitize_terminal_text text in
+  let text = one_line text in
+  if width <= 0 then ""
+  else if String.length text <= width then text
+  else if width <= 3 then String.sub text 0 width
+  else String.sub text 0 (width - 3) ^ "..."
