@@ -62,3 +62,7 @@ jobs:
       - name: Run the mail example end to end
         if: steps.checkout.outputs.checked_out == 'true'
         run: python3 etc/mail/test_mail.py
+
+      - name: Run the web example end to end
+        if: steps.checkout.outputs.checked_out == 'true'
+        run: python3 etc/web/test_web.py
