@@ -1024,11 +1024,16 @@ let test_todo () =
         | 2 ->
             check bool "new file" true (contains_substring ~sub:"TODO.md" prompt);
             check bool "moved note" false (contains_substring ~sub:"source" prompt);
+            write "source" "\ncode // TODO: initial\ncode // TODO: initial";
+            0
+        | 3 ->
+            check bool "additional copy" true (contains_substring ~sub:"\"source\":3" prompt);
+            check bool "original not repeated" false (contains_substring ~sub:"\"source\":2" prompt);
             0
         | _ -> fail "repeated work"
       in
       check int "finished" 0 (Todo.run ~cwd ~submit);
-      check int "two batches" 2 !calls)
+      check int "three batches" 3 !calls)
 
 let test_task_environment () =
   let cfg = { Config.env = [ ("AGENTD_PROVIDERS_CUSTOM_API_KEY_ENV", "CUSTOM_KEY") ] } in

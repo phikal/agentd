@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 - `agentctl --todo` processes TODO files and comments without prompting and rescans
-  after each successful run for notes added while the agent worked.
+  after each successful run for new notes, including repeated comments in one file.
 
 - Bash tools no longer inherit configured provider API keys or provider header variables.
   This limits accidental disclosure, not access to credentials stored on disk.
