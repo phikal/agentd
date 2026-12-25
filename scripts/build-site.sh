@@ -31,7 +31,8 @@ fi
 
 mkdir -p "$out"
 
-# $1 = page name without the section suffix (agentctl, agentd)
+# $1 = page name without the section suffix (agent-do, agent-shell, agent-todo,
+# agentctl, agentd)
 render() {
   name=$1
   src="$man/$name.1"
@@ -57,7 +58,7 @@ render() {
           out = out substr(line, 1, RSTART - 1)
           seg = substr(line, RSTART, RLENGTH)
           line = substr(line, RSTART + RLENGTH)
-          if (seg ~ /href="(agentctl|agentd)\.1\.html"/)
+          if (seg ~ /href="(agent-do|agent-shell|agent-todo|agentctl|agentd)\.1\.html"/)
             out = out seg
           else {
             inner = seg
@@ -112,5 +113,8 @@ render() {
   echo "rendered $dest"
 }
 
+render agent-do
+render agent-shell
+render agent-todo
 render agentctl
 render agentd
