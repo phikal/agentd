@@ -36,8 +36,11 @@ home page text -- so a `footer` appears only on the recorded demo transcripts un
 Markup is semantic and current, never the physical presentational elements: `<code>` rather
 than `<tt>` for commands and settings, `<strong>` rather than `<b>` for the current page in
 the nav bar, and the same `<strong>` for the `Sy` symbols mandoc renders as `<b class="Sy">`
-in the manual pages. The manual page sources in `docs/man/` are written in mdoc's semantic
-macros (`Fl`, `Cm`, `Ev`, `Pa`, `Ar`, `Op`, `Sy`, `Xr`, `Sx`) and never with font escapes.
+in the manual pages. Transcript excerpts mark what the user typed with `<kbd>`, what the
+program printed with `<samp>`, and values that change from run to run -- ids, counts,
+timings -- with `<var>`, as the session example on the home page does. The manual page
+sources in `docs/man/` are written in mdoc's semantic macros (`Fl`, `Cm`, `Ev`, `Pa`, `Ar`,
+`Op`, `Sy`, `Xr`, `Sx`) and never with font escapes.
 
 Each page repeats its place in the site in `<head>` as `<link>` navigation relations --
 `rel="home"` everywhere but the home page, `rel="up"` and `rel="prev"`/`rel="next"` on the
