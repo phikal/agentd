@@ -888,7 +888,9 @@ let do_main opts rest =
             | None -> 130
           end
         in
-        if opts.todo then Todo.run ~cwd ~submit:submit_todo
+        if opts.todo then
+          Todo.with_watcher ~env ~cwd (fun wait ->
+              Todo.run ~idle:wait ~cwd ~submit:submit_todo)
         else
           let stdin_text = if Unix.isatty Unix.stdin then "" else read_all_stdin () in
           match (String.trim args_text, String.trim stdin_text) with
@@ -1088,8 +1090,8 @@ let prompt_args_term =
 
 let todo_term =
   let doc =
-    "Process TODO files and comments with live output. Ctrl-C pauses for a correction; rescan \
-     after each run."
+    "Process TODO files and comments with live output; wait for changes when idle. Ctrl-C pauses \
+     a run for correction, or stops an idle wait."
   in
   Arg.(value & flag & info [ "todo" ] ~doc)
 

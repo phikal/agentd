@@ -89,10 +89,115 @@ let prompt notes =
   "Test each change and commit it separately. Remove only resolved notes.\n" ^
   String.concat "\n" locations
 
-let run ~cwd ~submit =
+let poll_interval = 0.25
+let native_wait_timeout = 1.0
+
+(* A watcher lives for the whole TODO run, rather than just for one idle wait. Events that
+   arrive while the agent is working stay pending, so a change made during a scan is not lost. *)
+type watcher = {
+  changed : Eio.Condition.t;
+  mutable pending : bool;
+  mutable native : bool;
+  mutable interrupted : bool;
+}
+
+let rec read_events watcher reader proc =
+  try
+    ignore (Eio.Buf_read.line reader);
+    watcher.pending <- true;
+    Eio.Condition.broadcast watcher.changed;
+    read_events watcher reader proc
+  with
+  | Eio.Cancel.Cancelled _ as error -> raise error
+  | _ ->
+      watcher.native <- false;
+      (try Eio.Process.signal proc Sys.sigkill with _ -> ());
+      Eio.Condition.broadcast watcher.changed
+
+let wait_for_change ~env (watcher : watcher) =
+  let clock = Eio.Stdenv.clock env in
+  (* Do not raise from a signal handler while Eio is unwinding a wait. The handler records the
+     interrupt and wakes the waiter; the wait returns normally so the caller can stop cleanly. *)
+  watcher.interrupted <- false;
+  let previous =
+    Sys.signal Sys.sigint (Sys.Signal_handle (fun _ ->
+        watcher.interrupted <- true;
+        Eio.Condition.broadcast watcher.changed))
+  in
+  Fun.protect
+    ~finally:(fun () -> try ignore (Sys.signal Sys.sigint previous) with _ -> ())
+    (fun () ->
+      if watcher.pending then watcher.pending <- false
+      else if not watcher.native then Eio.Time.sleep clock poll_interval
+      else begin
+        let deadline = Eio.Time.now clock +. native_wait_timeout in
+        let rec loop () =
+          if watcher.interrupted then ()
+          else if watcher.pending then watcher.pending <- false
+          else if not watcher.native then Eio.Time.sleep clock poll_interval
+          else
+            let remaining = deadline -. Eio.Time.now clock in
+            if remaining <= 0. then ()
+            else begin
+              (try
+                 Eio.Time.with_timeout_exn clock remaining (fun () ->
+                     while
+                       not watcher.interrupted && not watcher.pending && watcher.native
+                     do
+                       Eio.Condition.await_no_mutex watcher.changed
+                     done)
+               with Eio.Time.Timeout -> ());
+              loop ()
+            end
+        in
+        loop ()
+      end;
+      not watcher.interrupted)
+
+let polling_wait ~env () =
+  wait_for_change ~env
+    { changed = Eio.Condition.create (); pending = false; native = false; interrupted = false }
+
+(* Use the operating system's recursive inotify watcher when the standard utility is available.
+   The timeout also covers changes made just before the watcher starts. If it cannot be started,
+   fall back to polling; no additional OCaml package or C stub is needed. *)
+let with_watcher ~env ~cwd f =
+  match Paths.which "inotifywait" with
+  | None -> f (polling_wait ~env)
+  | Some executable ->
+      Eio.Switch.run @@ fun sw ->
+      let watcher =
+        { changed = Eio.Condition.create (); pending = false; native = true; interrupted = false }
+      in
+      let started =
+        try
+          let out_r, out_w = Eio_unix.pipe sw in
+          let proc =
+            Eio.Process.spawn ~sw (Eio.Stdenv.process_mgr env)
+              ~stdin:Eio.Flow.null ~stdout:out_w ~stderr:Eio.Flow.null
+              [
+                executable; "-q"; "-r"; "-m"; "-e"; "modify,create,delete,move,attrib";
+                "--format"; "%w%f"; cwd;
+              ]
+          in
+          Eio.Flow.close out_w;
+          let reader = Eio.Buf_read.of_flow out_r ~max_size:1024 in
+          Eio.Fiber.fork ~sw (fun () -> read_events watcher reader proc);
+          true
+        with
+        | Eio.Cancel.Cancelled _ as error -> raise error
+        | _ -> false
+      in
+      if started then f (fun () -> wait_for_change ~env watcher)
+      else f (polling_wait ~env)
+
+let run ~idle ~cwd ~submit =
   let rec loop seen =
     let fresh = scan ~cwd |> Notes.filter (fun key _ -> not (Notes.mem key seen)) in
-    if Notes.is_empty fresh then 0
+    if Notes.is_empty fresh then begin
+      let keep_waiting = try idle () with Sys.Break -> false in
+      if keep_waiting then loop seen else 0
+    end
     else
       match submit (prompt fresh) with
       | 0 -> loop (Notes.union (fun _ old _ -> Some old) seen fresh)
