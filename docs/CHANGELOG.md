@@ -16,7 +16,8 @@
   toggles that indicator in one buffer, and `agentd`, `agentd-do`, and `agentd-queue` fall back
   from the owning daemon to the current project's root. It closes prompt subprocess input so
   `agentd-do` does not wait for stdin, preserves queue edits and ordering, and includes ERT
-  regression tests in `etc/emacs/agentd-test.el`.
+  regression tests in `etc/emacs/agentd-test.el`. Setup and key bindings are in
+  `etc/emacs/README.md`.
 
 - OpenRouter requests identify agentd with `HTTP-Referer: https://github.com/phikal/agentd` and
   `X-Title: agentd` on both model discovery and chat completion calls.
