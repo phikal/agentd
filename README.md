@@ -30,13 +30,13 @@ environment layout are documented there, so update `docs/man/` on `master` first
 
 Every page has the same skeleton as `www/index.html`: a `header` holding the nav bar, a rule,
 and a `main`. There is no site-wide footer -- the license and the credit to hax live in the
-home page text -- so a `footer` appears only on the recorded demo transcripts under
-`www/demos/`, where it carries the previous/next/all-demos/home links and nothing else.
+home page text -- so a `footer` appears only on the example pages under
+`www/examples/`, where it carries the previous/next/all-examples/home links and nothing else.
 
 Markup is semantic and current, never the physical presentational elements: `<code>` rather
 than `<tt>` for commands and settings, `<strong>` rather than `<b>` for the current page in
 the nav bar, and the same `<strong>` for the `Sy` symbols mandoc renders as `<b class="Sy">`
-in the manual pages. Transcript excerpts mark what the user typed with `<kbd>`, what the
+in the manual pages. Example excerpts mark what the user typed with `<kbd>`, what the
 program printed with `<samp>`, and values that change from run to run -- ids, counts,
 timings -- with `<var>`, as the session example on the home page does. The manual page
 sources in `docs/man/` are written in mdoc's semantic macros (`Fl`, `Cm`, `Ev`, `Pa`, `Ar`,
@@ -44,11 +44,11 @@ sources in `docs/man/` are written in mdoc's semantic macros (`Fl`, `Cm`, `Ev`, 
 
 Each page repeats its place in the site in `<head>` as `<link>` navigation relations --
 `rel="home"` everywhere but the home page, `rel="up"` and `rel="prev"`/`rel="next"` on the
-demo transcripts (the demo index links to the first one with `rel="next"`), and
+example pages (the example index links to the first one with `rel="next"`), and
 `rel="home"` on the generated manual pages.
 
 The prose pages are hand-written HTML5 with no build step. Every page loads `www/style.css`;
-use `style.css` at the site root and `../style.css` in `www/demos/` and generated `www/man/`.
-Add prose to the manual pages in `docs/man/` rather than duplicating their content in `www/`; the demo pages
-under `www/demos/` are recorded transcripts (capture new ones with the mock provider so they
+use `style.css` at the site root and `../style.css` in `www/examples/` and generated `www/man/`.
+Add prose to the manual pages in `docs/man/` rather than duplicating their content in `www/`; the pages
+under `www/examples/` are illustrative sessions (produce new ones with the mock provider so they
 stay reproducible).
