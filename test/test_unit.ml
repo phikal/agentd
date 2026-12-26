@@ -1303,6 +1303,12 @@ let test_prompt_commit_guidance () =
                              Prompt.default_system_prompt
                         && contains_substring ~sub:"Co-authored-by"
                              Prompt.default_system_prompt);
+                      check bool "default prompt wraps commit messages at 80 columns" true
+                        (contains_substring
+                           ~sub:"Wrap commit message text at 80 columns, including the subject and body"
+                           Prompt.default_system_prompt
+                        && contains_substring ~sub:"but leave trailer lines intact"
+                             Prompt.default_system_prompt);
                       let prompt =
                         Option.value
                           (Prompt.build ~cfg ~cwd ~model:"deepseek-flash" ())

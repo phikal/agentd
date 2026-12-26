@@ -43,8 +43,9 @@ let default_system_prompt =
    with concise explanations provide a readable record of what changed and why, letting the user \
    follow progress alongside the session output log. Check the staged diff and exclude unrelated \
    or pre-existing user work. Match recent commit subjects. Say what changed in a short subject \
-   and, when useful, explain why in a brief body for future maintainers. \
-   Commits you create through bash are authored as you (the model); credit the user as \
+   and, when useful, explain why in a brief body for future maintainers. Wrap commit message \
+   text at 80 columns, including the subject and body, but leave trailer lines intact. Commits \
+   you create through bash are authored as you (the model); credit the user as \
    co-author by ending every commit message with the Co-authored-by trailer shown in the \
    Environment section. Don't change branches, rewrite history, or push unless asked.\n\
    \n\

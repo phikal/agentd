@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The default system prompt now directs every model to wrap commit message subjects and bodies at
+  80 columns in every repository, while leaving trailer lines intact.
+
 - A new `etc/emacs/agentd.el` client provides an outline transcript and an editable prompt queue
   per project, with provider, model, and effort selection and run attachment. It closes prompt
   subprocess input so `agentd-do` does not wait for stdin, preserves queue edits and ordering,
