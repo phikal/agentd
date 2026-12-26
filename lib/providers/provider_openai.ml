@@ -256,6 +256,24 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
           (match Jsonu.get_string "model" json with
           | Some m -> served_model := Some m
           | None -> ());
+          (* OpenRouter can leave [model] set to a router alias. Its final metadata chunk names
+             the selected endpoint, which is the model that actually served the request. *)
+          (match Jsonu.get_obj "openrouter_metadata" json with
+          | Some metadata -> (
+              match Jsonu.get_obj "endpoints" metadata with
+              | Some endpoints -> (
+                  match Jsonu.get_list "available" endpoints with
+                  | Some entries ->
+                      List.iter
+                        (fun entry ->
+                          if Jsonu.get_bool "selected" entry = Some true then
+                            match Jsonu.get_string "model" entry with
+                            | Some m when String.trim m <> "" -> served_model := Some m
+                            | _ -> ())
+                        entries
+                  | None -> ())
+              | None -> ())
+          | None -> ());
           (match decode_usage json with Some u -> usage_ref := Some u | None -> ());
           (match Jsonu.member "error" json with
           | Some err ->

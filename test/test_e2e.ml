@@ -1239,7 +1239,7 @@ let http_response fd status content_type body =
        status reason content_type (String.length body) body)
 
 let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh key works")
-    ?request_log () =
+    ?(chunk_model = served_model) ?(metadata = false) ?request_log () =
   let server = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
   Unix.listen server 8;
@@ -1284,11 +1284,22 @@ let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh ke
                let event =
                  Printf.sprintf
                    "{\"id\":\"response\",\"model\":%s,\"choices\":[{\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}"
-                   (Jsonu.to_string (`String served_model))
+                   (Jsonu.to_string (`String chunk_model))
                    (Jsonu.to_string (`String response_text))
                in
+               let metadata_event =
+                 if metadata then
+                   let event =
+                     Printf.sprintf
+                       "{\"id\":\"response\",\"model\":%s,\"choices\":[],\"openrouter_metadata\":{\"requested\":\"openrouter/auto\",\"endpoints\":{\"available\":[{\"model\":%s,\"selected\":true}]}}}"
+                       (Jsonu.to_string (`String chunk_model))
+                       (Jsonu.to_string (`String served_model))
+                   in
+                   "data: " ^ event ^ "\n\n"
+                 else ""
+               in
                http_response client 200 "text/event-stream"
-                 ("data: " ^ event ^ "\n\ndata: [DONE]\n\n")
+                 ("data: " ^ event ^ "\n\n" ^ metadata_event ^ "data: [DONE]\n\n")
            | _ -> http_response client 404 "text/plain" "not found"
        with _ -> ());
       Unix.close client;
@@ -1363,7 +1374,8 @@ let test_e2e_current_credentials () =
 
 let test_e2e_openrouter_auto () =
   let server =
-    spawn_auth_server ~served_model:"vendor/routed-model" ~response_text:"router works" ()
+    spawn_auth_server ~served_model:"vendor/routed-model" ~chunk_model:"openrouter/auto"
+      ~metadata:true ~response_text:"router works" ()
   in
   Fun.protect
     ~finally:(fun () -> stop_auth_server server)
@@ -1419,9 +1431,20 @@ let test_e2e_openrouter_auto () =
           check int "verbose shell reports each routed model" 2
             (count_substring ~sub:"served model: vendor/routed-model\n" shell.stderr);
           let trace = Option.value (Paths.read_file_opt trace_path) ~default:"" in
-          let requested = "\"model\":\"openrouter/auto\"" in
-          check int "all three requests keep the router alias" 3
-            (count_substring ~sub:requested trace)))
+          let lines = String.split_on_char '\n' trace in
+          let rec request_bodies = function
+            | header :: url :: body :: rest when String.starts_with ~prefix:"[request] " header ->
+                (url ^ "\n" ^ body) :: request_bodies rest
+            | _ :: rest -> request_bodies rest
+            | [] -> []
+          in
+          let requests = request_bodies lines in
+          check int "three provider requests" 3 (List.length requests);
+          List.iter
+            (fun request ->
+              check bool "request keeps the router alias" true
+                (contains_substring ~sub:"\"model\":\"openrouter/auto\"" request))
+            requests))
 
 let test_e2e_openrouter_attribution () =
   let request_dir = temp_dir "agentd-openrouter-headers" in
@@ -1452,7 +1475,9 @@ let test_e2e_openrouter_attribution () =
           check int "the project referer accompanies discovery and completion" 2
             (count_substring
                ~sub:"\r\nhttp-referer: https://phikal.github.io/agentd/\r\n"
-               requests)))
+               requests);
+          check int "routing metadata accompanies discovery and completion" 2
+            (count_substring ~sub:"\r\nx-openrouter-metadata: enabled\r\n" requests)))
 
 (* A piped prompt becomes the prompt. *)
 let test_e2e_stdin_prompt () =

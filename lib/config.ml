@@ -335,6 +335,7 @@ let base_defs cfg : provider_def list =
         [
           ("HTTP-Referer", "https://phikal.github.io/agentd/");
           ("X-Title", "agentd");
+          ("X-OpenRouter-Metadata", "enabled");
         ];
       extra_body = None;
       context_limit = None; max_tokens = None; local = false; internal = false };
