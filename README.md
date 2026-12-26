@@ -1,6 +1,6 @@
 # Terminal front end
 
-`etc/tui/agentd-tui` is a small full-screen front end for agentd, built on `agentd-do --json`.
+`agentd-tui` is a small full-screen front end for agentd, built on `agentd-do --json`.
 It shows the transcript of a conversation above an input line and a status bar, and it queues
 prompts: anything typed while the agent is still working on the previous prompt is sent after it,
 resuming the same session. Nothing in the core is TUI-aware: each prompt is one `agentd-do`
@@ -13,7 +13,7 @@ itself and its dependencies are unchanged.
 ## Setup
 
 ```sh
-install -Dm755 etc/tui/agentd-tui ~/.local/bin/agentd-tui
+install -Dm755 agentd-tui ~/.local/bin/agentd-tui
 agentd-tui                     # in the directory the agent should work on
 ```
 
