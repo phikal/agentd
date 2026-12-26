@@ -1,0 +1,9 @@
+(install
+ (section share_root)
+ (files
+  (agentd as bash-completion/completions/agentd)
+  (agentctl as bash-completion/completions/agentctl)
+  (agentd-do as bash-completion/completions/agentd-do)
+  (agentd-shell as bash-completion/completions/agentd-shell)
+  (agentd-todo as bash-completion/completions/agentd-todo))
+ (package agentd))

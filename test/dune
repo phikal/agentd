@@ -12,3 +12,8 @@
   ../bin/agentd_shell.exe
   ../bin/agentd_todo.exe
   (glob_files ../etc/tui/agentd-tui)))
+
+(rule
+ (alias runtest)
+ (deps completion.sh (glob_files ../completions/agentd*))
+ (action (run bash %{dep:completion.sh})))

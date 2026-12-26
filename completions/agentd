@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Bash completion for agentd and its prompt and administration clients.
+
+_agentd_words()
+{
+    local word
+    COMPREPLY=()
+    while IFS= read -r word; do
+        [[ -n $word ]] && COMPREPLY+=("$word")
+    done < <(compgen -W "$1" -- "$2")
+}
+
+_agentd_directories()
+{
+    mapfile -t COMPREPLY < <(compgen -d -- "$1")
+    compopt -o filenames 2>/dev/null || true
+}
+
+_agentd_prefixed_words()
+{
+    local values=$1 current=$2 prefix=$3
+    local value
+    COMPREPLY=()
+    while IFS= read -r value; do
+        [[ -n $value ]] && COMPREPLY+=("$prefix$value")
+    done < <(compgen -W "$values" -- "${current#"$prefix"}")
+}
+
+_agentd_providers()
+{
+    local id rest values=
+    while read -r id rest; do
+        [[ -n $id ]] && values+="$id"$'\n'
+    done < <(command agentctl providers 2>/dev/null)
+    _agentd_words "$values" "$1"
+}
+
+_agentd_models()
+{
+    local provider=$1 current=$2 id values=$'auto\n'
+    while IFS= read -r id; do
+        [[ -n $id ]] && values+="$id"$'\n'
+    done < <(command agentctl models ${provider:+"$provider"} 2>/dev/null)
+    _agentd_words "$values" "$current"
+}
+
+_agentd_sessions()
+{
+    local id rest values=$'latest\n'
+    while read -r id rest; do
+        [[ -n $id && $id != no ]] && values+="$id"$'\n'
+    done < <(command agentctl sessions 2>/dev/null)
+    _agentd_words "$values" "$1"
+}
+
+_agentd_runs()
+{
+    local id rest values=
+    while read -r id rest; do
+        [[ -n $id && $id != no ]] && values+="$id"$'\n'
+    done < <(command agentctl queue 2>/dev/null)
+    _agentd_words "$values" "$1"
+}
+
+_agentd_selected_provider()
+{
+    local i word provider=''
+    for ((i = 1; i < COMP_CWORD; i++)); do
+        word=${COMP_WORDS[i]-}
+        case $word in
+            -p|--provider)
+                ((i += 1))
+                provider=${COMP_WORDS[i]-}
+                ;;
+            --provider=*) provider=${word#*=} ;;
+            -m|--model|-r|--resume|-e|--effort) ((i += 1)) ;;
+        esac
+    done
+    printf '%s' "$provider"
+}
+
+_agentd_help_format()
+{
+    case $1 in
+        --help=*) _agentd_prefixed_words 'auto pager groff plain' "$1" '--help=' ;;
+        *) _agentd_words 'auto pager groff plain' "$1" ;;
+    esac
+}
+
+_agentd_client()
+{
+    local kind=$1 current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
+    local options provider
+    COMPREPLY=()
+
+    case $previous in
+        -p|--provider) _agentd_providers "$current"; return ;;
+        -m|--model)
+            provider=$(_agentd_selected_provider)
+            _agentd_models "$provider" "$current"
+            return
+            ;;
+        -r|--resume)
+            [[ $kind == todo ]] || _agentd_sessions "$current"
+            return
+            ;;
+        -e|--effort) _agentd_words 'none minimal low medium high' "$current"; return ;;
+        --help) _agentd_help_format "$current"; return ;;
+    esac
+
+    case $current in
+        --provider=*)
+            local id rest values=
+            while read -r id rest; do
+                [[ -n $id ]] && values+="$id"$'\n'
+            done < <(command agentctl providers 2>/dev/null)
+            _agentd_prefixed_words "$values" "$current" '--provider='
+            return
+            ;;
+        --model=*)
+            provider=$(_agentd_selected_provider)
+            local values=$'auto\n' id
+            while IFS= read -r id; do
+                [[ -n $id ]] && values+="$id"$'\n'
+            done < <(command agentctl models ${provider:+"$provider"} 2>/dev/null)
+            _agentd_prefixed_words "$values" "$current" '--model='
+            return
+            ;;
+        --resume=*)
+            if [[ $kind != todo ]]; then
+                local values=$'latest\n' id rest
+                while read -r id rest; do
+                    [[ -n $id && $id != no ]] && values+="$id"$'\n'
+                done < <(command agentctl sessions 2>/dev/null)
+                _agentd_prefixed_words "$values" "$current" '--resume='
+            fi
+            return
+            ;;
+        --effort=*) _agentd_prefixed_words 'none minimal low medium high' "$current" '--effort='; return ;;
+        --help=*) _agentd_help_format "$current"; return ;;
+    esac
+
+    case $kind in
+        do) options='-e -h -m -p -r -v --effort --help --json --model --new --provider --resume --verbose --version' ;;
+        shell) options='-e -h -m -p -r -v --effort --help --model --new --provider --resume --verbose --version' ;;
+        todo) options='-e -h -m -p -v --effort --help --json --model --new --provider --verbose --version' ;;
+    esac
+    [[ $current == -* ]] && _agentd_words "$options" "$current"
+}
+
+_agentd_do_completion() { _agentd_client 'do'; }
+_agentd_shell_completion() { _agentd_client shell; }
+_agentd_todo_completion() { _agentd_client todo; }
+
+_agentd_daemon_completion()
+{
+    local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
+    COMPREPLY=()
+    case $previous in
+        --help) _agentd_help_format "$current"; return ;;
+    esac
+    case $current in
+        --help=*) _agentd_help_format "$current" ;;
+        -*) _agentd_words '--help --version' "$current" ;;
+        *) _agentd_directories "$current" ;;
+    esac
+}
+
+_agentctl_completion()
+{
+    local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
+    local commands='attach sessions list status queue providers models stop kill help version'
+    local command='' positional=0 i word
+    COMPREPLY=()
+
+    for ((i = 1; i < COMP_CWORD; i++)); do
+        word=${COMP_WORDS[i]-}
+        case $word in
+            --) break ;;
+            -*) ;;
+            *)
+                if [[ -z $command ]]; then
+                    command=$word
+                else
+                    ((positional += 1))
+                fi
+                ;;
+        esac
+    done
+
+    case $previous in
+        --help) _agentd_help_format "$current"; return ;;
+    esac
+    case $current in
+        --help=*) _agentd_help_format "$current"; return ;;
+    esac
+
+    if [[ -z $command ]]; then
+        if [[ $current == -* ]]; then
+            _agentd_words '-h --help --json -v --verbose --version' "$current"
+        else
+            _agentd_words "$commands" "$current"
+        fi
+        return
+    fi
+
+    if [[ $current == -* ]]; then
+        case $command in
+            attach) _agentd_words '-h --help --json -v --verbose --version' "$current" ;;
+            sessions|list|status|queue|providers|models|stop|kill)
+                _agentd_words '-h --help --json --version' "$current"
+                ;;
+            *) _agentd_words '-h --help --version' "$current" ;;
+        esac
+    elif ((positional == 0)); then
+        case $command in
+            attach) _agentd_runs "$current" ;;
+            sessions|status|queue|stop|kill) _agentd_directories "$current" ;;
+            models) _agentd_providers "$current" ;;
+            help) _agentd_words "$commands" "$current" ;;
+        esac
+    fi
+}
+
+complete -F _agentd_daemon_completion agentd
+complete -F _agentd_do_completion agentd-do
+complete -F _agentd_shell_completion agentd-shell
+complete -F _agentd_todo_completion agentd-todo
+complete -F _agentctl_completion agentctl

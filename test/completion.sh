@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$root/_build/completion-test
+rm -rf "$work"
+mkdir -p "$work/bin" "$work/config" "$work/state" "$work/runtime"
+
+cat > "$work/bin/agentctl" <<'SH'
+#!/bin/sh
+case $1 in
+    providers) printf '%s\n' 'mock  Mock  available' 'openai  OpenAI  unavailable' ;;
+    models) printf '%s\n' 'mock-chat' 'mock-reasoning' ;;
+    sessions) printf '%s\n' 'abc123  date  mock/model  1 turn  test' ;;
+    queue) printf '%s\n' 'run123  running  mock/model  session abc123' ;;
+esac
+SH
+chmod +x "$work/bin/agentctl"
+
+export PATH="$work/bin:$PATH"
+export XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_RUNTIME_DIR=$work/runtime
+
+bash --noprofile --norc "$root/completions/agentd" <<'BASH'
+set -euo pipefail
+source "$1"
+for command in agentd agentd-do agentd-shell agentd-todo agentctl; do
+    [[ $(complete -p "$command") == 'complete -F '* ]]
+done
+
+check()
+{
+    local expected=$1 function=$2
+    shift 2
+    COMP_WORDS=("$@")
+    COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+    COMP_LINE=${COMP_WORDS[*]}
+    COMP_POINT=${#COMP_LINE}
+    "$function"
+    if [[ " ${COMPREPLY[*]} " != *" $expected "* ]]; then
+        printf 'completion for %s: expected %s, got %s\n' \
+            "${COMP_WORDS[*]}" "$expected" "${COMPREPLY[*]}" >&2
+        return 1
+    fi
+}
+
+check --new _agentd_do_completion agentd-do --n
+check --resume _agentd_shell_completion agentd-shell --r
+check --json _agentd_todo_completion agentd-todo --j
+check status _agentctl_completion agentctl st
+check --verbose _agentctl_completion agentctl attach --v
+check --json _agentctl_completion agentctl list --j
+check kill _agentctl_completion agentctl help k
+check --help=plain _agentd_do_completion agentd-do --help=p
+check --effort=medium _agentd_do_completion agentd-do --effort=m
+check mock _agentd_do_completion agentd-do --provider m
+check --provider=mock _agentd_shell_completion agentd-shell --provider=m
+check mock-chat _agentd_todo_completion agentd-todo --provider mock --model m
+check --model=mock-chat _agentd_todo_completion agentd-todo --provider=mock --model=m
+check latest _agentd_do_completion agentd-do --resume ''
+check --resume=abc123 _agentd_do_completion agentd-do --resume=a
+check run123 _agentctl_completion agentctl attach r
+check mock _agentctl_completion agentctl models m
+
+mkdir -p 'a directory'
+COMP_WORDS=(agentd a)
+COMP_CWORD=1
+COMP_LINE='agentd a'
+COMP_POINT=${#COMP_LINE}
+cd "$XDG_STATE_HOME"
+_agentd_daemon_completion
+[[ ${COMPREPLY[*]} == 'a directory' ]]
+BASH
+
+# bash-completion lazily loads the file named after the command being completed.
+for command in agentd agentd-do agentd-shell agentd-todo agentctl; do
+    bash --noprofile --norc "$root/completions/$command" "$command" <<'BASH'
+set -euo pipefail
+source "$1"
+[[ $(complete -p "$2") == 'complete -F '* ]]
+BASH
+done

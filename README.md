@@ -43,6 +43,10 @@ Dependencies: [OCaml], [dune], and [opam]. Just type
 > if `make` cannot write to `/usr/local/bin`. You can overwrite this by
 > setting the `PREFIX` environment variable.
 
+Both `make install` and opam install Bash completion for all five executables
+under `share/bash-completion/completions/`. Restart Bash after installing to
+load it through your distribution's bash-completion package.
+
 [OCaml]: https://ocaml.org/
 [dune]: https://dune.build/
 [opam]: https://opam.ocaml.org/

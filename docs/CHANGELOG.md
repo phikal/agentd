@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Bash completion is installed for all five executables. It completes command options,
+  `agentctl` subcommands, directories, providers, models, sessions, and run IDs through both
+  `make install` and opam.
+
 - `agentd-shell --verbose` now reports the concrete served model after each prompt, including
   the model selected by OpenRouter for `openrouter/auto`. OpenRouter routing metadata is used
   when response chunks retain the router alias in their `model` field.

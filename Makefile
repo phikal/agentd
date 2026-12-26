@@ -38,6 +38,7 @@ endif
 
 EXES := agentd agentctl agentd_do agentd_shell agentd_todo
 PUBLIC_EXES := agentd agentctl agentd-do agentd-shell agentd-todo
+COMPLETIONS := $(addprefix completions/,$(PUBLIC_EXES))
 MAN_PAGES := agentctl.1 agentd.1 agentd-do.1 agentd-shell.1 agentd-todo.1
 BUILD_TARGETS := $(foreach exe,$(EXES),bin/$(exe)$(BIN_SUFFIX))
 
@@ -91,11 +92,11 @@ test tests: deps
 	$(DUNE) runtest
 
 # Only the binaries of the selected compiler are installed, stripped unless STRIP= is
-# given; the man pages, documentation, and package metadata are copied alongside them
-# (dune's own install would rebuild the native binaries for a byte-code build).
+# given; the man pages, completions, documentation, and package metadata are copied
+# alongside them (dune's own install would rebuild the native binaries for a byte-code build).
 install: build
 	@echo "installing $(MODE) binaries to $(PREFIX)/bin (override with PREFIX=...)"
-	install -d "$(PREFIX)/bin" "$(PREFIX)/man/man1" "$(PREFIX)/doc/agentd" "$(PREFIX)/lib/agentd"
+	install -d "$(PREFIX)/bin" "$(PREFIX)/man/man1" "$(PREFIX)/doc/agentd" "$(PREFIX)/lib/agentd" "$(PREFIX)/share/bash-completion/completions"
 	@set -e; for exe in $(EXES); do \
 	  public_exe=$$(printf '%s' "$$exe" | tr '_' '-'); \
 	  dest="$(PREFIX)/bin/$$public_exe"; \
@@ -105,6 +106,7 @@ install: build
 	  fi; \
 	done
 	install -m 644 $(addprefix docs/man/,$(MAN_PAGES)) "$(PREFIX)/man/man1"
+	install -m 644 $(COMPLETIONS) "$(PREFIX)/share/bash-completion/completions"
 	install -m 644 README.md LICENSE "$(PREFIX)/doc/agentd"
 	$(DUNE) build META.agentd agentd.dune-package
 	install -m 644 _build/default/META.agentd "$(PREFIX)/lib/agentd/META"
@@ -115,6 +117,7 @@ uninstall:
 	@echo "uninstalling from $(PREFIX)/bin (override with PREFIX=...)"
 	rm -f $(foreach exe,$(PUBLIC_EXES),"$(PREFIX)/bin/$(exe)")
 	rm -f $(foreach page,$(MAN_PAGES),"$(PREFIX)/man/man1/$(page)")
+	rm -f $(foreach exe,$(PUBLIC_EXES),"$(PREFIX)/share/bash-completion/completions/$(exe)")
 	rm -f "$(PREFIX)/doc/agentd/README.md" "$(PREFIX)/doc/agentd/LICENSE"
 	rm -f "$(PREFIX)/lib/agentd/META" "$(PREFIX)/lib/agentd/dune-package" "$(PREFIX)/lib/agentd/opam"
 	-rmdir "$(PREFIX)/doc/agentd" "$(PREFIX)/lib/agentd" 2>/dev/null
