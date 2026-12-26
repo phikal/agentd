@@ -1406,6 +1406,7 @@ let test_e2e_openrouter_auto () =
             agentd_shell ~stdin_path:input t
               [
                 "--provider"; "openrouter"; "--model"; "openrouter/auto";
+                "--verbose";
               ]
               [
                 ( "AGENTD_PROVIDERS_OPENROUTER_BASE_URL",
@@ -1415,6 +1416,8 @@ let test_e2e_openrouter_auto () =
               ]
           in
           check int "interactive router prompts succeed" 0 (exit_code shell);
+          check int "verbose shell reports each routed model" 2
+            (count_substring ~sub:"served model: vendor/routed-model\n" shell.stderr);
           let trace = Option.value (Paths.read_file_opt trace_path) ~default:"" in
           let requested = "\"model\":\"openrouter/auto\"" in
           check int "all three requests keep the router alias" 3

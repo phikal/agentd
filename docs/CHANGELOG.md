@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `agentd-shell --verbose` now reports the concrete served model after each prompt, including
+  the model selected by OpenRouter for `openrouter/auto`.
+
 - Cancelling a run now interrupts an in-flight provider HTTP connection or response read
   immediately, rather than waiting for the next response line or the HTTP timeout.
 

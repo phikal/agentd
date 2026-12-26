@@ -542,6 +542,10 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
   | Error message -> prerr_plain_line (error_prefix ^ message)
   | Ok result ->
       let outcome = Option.value (Jsonu.get_string "outcome" result) ~default:"error" in
+      if verbose then
+        Option.iter
+          (fun model -> prerr_plain_line ("served model: " ^ model))
+          (Jsonu.get_string "served_model" result);
       (match outcome with
       | "error" ->
           prerr_endline
