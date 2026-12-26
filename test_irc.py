@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """End-to-end checks for the single localhost IRC/agentd server.
 
-Run after `make` from the repository root:
-    python3 etc/irc/test_irc.py
+Run after building agentd with `make` (or with agentd-do and agentctl on
+PATH):
+    python3 test_irc.py
 """
 
 import glob
@@ -19,10 +20,25 @@ import time
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
 SERVER = os.path.join(HERE, "agentd-ircd")
-AGENTD_DO = os.path.join(ROOT, "_build", "default", "bin", "agentd_do.exe")
-AGENTCTL = os.path.join(ROOT, "_build", "default", "bin", "agentctl.exe")
+
+
+def find_binary(name):
+    """Locate an agentd executable: a build tree above this file, else PATH."""
+    directory = HERE
+    while True:
+        candidate = os.path.join(directory, "_build", "default", "bin", name + ".exe")
+        if os.path.exists(candidate):
+            return candidate
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            break
+        directory = parent
+    return shutil.which(name.replace("_", "-")) or name
+
+
+AGENTD_DO = find_binary("agentd_do")
+AGENTCTL = find_binary("agentctl")
 
 
 def check(condition, message):

@@ -1,6 +1,6 @@
 # IRC front end
 
-`etc/irc/` contains one localhost IRC server for agentd. Any IRC client can connect;
+This branch contains one localhost IRC server for agentd. Any IRC client can connect;
 each channel you join is a separate agentd session and workspace. The server answers
 messages through `agentd-do --json` and resumes the channel's session on follow-up
 messages. Private messages to the server nickname use separate per-sender sessions.
@@ -13,8 +13,7 @@ session in irssi is on the [IRC example](https://phikal.github.io/agentd/example
 Build agentd and install the server:
 
 ```sh
-make
-install -Dm755 etc/irc/agentd-ircd ~/.local/bin/agentd-ircd
+install -Dm755 agentd-ircd ~/.local/bin/agentd-ircd
 ```
 
 Start it with no additional configuration:
@@ -71,9 +70,11 @@ agent with the normal agentd tools and permissions:
 ## Testing
 
 ```sh
-make
-python3 etc/irc/test_irc.py
+python3 test_irc.py
 ```
+
+The test finds the `agentd-do` and `agentctl` binaries in a build tree above this checkout
+(for example `etc/irc/` inside a checkout of `master` after `make examples`), or on `PATH`.
 
 The end-to-end test uses an isolated XDG environment and the scripted mock provider.
 It checks channel and private-message routing, separate sessions, resume behavior,
