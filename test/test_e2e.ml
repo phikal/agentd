@@ -1731,8 +1731,10 @@ print("history=%s" % (open(history).read().strip() if os.path.exists(history) el
 |};
           let result =
             run_proc ~timeout:60. ~prog:python
-              ~args:[ harness; alias t "mock-shell" t.agentd_shell; t.proj; t.state ]
-              ~env:(env_of t []) ~cwd:t.proj ()
+              ~args:[ harness; alias t "flash-shell" t.agentd_shell; t.proj; t.state ]
+              ~env:(env_of t
+                      [ ("AGENTD_PROVIDERS_MOCK_DEFAULT_MODEL", "mock-flash-v2") ])
+              ~cwd:t.proj ()
           in
           let out = result.stdout in
           let has line = contains_substring ~sub:line out in
@@ -1746,6 +1748,10 @@ print("history=%s" % (open(history).read().strip() if os.path.exists(history) el
               match Session.newest ~cwd:t.proj with
               | None -> fail "expected a session file"
               | Some session ->
+                  check (option string) "rlwrap preserves the shell provider alias"
+                    (Some "mock") session.Session.last_selection.Selection.provider;
+                  check (option string) "rlwrap preserves the shell model alias"
+                    (Some "mock-flash-v2") session.Session.last_selection.Selection.model;
                   let user_texts =
                     List.filter_map
                       (function Types.User { text; _ } -> Some text | _ -> None)
