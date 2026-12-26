@@ -1,7 +1,7 @@
 # Emacs front end
 
-`etc/emacs/agentd.el` is an Emacs client for agentd, built on the same `agentd-do --json` and
-`agentctl --json` records as the [terminal](../tui/README.md) and [web](../web/README.md) front
+`agentd.el` is an Emacs client for agentd, built on the same `agentd-do --json` and
+`agentctl --json` records as the terminal (`examples/tui`) and web (`examples/web`) front
 ends. It keeps one conversation per project: an outline transcript with foldable entries, an
 editable prompt queue, and provider, model, and effort selection. Nothing in the core is
 Emacs-aware; each prompt is one `agentd-do` process, and `agentctl` supplies provider and model
@@ -72,9 +72,9 @@ positions of the entries determine their order.
 
 ## Tests
 
-The ERT tests are in `etc/emacs/agentd-test.el`:
+The ERT tests are in `agentd-test.el`:
 
 ```sh
-emacs -Q --batch -L etc/emacs -l etc/emacs/agentd.el \
-  -l etc/emacs/agentd-test.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l agentd.el -l agentd-test.el \
+  -f ert-run-tests-batch-and-exit
 ```
