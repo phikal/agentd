@@ -172,13 +172,17 @@ let with_watcher ~env ~cwd f =
       let started =
         try
           let out_r, out_w = Eio_unix.pipe sw in
+          let executable, argv =
+            Child.wrap ~executable
+              ~argv:[
+                  executable; "-q"; "-r"; "-m"; "-e";
+                  "modify,create,delete,move,attrib"; "--format"; "%w%f"; cwd;
+                ]
+          in
           let proc =
             Eio.Process.spawn ~sw (Eio.Stdenv.process_mgr env)
               ~stdin:Eio.Flow.null ~stdout:out_w ~stderr:Eio.Flow.null
-              [
-                executable; "-q"; "-r"; "-m"; "-e"; "modify,create,delete,move,attrib";
-                "--format"; "%w%f"; cwd;
-              ]
+              ~executable argv
           in
           Eio.Flow.close out_w;
           let reader = Eio.Buf_read.of_flow out_r ~max_size:1024 in

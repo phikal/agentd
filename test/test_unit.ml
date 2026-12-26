@@ -1276,6 +1276,16 @@ let test_task_environment () =
           check bool name false (Array.mem (name ^ "=fixture") env)))
     [ "OPENAI_API_KEY"; "CUSTOM_KEY"; "AGENTD_PROVIDERS_CUSTOM_HEADERS" ]
 
+let test_child_wrap () =
+  let self = Paths.canonical Sys.executable_name in
+  let executable, argv =
+    Child.wrap ~executable:"/opt/tool" ~argv:[ "/opt/tool"; "--flag" ]
+  in
+  check string "the helper is our own executable" self executable;
+  check (list string) "the helper knows the target and its argument vector"
+    [ self; Child.helper_argument; "/opt/tool"; "/opt/tool"; "--flag" ]
+    argv
+
 let test_prompt_commit_guidance () =
   with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
       let cwd = temp_dir "agentd-prompt-proj" in
@@ -1540,6 +1550,7 @@ let tests =
     test_case "git author env" `Quick test_git_author_env;
     test_case "todo files" `Quick test_todo;
     test_case "task environment" `Quick test_task_environment;
+    test_case "child helper" `Quick test_child_wrap;
     test_case "prompt commit guidance" `Quick test_prompt_commit_guidance;
     test_case "provider request json" `Quick test_provider_json;
     test_case "model inference" `Quick test_model_inference;

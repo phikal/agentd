@@ -76,6 +76,7 @@ let argv_with_short_help argv =
   rewrite 0 []
 
 let eval cmd =
+  Agentd_lib.Child.handle_helper_mode ();
   let code = Cmd.eval' ~argv:(argv_with_short_help Sys.argv) cmd in
   (* Command-line usage errors are documented to exit 2, not cmdliner's internal status. *)
   if code = Cmd.Exit.cli_error then 2 else code

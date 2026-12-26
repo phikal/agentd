@@ -89,5 +89,6 @@ let cmd =
   Cmd.v info term
 
 let () =
+  Child.handle_helper_mode ();
   reexec_under_rlwrap ();
   exit (Client_options.eval cmd)

@@ -3,6 +3,8 @@
 open Agentd_lib
 open Cmdliner
 
+let () = Child.handle_helper_mode ()
+
 let root_term =
   let doc =
     "Directory this daemon owns, including subdirectories without their own daemon. \

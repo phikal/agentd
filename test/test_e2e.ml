@@ -392,6 +392,34 @@ let test_e2e_todo_interrupt () =
           check bool "correction is saved in the same session" true
             (List.exists (fun text -> text = "write corrected.txt instead") user_texts)))
 
+(* A tool command runs with the default SIGPIPE disposition, so a pipeline whose consumer exits
+   early behaves as it does in a terminal: the producer dies quietly instead of reporting a
+   broken pipe or a traceback. *)
+let test_e2e_bash_default_sigpipe () =
+  let script =
+    "tool bash {\"command\": \"yes hello | head -1\"}\n\
+     end-turn\n\
+     text done\n\
+     end-turn\n"
+  in
+  with_integration ~script_text:script "bash-sigpipe" (fun t ->
+      let result = agentd_do t [ "--provider"; "mock"; "--json"; "pipe" ] [] in
+      check int "exit 0" 0 (exit_code result);
+      let outputs =
+        List.filter_map
+          (fun j ->
+            if Jsonu.get_string "kind" j = Some "tool_result" then
+              Jsonu.get_string "output" j
+            else None)
+          (json_lines result.stdout)
+      in
+      check bool "the consumer's line is the whole output" true
+        (List.mem "hello\n" outputs);
+      check bool "the producer does not report a broken pipe" false
+        (List.exists
+           (fun output -> contains_substring ~sub:"Broken pipe" output)
+           outputs))
+
 let test_e2e_tools () =
   let script =
     "tool write {\"path\": \"a.txt\", \"content\": \"one\\ntwo\\n\"}\n\
@@ -2126,6 +2154,7 @@ let tests =
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "tui front end" `Quick test_e2e_tui_front_end;
     test_case "tool loop" `Quick test_e2e_tools;
+    test_case "bash default sigpipe" `Quick test_e2e_bash_default_sigpipe;
     test_case "plain tool annotations" `Quick test_e2e_plain_tool_annotations;
     test_case "git identity" `Quick test_e2e_git_identity;
     test_case "model attribution" `Quick test_e2e_model_attribution;

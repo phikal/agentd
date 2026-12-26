@@ -147,6 +147,7 @@ let launch ~cfg ~env_overrides ~(env : Eio_unix.Stdenv.base) ~(daemon_sw : Switc
         let w_fd = Eio_unix.Resource.fd w in
         let mgr = Eio.Stdenv.process_mgr env in
         let cwd_path = Eio.Path.( / ) (Eio.Stdenv.fs env) cwd in
+        let executable, argv = Child.wrap ~executable ~argv in
         let proc =
           Eio_unix.Process.spawn_unix ~sw:task_sw mgr ~cwd:cwd_path ~pgid:0
             ~fds:

@@ -9,6 +9,11 @@
 - The default system prompt now directs every model to wrap commit message subjects and bodies at
   80 columns in every repository, while leaving trailer lines intact.
 
+- Tool commands now run with the default SIGPIPE disposition, so a pipeline whose downstream
+  consumer exits early (for example `yes | head -1`) ends quietly instead of reporting `Broken
+  pipe` or a traceback. This covers the `bash` tool and background tasks, the REPL `!` shell
+  escape, and the `agentd-todo` watcher.
+
 - A new `etc/emacs/agentd.el` client provides an outline transcript and an editable prompt queue
   per project, with provider, model, and effort selection and run attachment. `agentd-mode` is a
   global minor mode whose mode-line lighter names the models of the daemon owning the current

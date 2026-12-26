@@ -615,6 +615,7 @@ let run_repl_shell ~env ~cwd ~cfg command =
     let out_r, out_w = Eio_unix.pipe shell_sw in
     let null_fd = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
     let null = Eio_unix.Fd.of_unix ~sw:shell_sw ~close_unix:true null_fd in
+    let executable, argv = Child.wrap ~executable:shell ~argv:[ shell; "-c"; command ] in
     let proc =
       Eio_unix.Process.spawn_unix ~sw:shell_sw mgr ~cwd:cwd_path
         ~fds:
@@ -623,7 +624,7 @@ let run_repl_shell ~env ~cwd ~cfg command =
             (1, Eio_unix.Resource.fd out_w, `Blocking);
             (2, Eio_unix.Resource.fd out_w, `Blocking);
           ]
-        ~executable:shell [ shell; "-c"; command ]
+        ~executable argv
     in
     Eio.Flow.close out_w;
     let reader_done, reader_u = Eio.Promise.create () in
