@@ -1478,7 +1478,7 @@ let test_model_inference () =
   check string "OpenRouter auto passes preflight without a catalog lookup" "openrouter/auto"
     (Result.get_ok
        (Provider.resolve_model ~preflight:true ~env ~cfg ~def:openrouter_def
-          (Some "openrouter/auto")));
+          ~cancel:(Cancel.create ()) (Some "openrouter/auto")));
   check bool "the alias is absent from an ordinary catalog" true
     (Result.is_error
        (Provider.select_catalog_model ~kind:Config.Openai
@@ -1510,6 +1510,187 @@ let test_resolve_cheap () =
       with
       | Ok _ -> fail "an unknown provider must not pass the offline preflight"
       | Error message -> check string "offline preflight reports unknown provider" "unknown provider nope" message)
+
+let test_cancel () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let cancel = Cancel.create () in
+  let woke, resolve_woke = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+      Cancel.await cancel;
+      Eio.Promise.resolve resolve_woke ());
+  Eio.Fiber.fork ~sw (fun () ->
+      Eio.Time.sleep (Eio.Stdenv.clock env) 0.01;
+      Cancel.cancel cancel;
+      Cancel.cancel cancel);
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 1.0 (fun () ->
+      Eio.Promise.await woke);
+  check bool "cancel wakes waiters" true (Cancel.is_cancelled cancel);
+  check bool "repeated cancel is idempotent" true
+    (try Cancel.check cancel; false with Cancel.Cancelled -> true)
+
+let test_http_cancellation () =
+  Eio_main.run @@ fun (env : Eio_unix.Stdenv.base) ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let listener =
+    Eio.Net.listen ~sw ~backlog:2 net
+      (`Tcp (Eio_unix.Net.Ipaddr.of_unix Unix.inet_addr_loopback, 0))
+  in
+  let port =
+    match Eio.Net.listening_addr listener with
+    | `Tcp (_, port) -> port
+    | `Unix _ -> failwith "expected a TCP listener"
+  in
+  let url = Printf.sprintf "http://127.0.0.1:%d/" port in
+  let first_line, resolve_first_line = Eio.Promise.create () in
+  let release, resolve_release = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+      let client, _ = Eio.Net.accept ~sw listener in
+      let request = Eio.Buf_read.of_flow client ~max_size:65536 in
+      let rec read_head () =
+        match Eio.Buf_read.line request with
+        | "" -> ()
+        | _ -> read_head ()
+        | exception End_of_file -> ()
+      in
+      read_head ();
+      Eio.Flow.copy_string
+        "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\ndata: first\n"
+        client;
+      Eio.Promise.await release;
+      Eio.Net.close client);
+  let cancel = Cancel.create () in
+  let result, resolve_result = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+      let value =
+        try
+          let response =
+            Http_client.post_stream ~env ~cancel ~url ~headers:[] ~body:"{}"
+              ~timeout_s:30.0
+              ~on_line:(fun line ->
+                if line = "data: first" then Eio.Promise.resolve resolve_first_line ())
+          in
+          `Completed response
+        with Cancel.Cancelled -> `Cancelled
+      in
+      Eio.Promise.resolve resolve_result value);
+  Eio.Time.with_timeout_exn clock 2.0 (fun () -> Eio.Promise.await first_line);
+  Cancel.cancel cancel;
+  let outcome =
+    Eio.Time.with_timeout_exn clock 2.0 (fun () -> Eio.Promise.await result)
+  in
+  check bool "a stalled response body is cancelled" true (outcome = `Cancelled);
+  Eio.Promise.resolve resolve_release ();
+  let listener =
+    Eio.Net.listen ~sw ~backlog:1 net
+      (`Tcp (Eio_unix.Net.Ipaddr.of_unix Unix.inet_addr_loopback, 0))
+  in
+  let port =
+    match Eio.Net.listening_addr listener with
+    | `Tcp (_, port) -> port
+    | `Unix _ -> failwith "expected a TCP listener"
+  in
+  Eio.Fiber.fork ~sw (fun () ->
+      let client, _ = Eio.Net.accept ~sw listener in
+      let request = Eio.Buf_read.of_flow client ~max_size:65536 in
+      let rec read_head () =
+        match Eio.Buf_read.line request with
+        | "" -> ()
+        | _ -> read_head ()
+        | exception End_of_file -> ()
+      in
+      read_head ();
+      Eio.Flow.copy_string
+        "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\ndata: done\n"
+        client);
+  let lines = ref [] in
+  let result =
+    Eio.Time.with_timeout_exn clock 2.0 (fun () ->
+        Http_client.post_stream ~env ~cancel:(Cancel.create ())
+          ~url:(Printf.sprintf "http://127.0.0.1:%d/" port) ~headers:[] ~body:"{}"
+          ~timeout_s:2.0 ~on_line:(fun line -> lines := line :: !lines))
+  in
+  check bool "an uncancelled response still completes" true
+    (result = Ok (200, ""));
+  check (list string) "response lines are preserved" [ "data: done" ] (List.rev !lines);
+  Eio.Net.close listener
+
+let test_discovery_cancellation () =
+  with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
+      Eio_main.run @@ fun (env : Eio_unix.Stdenv.base) ->
+      Eio.Switch.run @@ fun sw ->
+      let net = Eio.Stdenv.net env in
+      let clock = Eio.Stdenv.clock env in
+      let listener =
+        Eio.Net.listen ~sw ~backlog:1 net
+          (`Tcp (Eio_unix.Net.Ipaddr.of_unix Unix.inet_addr_loopback, 0))
+      in
+      let port =
+        match Eio.Net.listening_addr listener with
+        | `Tcp (_, port) -> port
+        | `Unix _ -> failwith "expected a TCP listener"
+      in
+      let accepted, resolve_accepted = Eio.Promise.create () in
+      let release, resolve_release = Eio.Promise.create () in
+      Eio.Fiber.fork ~sw (fun () ->
+          let client, _ = Eio.Net.accept ~sw listener in
+          let request = Eio.Buf_read.of_flow client ~max_size:65536 in
+          let rec read_head () =
+            match Eio.Buf_read.line request with
+            | "" -> ()
+            | _ -> read_head ()
+            | exception End_of_file -> ()
+          in
+          read_head ();
+          Eio.Promise.resolve resolve_accepted ();
+          Eio.Promise.await release;
+          Eio.Net.close client);
+      let cfg =
+        {
+          Config.env =
+            [
+              ( "AGENTD_PROVIDERS_OLLAMA_BASE_URL",
+                Printf.sprintf "http://127.0.0.1:%d/v1" port );
+            ];
+        }
+      in
+      let cancel = Cancel.create () in
+      let done_events = ref [] in
+      let request : Agent.run_request =
+        {
+          cwd = dir;
+          prompt = "hello";
+          selection =
+            Selection.normalize
+              { Selection.provider = Some "ollama"; model = None; effort = None };
+          resume_id = None;
+          continue_session = false;
+          inherited_session_id = None;
+          on_event =
+            (fun (event : Agent.event) ->
+              match event with Done result -> done_events := result :: !done_events | _ -> ());
+          cancel;
+          remote = (fun ~path:_ ~tool:_ ~args:_ -> None);
+        }
+      in
+      let result, resolve_result = Eio.Promise.create () in
+      Eio.Fiber.fork ~sw (fun () ->
+          let value = Agent.run ~env ~sw ~cfg ~tasks:(Task.create_registry ~max_running:1) request in
+          Eio.Promise.resolve resolve_result value);
+      Eio.Time.with_timeout_exn clock 2.0 (fun () -> Eio.Promise.await accepted);
+      Cancel.cancel cancel;
+      let result =
+        Eio.Time.with_timeout_exn clock 2.0 (fun () -> Eio.Promise.await result)
+      in
+      Eio.Promise.resolve resolve_release ();
+      check bool "cancelled discovery interrupts the run" true (result.Agent.outcome = `Interrupted);
+      check int "cancelled discovery emits one done event" 1 (List.length !done_events);
+      check bool "the done event reports interruption" true
+        (match !done_events with [ done_result ] -> done_result.Agent.outcome = `Interrupted | _ -> false);
+      check int "cancelled discovery creates no session" 0 (List.length (Session.list ~cwd:dir));
+      Eio.Net.close listener)
 
 let test_ids () =
   let id = Ids.uuid () in
@@ -1555,6 +1736,9 @@ let tests =
     test_case "provider request json" `Quick test_provider_json;
     test_case "model inference" `Quick test_model_inference;
     test_case "offline preflight resolution" `Quick test_resolve_cheap;
+    test_case "cooperative cancellation" `Quick test_cancel;
+    test_case "HTTP cancellation" `Quick test_http_cancellation;
+    test_case "discovery cancellation" `Quick test_discovery_cancellation;
   ]
 
 let () =

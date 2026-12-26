@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Cancelling a run now interrupts an in-flight provider HTTP connection or response read
+  immediately, rather than waiting for the next response line or the HTTP timeout.
+
 - The example front ends in `etc/` now live on their own branches (`examples/mail`,
   `examples/tui`, `examples/web`, `examples/irc`, `examples/emacs`) with their files at the
   branch root, so each can be checked out directly; their file history is preserved. `make

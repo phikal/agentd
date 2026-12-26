@@ -12,3 +12,6 @@ val cancel : t -> unit
 val is_cancelled : t -> bool
 
 val check : t -> unit
+
+(* Wait until [cancel] is called. An already-cancelled flag returns immediately. *)
+val await : t -> unit

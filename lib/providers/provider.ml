@@ -50,7 +50,11 @@ let stream ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provid
                  http_status = Option.value err.http_status ~default:0;
                  message = err.message;
                });
-          Eio.Time.sleep clock (float_of_int delay_ms /. 1000.);
+          ignore
+            (Eio.Fiber.first
+               (fun () -> Eio.Time.sleep clock (float_of_int delay_ms /. 1000.))
+               (fun () -> Cancel.await cancel));
+          Cancel.check cancel;
           attempt (n + 1)
         end
         else
@@ -72,12 +76,13 @@ let discovery_headers ~(cfg : Config.t) (def : Config.provider_def) =
   | _ ->
       (match Config.api_key cfg def with Some key -> [ ("authorization", "Bearer " ^ key) ] | None -> [])
 
-let list_models ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def) =
+let list_models ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def)
+    ~(cancel : Cancel.t) =
   if def.kind = Config.Mock then Ok [ Option.value def.default_model ~default:"mock" ]
   else
   match
-    Http_client.get_json ~env ~url:(models_url def) ~headers:(discovery_headers ~cfg def @ def.headers)
-      ~timeout_s:5.0
+    Http_client.get_json ~env ~cancel ~url:(models_url def)
+      ~headers:(discovery_headers ~cfg def @ def.headers) ~timeout_s:5.0
   with
   | Error e -> Error e
   | Ok (status, body) ->
@@ -227,7 +232,7 @@ let openrouter_auto_alias ~provider ~model =
 
 (* The resolve RPC checks explicit selections too. The subsequent prompt reuses the
    checked model without another network request. *)
-let resolve_model ?hint ?(preflight = false) ~env ~cfg ~(def : Config.provider_def) model =
+let resolve_model ?hint ?(preflight = false) ~env ~cfg ~(def : Config.provider_def) ~cancel model =
   let requested =
     match (match model with None -> def.default_model | some -> some) with
     | Some m when m <> "" && String.lowercase_ascii m <> "auto" -> Some m
@@ -244,5 +249,6 @@ let resolve_model ?hint ?(preflight = false) ~env ~cfg ~(def : Config.provider_d
   | _ when def.kind = Config.Mock -> Ok (Option.value requested ~default:"mock")
   | Some m when not preflight || router_alias -> Ok m
   | _ ->
-      Result.bind (list_models ~env ~cfg ~def) (select_catalog_model ?hint ~kind:def.kind ~requested)
+      Result.bind (list_models ~env ~cfg ~def ~cancel)
+        (select_catalog_model ?hint ~kind:def.kind ~requested)
       |> Result.map_error (fun why -> Printf.sprintf "provider %s: %s" def.id why)

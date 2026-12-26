@@ -132,8 +132,8 @@ let resolve_cheap ~(cfg : Config.t) ~(requested : Selection.t) ~cwd ~resume_id ~
 
 (* Fully resolve provider and model for a request, running model inference when needed. Shared
    by the run loop and the [resolve] protocol method so clients can fail before a prompt. *)
-let resolve ~model_hint ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
-    ~resume_id ~continue_session ~inherited_session_id =
+let resolve ~model_hint ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
+    ~(requested : Selection.t) ~cwd ~resume_id ~continue_session ~inherited_session_id ~cancel =
   match
     resolve_cheap ~cfg ~requested ~cwd ~resume_id ~continue_session ~inherited_session_id
   with
@@ -141,7 +141,7 @@ let resolve ~model_hint ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.
   | Ok resolved -> (
       let def = resolved.provider_def in
       let requested_model = if resolved.model = "" then None else Some resolved.model in
-      match Provider.resolve_model ?hint:model_hint ~preflight ~env ~cfg ~def requested_model with
+      match Provider.resolve_model ?hint:model_hint ~preflight ~env ~cfg ~def ~cancel requested_model with
       | Error message -> Error message
       | Ok model -> Ok { resolved with model })
 
@@ -149,18 +149,20 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
     (req : run_request) : result =
   let started_at = Eio.Time.now (Eio.Stdenv.clock env) in
   let elapsed_ms () = int_of_float ((Eio.Time.now (Eio.Stdenv.clock env) -. started_at) *. 1000.) in
-  let fail ?session_id message =
+  let finish_early ?session_id outcome ?error () =
     let result =
-      empty_result ~provider:"" ~model:"" ~effort:None ~outcome:`Error ~error:message ?session_id ()
+      empty_result ~provider:"" ~model:"" ~effort:None ~outcome ?error ?session_id ()
     in
     req.on_event (Done result);
     result
   in
   match
-    resolve ~model_hint:None ~preflight:false ~env ~cfg ~requested:req.selection ~cwd:req.cwd ~resume_id:req.resume_id
-      ~continue_session:req.continue_session ~inherited_session_id:req.inherited_session_id
+    resolve ~model_hint:None ~preflight:false ~env ~cfg ~requested:req.selection ~cwd:req.cwd
+      ~resume_id:req.resume_id ~continue_session:req.continue_session
+      ~inherited_session_id:req.inherited_session_id ~cancel:req.cancel
   with
-  | Error message -> fail message
+  | exception Cancel.Cancelled -> finish_early `Interrupted ()
+  | Error message -> finish_early `Error ~error:message ()
   | Ok resolved -> (
       let existing = resolved.existing in
       let selection = resolved.selection in
@@ -179,7 +181,9 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
         Option.map (fun (l : Session.loaded) -> l.header.id) existing
       in
       (match prompt_text with
-      | None -> fail ?session_id:resume_session_id "no prompt provided"
+      | None ->
+          finish_early ?session_id:resume_session_id `Error
+            ~error:"no prompt provided" ()
       | Some prompt_text ->
       let effective_selection =
         Selection.normalize
@@ -582,7 +586,7 @@ let compact_session ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
       | Error message -> Error message
       | Ok resolved -> (
           let def = resolved.Selection.provider_def in
-          match Provider.resolve_model ~env ~cfg ~def resolved.Selection.model with
+          match Provider.resolve_model ~env ~cfg ~def ~cancel:(Cancel.create ()) resolved.Selection.model with
           | Error message -> Error message
           | Ok model ->
               let window = Types.context_window loaded.Session.items in

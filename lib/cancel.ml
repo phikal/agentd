@@ -5,10 +5,24 @@
 
 exception Cancelled
 
-type t = { mutable cancelled : bool }
+type t = {
+  mutable cancelled : bool;
+  changed : unit Eio.Promise.t;
+  resolve_changed : unit Eio.Promise.u;
+}
 
-let create () = { cancelled = false }
-let cancel t = t.cancelled <- true
+let create () =
+  let changed, resolve_changed = Eio.Promise.create () in
+  { cancelled = false; changed; resolve_changed }
+
+let cancel t =
+  if not t.cancelled then begin
+    t.cancelled <- true;
+    ignore (Eio.Promise.try_resolve t.resolve_changed ())
+  end
+
 let is_cancelled t = t.cancelled
 
-let check t = if t.cancelled then raise Cancelled
+let check t = if is_cancelled t then raise Cancelled
+
+let await t = Eio.Promise.await t.changed

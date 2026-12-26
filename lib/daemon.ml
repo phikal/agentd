@@ -321,7 +321,7 @@ let handle_resolve (st : state) conn ~id ~params =
       (match
          Agent.resolve ~model_hint:(Jsonu.get_string "model_hint" params)
            ~preflight:true ~env:st.env ~cfg ~requested ~cwd ~resume_id
-           ~continue_session ~inherited_session_id:None
+           ~continue_session ~inherited_session_id:None ~cancel:(Cancel.create ())
        with
       | Error message -> Protocol.send conn (Protocol.error ~id message)
       | Ok resolved ->

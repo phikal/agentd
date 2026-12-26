@@ -242,7 +242,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
       match Jsonu.parse_opt payload with Some json -> process_json json | None -> ()
     end
   in
-  match Http_client.post_stream ~env ~url ~headers ~body ~timeout_s ~on_line:process_line with
+  match Http_client.post_stream ~env ~cancel ~url ~headers ~body ~timeout_s ~on_line:process_line with
   | Error message -> Error (error ~message ~http_status:None ~retryable:(true))
   | Ok (status, body) ->
       if status < 200 || status >= 300 then

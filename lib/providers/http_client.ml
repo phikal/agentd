@@ -34,10 +34,20 @@ let header_list headers =
    switch so the descriptor is released as soon as the request completes, instead of piling up
    on the daemon's long-lived switch. *)
 
+(* Race the exchange against the run flag so cancellation also interrupts a socket connect or
+   body read. [Fiber.first] cancels the loser, and ending the switch closes the connection. *)
+let with_cancellation ~cancel request =
+  Cancel.check cancel;
+  Eio.Fiber.first request (fun () ->
+      Cancel.await cancel;
+      raise Cancel.Cancelled)
+
 (* Send a POST request and stream response body lines to [on_line] for 2xx responses.
    Returns (status, body) where body is only collected for non-2xx responses. *)
-let post_stream ~(env : Eio_unix.Stdenv.base) ~url ~headers ~body ~timeout_s ~on_line =
+let post_stream ~(env : Eio_unix.Stdenv.base) ~(cancel : Cancel.t) ~url ~headers ~body
+    ~timeout_s ~on_line =
   Eio.Switch.run @@ fun sw ->
+  with_cancellation ~cancel @@ fun () ->
   let uri = Uri.of_string url in
   let clock = Eio.Stdenv.clock env in
   let client = make_client env in
@@ -62,6 +72,7 @@ let post_stream ~(env : Eio_unix.Stdenv.base) ~url ~headers ~body ~timeout_s ~on
           with
           | Error `Timeout -> failwith "HTTP read timed out"
           | Ok line ->
+              Cancel.check cancel;
               on_line line;
               loop ()
           | exception End_of_file -> ()
@@ -71,10 +82,12 @@ let post_stream ~(env : Eio_unix.Stdenv.base) ~url ~headers ~body ~timeout_s ~on
            Ok (status, "")
          with
          | Cancel.Cancelled -> raise Cancel.Cancelled
+         | Eio.Cancel.Cancelled _ as exn -> raise exn
          | exn -> Error (Printexc.to_string exn)))
 
-let get_json ~(env : Eio_unix.Stdenv.base) ~url ~headers ~timeout_s =
+let get_json ~(env : Eio_unix.Stdenv.base) ~(cancel : Cancel.t) ~url ~headers ~timeout_s =
   Eio.Switch.run @@ fun sw ->
+  with_cancellation ~cancel @@ fun () ->
   let uri = Uri.of_string url in
   let clock = Eio.Stdenv.clock env in
   let client = make_client env in

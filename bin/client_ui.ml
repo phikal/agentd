@@ -956,7 +956,7 @@ let models_command ~(opts : opts) rest =
           prerr_plain_line (error_prefix ^ message);
           1
       | Ok def -> (
-          match Provider.list_models ~env ~cfg ~def with
+          match Provider.list_models ~env ~cfg ~def ~cancel:(Cancel.create ()) with
           | Error e ->
               prerr_plain_line (error_prefix ^ e);
               1
