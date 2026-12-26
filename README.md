@@ -57,7 +57,8 @@ Wrote hello.py.
 hello.py prints hello, world.
 ```
 
-The demo page on the website shows the full screen captured from this session.
+The [terminal example](https://phikal.github.io/agentd/examples/tui.html) shows the full
+screen from this session.
 
 ## Environment
 
