@@ -1,6 +1,6 @@
 # Email front end
 
-`etc/mail/agentd-mail` is a worked example of composing agentd as a Unix tool: it connects an
+`agentd-mail` is a worked example of composing agentd as a Unix tool: it connects an
 agent to an ordinary email account. Mail sent to the agent's address becomes a prompt; the
 agent's final answer is mailed back, with `In-Reply-To` and `References` headers so an ordinary
 mail client shows the exchange as one thread. Each thread is one agentd session, so a follow-up
@@ -19,8 +19,9 @@ flowchart LR
 The script is Python 3 with the standard library only (`imaplib`, `smtplib`, `email`); agentd
 itself and its dependencies are unchanged. Nothing in the core is email-aware: this is the
 `agentd-do --json` + `--resume` extension point described in
-[docs/philosophy.md](../../docs/philosophy.md) and documented in
-[docs/man/agentd-do.1](../../docs/man/agentd-do.1).
+[docs/philosophy.md](https://github.com/phikal/agentd/blob/master/docs/philosophy.md) and
+documented in
+[docs/man/agentd-do.1](https://github.com/phikal/agentd/blob/master/docs/man/agentd-do.1).
 
 ## Setup
 
@@ -29,13 +30,13 @@ itself and its dependencies are unchanged. Nothing in the core is email-aware: t
 2. Install the script on `PATH`:
 
    ```sh
-   install -Dm755 etc/mail/agentd-mail ~/.local/bin/agentd-mail
+   install -Dm755 agentd-mail ~/.local/bin/agentd-mail
    ```
 
 3. Configure it from an environment file:
 
    ```sh
-   cp etc/mail/agentd-mail.env.example ~/.config/agentd/mail.env
+   cp agentd-mail.env.example ~/.config/agentd/mail.env
    chmod 600 ~/.config/agentd/mail.env
    $EDITOR ~/.config/agentd/mail.env
    ```
@@ -49,7 +50,7 @@ itself and its dependencies are unchanged. Nothing in the core is email-aware: t
 
    ```sh
    mkdir -p ~/agentd-mail
-   cp etc/mail/AGENTS.md ~/agentd-mail/AGENTS.md
+   cp AGENTS.md ~/agentd-mail/AGENTS.md
    ```
 
    `AGENTD_MAIL_DIR` can instead point at any existing project directory, in which case that
@@ -67,7 +68,7 @@ itself and its dependencies are unchanged. Nothing in the core is email-aware: t
 6. Run it continuously. Either a systemd user service:
 
    ```sh
-   cp etc/mail/agentd-mail.service ~/.config/systemd/user/
+   cp agentd-mail.service ~/.config/systemd/user/
    systemctl --user enable --now agentd-mail
    journalctl --user -u agentd-mail -f
    ```
@@ -169,6 +170,8 @@ Treat the mailbox as a remote control for the directory in `AGENTD_MAIL_DIR`:
 sender/automation filters, and `--dry-run`:
 
 ```sh
-make
-python3 etc/mail/test_mail.py
+python3 test_mail.py
 ```
+
+The test finds the `agentd-do` and `agentctl` binaries in a build tree above this checkout
+(for example `etc/mail/` inside a checkout of `master` after `make examples`), or on `PATH`.

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""End-to-end test for etc/mail/agentd-mail.
+"""End-to-end test for agentd-mail.
 
 Runs the poller against a fake IMAP server and a fake SMTP server, with the
 real `agentd-do` binary and the scripted mock provider, and checks that replies
 are threaded and that one agentd session is reused per mail thread.
 
-Usage: python3 etc/mail/test_mail.py   (after `make` in the repository root)
+Usage: python3 test_mail.py   (after building agentd with `make`, or with
+agentd-do and agentctl on PATH)
 """
 
 import email
@@ -23,10 +24,25 @@ import threading
 from email.utils import parseaddr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
 SCRIPT = os.path.join(HERE, "agentd-mail")
-AGENTD_DO = os.path.join(ROOT, "_build", "default", "bin", "agentd_do.exe")
-AGENTCTL = os.path.join(ROOT, "_build", "default", "bin", "agentctl.exe")
+
+
+def find_binary(name):
+    """Locate an agentd executable: a build tree above this file, else PATH."""
+    directory = HERE
+    while True:
+        candidate = os.path.join(directory, "_build", "default", "bin", name + ".exe")
+        if os.path.exists(candidate):
+            return candidate
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            break
+        directory = parent
+    return shutil.which(name.replace("_", "-")) or name
+
+
+AGENTD_DO = find_binary("agentd_do")
+AGENTCTL = find_binary("agentctl")
 
 
 # ---- Fake IMAP server ----
@@ -193,8 +209,8 @@ def check(condition, message):
 
 def main():
     for binary in (AGENTD_DO, AGENTCTL):
-        if not os.path.exists(binary):
-            sys.exit(f"missing {binary}; run `make` first")
+        if not os.path.exists(binary) and not shutil.which(binary):
+            sys.exit(f"missing {binary}; run `make` in agentd first")
 
     temp = tempfile.mkdtemp(prefix="agentd-mail-test-")
     home = os.path.join(temp, "home")
