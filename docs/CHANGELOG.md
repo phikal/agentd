@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- OpenRouter's `openrouter/auto` router alias is accepted without a model-catalog lookup and
+  remains selected across interactive prompts, allowing each prompt to be routed afresh. JSON
+  results now include provider and model attribution, including `served_model` when it differs
+  from the requested model; verbose one-shot output reports that served model on standard error.
+
 - Symlinks such as `deepseek-do`, `flash-shell`, and `sonnet-todo` hint at a provider
   or model for new sessions. The clients consider recent runs on live daemons,
   configured defaults, and partial matches in the selected provider's chat catalog.

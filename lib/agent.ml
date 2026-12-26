@@ -15,6 +15,7 @@ type result = {
   context_tokens : int option;
   provider : string;
   model : string;
+  served_model : string option;
   effort : string option;
 }
 
@@ -63,6 +64,7 @@ let empty_result ~provider ~model ~effort ~outcome ?error ?session_id () =
     context_tokens = None;
     provider;
     model;
+    served_model = None;
     effort;
   }
 
@@ -320,6 +322,10 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                         context_tokens = !context_tokens;
                         provider = def.Config.id;
                         model = attributed_model ();
+                        served_model =
+                          (match !served_model with
+                          | Some served when served <> model -> Some served
+                          | _ -> None);
                         effort = resolved.effort;
                       }
                     in

@@ -95,6 +95,7 @@ let result_fields (r : Agent.result) : (string * Jsonu.t) list list =
     Jsonu.f_int "context_tokens" r.context_tokens;
     Jsonu.field "provider" (`String r.provider);
     Jsonu.field "model" (`String r.model);
+    Jsonu.f_string "served_model" r.served_model;
     Jsonu.f_string "effort" r.effort;
   ]
 
@@ -268,6 +269,7 @@ let start_run (st : state) (run : Runs.run) ~cwd ~params =
         context_tokens = None;
         provider = "";
         model = "";
+        served_model = None;
         effort = None;
       }
   in

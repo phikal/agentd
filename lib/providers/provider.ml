@@ -222,6 +222,9 @@ let select_catalog_model ?hint ~kind ~requested ids =
       | Some id -> Ok id
       | None -> Error "no chat models listed")
 
+let openrouter_auto_alias ~provider ~model =
+  provider = "openrouter" && model = "openrouter/auto"
+
 (* The resolve RPC checks explicit selections too. The subsequent prompt reuses the
    checked model without another network request. *)
 let resolve_model ?hint ?(preflight = false) ~env ~cfg ~(def : Config.provider_def) model =
@@ -230,9 +233,16 @@ let resolve_model ?hint ?(preflight = false) ~env ~cfg ~(def : Config.provider_d
     | Some m when m <> "" && String.lowercase_ascii m <> "auto" -> Some m
     | _ -> None
   in
+  (* OpenRouter accepts this router alias even though it is not a catalog id. Keep it as the
+     requested model so a response can report the concrete model that served the turn. *)
+  let router_alias =
+    match requested with
+    | Some model -> openrouter_auto_alias ~provider:def.Config.id ~model
+    | None -> false
+  in
   match requested with
   | _ when def.kind = Config.Mock -> Ok (Option.value requested ~default:"mock")
-  | Some m when not preflight -> Ok m
+  | Some m when not preflight || router_alias -> Ok m
   | _ ->
       Result.bind (list_models ~env ~cfg ~def) (select_catalog_model ?hint ~kind:def.kind ~requested)
       |> Result.map_error (fun why -> Printf.sprintf "provider %s: %s" def.id why)

@@ -73,11 +73,13 @@ record carrying
 .Cm outcome
 .Pq Cm complete , error , interrupted , No or Cm max_turns ,
 .Cm text , error , turns , elapsed_ms , context_tokens , cost , session_id ,
-and
-.Cm run_id ,
+.Cm provider , model , and run_id ,
 which is usable with
 .Cm agentctl attach Ar id
 to revisit the run's journal.
+When the provider reports a model different from the one requested, the result
+also carries
+.Cm served_model .
 Errors and warnings go to standard error in both modes.
 .Sh OPTIONS
 .Bl -tag -width Ds
@@ -112,6 +114,8 @@ listing.
 Select reasoning effort for this run.
 .It Fl v , Fl -verbose
 Show the provider and model on separate lines on standard error.
+When the provider reports a different served model, also show its id on a
+separate line.
 Also show usage statistics on standard error.
 Include file contents returned by a
 .Cm read

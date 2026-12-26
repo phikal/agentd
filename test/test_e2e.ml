@@ -474,7 +474,9 @@ let test_e2e_model_attribution () =
   in
   with_integration ~script_text:script "attribution" (fun t ->
       let result =
-        agentd_do t [ "--provider"; "mock"; "--model"; "requested"; "--json"; "go" ] []
+        agentd_do t
+          [ "--provider"; "mock"; "--model"; "requested"; "--verbose"; "--json"; "go" ]
+          []
       in
       check int "run exit 0" 0 (exit_code result);
       let records = json_lines result.stdout in
@@ -502,7 +504,16 @@ let test_e2e_model_attribution () =
             (List.exists
                (fun (label, served) ->
                  label = Some "vendor/actual-model" && served = Some "vendor/actual-model")
-               labels)))
+               labels));
+      let final =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "result") records
+      in
+      check (option string) "result reports the served model" (Some "vendor/actual-model")
+        (Jsonu.get_string "model" final);
+      check (option string) "result identifies the provider response" (Some "vendor/actual-model")
+        (Jsonu.get_string "served_model" final);
+      check bool "verbose reports the provider-returned model" true
+        (contains_substring ~sub:"served model: vendor/actual-model\n" result.stderr))
 
 (* Wait until the daemon has created a session file for the project directory. *)
 let wait_for_session t =
@@ -1188,7 +1199,7 @@ let http_response fd status content_type body =
        "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
        status reason content_type (String.length body) body)
 
-let spawn_auth_server () =
+let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh key works") () =
   let server = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
   Unix.listen server 8;
@@ -1223,8 +1234,14 @@ let spawn_auth_server () =
                http_response client 200 "application/json"
                  "{\"data\":[{\"id\":\"test-model\"}]}"
            | "/v1/chat/completions" ->
+               let event =
+                 Printf.sprintf
+                   "{\"id\":\"response\",\"model\":%s,\"choices\":[{\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}"
+                   (Jsonu.to_string (`String served_model))
+                   (Jsonu.to_string (`String response_text))
+               in
                http_response client 200 "text/event-stream"
-                 "data: {\"id\":\"response\",\"model\":\"test-model\",\"choices\":[{\"delta\":{\"content\":\"fresh key works\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n"
+                 ("data: " ^ event ^ "\n\ndata: [DONE]\n\n")
            | _ -> http_response client 404 "text/plain" "not found"
        with _ -> ());
       Unix.close client;
@@ -1296,6 +1313,70 @@ let test_e2e_current_credentials () =
           check bool "the key is absent from the provider trace" false
             (contains_substring ~sub:"Bearer current" trace
             || contains_substring ~sub:"api_key" trace)))
+
+let test_e2e_openrouter_auto () =
+  let server =
+    spawn_auth_server ~served_model:"vendor/routed-model" ~response_text:"router works" ()
+  in
+  Fun.protect
+    ~finally:(fun () -> stop_auth_server server)
+    (fun () ->
+      let _, port, _ = server in
+      with_integration "openrouter-auto" (fun t ->
+          let trace_path = Filename.concat t.root "openrouter-trace.log" in
+          let result =
+            agentd_do t
+              [
+                "--provider"; "openrouter"; "--model"; "openrouter/auto";
+                "--verbose"; "--json"; "go";
+              ]
+              [
+                ( "AGENTD_PROVIDERS_OPENROUTER_BASE_URL",
+                  Printf.sprintf "http://127.0.0.1:%d/v1" port );
+                ("OPENROUTER_API_KEY", "current");
+                ("AGENTD_TRACE", trace_path);
+              ]
+          in
+          check int "OpenRouter auto passes preflight" 0 (exit_code result);
+          let records = json_lines result.stdout in
+          let session =
+            List.find (fun j -> Jsonu.get_string "type" j = Some "session") records
+          in
+          check (option string) "session keeps the router alias" (Some "openrouter/auto")
+            (Jsonu.get_string "model" session);
+          let final =
+            List.find (fun j -> Jsonu.get_string "type" j = Some "result") records
+          in
+          check (option string) "result reports the routed model" (Some "vendor/routed-model")
+            (Jsonu.get_string "model" final);
+          check (option string) "result includes the provider-returned model"
+            (Some "vendor/routed-model") (Jsonu.get_string "served_model" final);
+          check bool "verbose reports the routed model" true
+            (contains_substring ~sub:"served model: vendor/routed-model\n" result.stderr);
+          let input = Filename.concat t.root "openrouter-input" in
+          write_file input "first\nsecond\n";
+          let shell =
+            agentd_shell ~stdin_path:input t
+              [
+                "--provider"; "openrouter"; "--model"; "openrouter/auto";
+              ]
+              [
+                ( "AGENTD_PROVIDERS_OPENROUTER_BASE_URL",
+                  Printf.sprintf "http://127.0.0.1:%d/v1" port );
+                ("OPENROUTER_API_KEY", "current");
+                ("AGENTD_TRACE", trace_path);
+              ]
+          in
+          check int "interactive router prompts succeed" 0 (exit_code shell);
+          let trace = Option.value (Paths.read_file_opt trace_path) ~default:"" in
+          let requested = "\"model\":\"openrouter/auto\"" in
+          let rec count at n =
+            if at + String.length requested > String.length trace then n
+            else if String.sub trace at (String.length requested) = requested then
+              count (at + String.length requested) (n + 1)
+            else count (at + 1) n
+          in
+          check int "all three requests keep the router alias" 3 (count 0 0)))
 
 (* A piped prompt becomes the prompt. *)
 let test_e2e_stdin_prompt () =
@@ -2023,6 +2104,7 @@ let tests =
     test_case "stale daemon" `Quick test_e2e_stale_daemon;
     test_case "newer daemon" `Quick test_e2e_newer_daemon;
     test_case "current credentials replace stale daemon keys" `Quick test_e2e_current_credentials;
+    test_case "OpenRouter auto alias" `Quick test_e2e_openrouter_auto;
     test_case "interrupt" `Slow test_e2e_interrupt;
     test_case "interrupt process group" `Slow test_e2e_interrupt_group;
   ]

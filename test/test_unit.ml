@@ -1452,7 +1452,21 @@ let test_model_inference () =
     (List.assoc_opt "anthropic-version" headers <> None);
   let openai_def = { def with kind = Config.Openai; base_url = "https://api.example/v1" } in
   check (option string) "openai discovery bearer header" (Some "Bearer k")
-    (List.assoc_opt "authorization" (Provider.discovery_headers ~cfg openai_def))
+    (List.assoc_opt "authorization" (Provider.discovery_headers ~cfg openai_def));
+  check bool "OpenRouter auto is a router alias" true
+    (Provider.openrouter_auto_alias ~provider:"openrouter" ~model:"openrouter/auto");
+  check bool "the alias is provider-specific" false
+    (Provider.openrouter_auto_alias ~provider:"other" ~model:"openrouter/auto");
+  Eio_main.run @@ fun env ->
+  let openrouter_def = { openai_def with Config.id = "openrouter"; base_url = "http://127.0.0.1:1/v1" } in
+  check string "OpenRouter auto passes preflight without a catalog lookup" "openrouter/auto"
+    (Result.get_ok
+       (Provider.resolve_model ~preflight:true ~env ~cfg ~def:openrouter_def
+          (Some "openrouter/auto")));
+  check bool "the alias is absent from an ordinary catalog" true
+    (Result.is_error
+       (Provider.select_catalog_model ~kind:Config.Openai
+          ~requested:(Some "openrouter/auto") [ "test-model" ]))
 
 
 (* The client preflight must stay offline: it checks the session and provider but never asks

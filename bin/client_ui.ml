@@ -133,8 +133,9 @@ let resolve_selection ~model_hint ~env conn ~cwd ~selection ~resume_id ~continue
    type=session record (session header fields without timestamp; id omitted when recording is
    disabled), the records the run appends as they are written, and the closing type=result
    record below with outcome (complete, error, interrupted, or max_turns), text, error, turns,
-   elapsed_ms, context_tokens, cost, session_id (omitted when recording is disabled), and
-   run_id (usable with 'agentctl attach ID'). Errors and warnings stay on stderr in both modes. *)
+   elapsed_ms, context_tokens, cost, session_id (omitted when recording is disabled), provider,
+   model, served_model (when it differs from the requested model), and run_id (usable with
+   'agentctl attach ID'). Errors and warnings stay on stderr in both modes. *)
 let session_record ~cwd ~session_id ~provider ~model ~effort =
   Jsonu.obj
     [
@@ -160,6 +161,9 @@ let result_record ~run_id (result : Jsonu.t) =
       Jsonu.f_int "context_tokens" (Jsonu.get_int "context_tokens" result);
       Jsonu.f_float "cost" (Jsonu.get_float "cost" result);
       Jsonu.f_string "session_id" (Jsonu.get_string "session_id" result);
+      Jsonu.f_string "provider" (Jsonu.get_string "provider" result);
+      Jsonu.f_string "model" (Jsonu.get_string "model" result);
+      Jsonu.f_string "served_model" (Jsonu.get_string "served_model" result);
       Jsonu.field "run_id" (`String run_id);
     ]
 
@@ -293,6 +297,10 @@ let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
    text was already rendered from events, so the final text is not printed a second time. *)
 let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result : Jsonu.t) =
   let outcome = Option.value (Jsonu.get_string "outcome" result) ~default:"error" in
+  if verbose then
+    Option.iter
+      (fun model -> prerr_plain_line ("served model: " ^ model))
+      (Jsonu.get_string "served_model" result);
   if mode <> Plain then begin
     print_record ~mode (result_record ~run_id result);
     if outcome = "complete" then 0 else if outcome = "interrupted" then 130 else 1
@@ -565,14 +573,22 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
               provider = Some p;
             }
       | _ -> ());
-      (match Jsonu.get_string "model" result with
-      | Some m when m <> "" ->
-          state.selection <-
-            {
-              state.selection with
-              model = Some m;
-            }
-      | _ -> ());
+      (* A router alias must remain the requested selection so the next turn can be routed
+         afresh; the result's model records the concrete model that served this turn. *)
+      let router_alias =
+        match (state.selection.provider, state.selection.model) with
+        | Some provider, Some model -> Provider.openrouter_auto_alias ~provider ~model
+        | _ -> false
+      in
+      if not router_alias then
+        (match Jsonu.get_string "model" result with
+        | Some m when m <> "" ->
+            state.selection <-
+              {
+                state.selection with
+                model = Some m;
+              }
+        | _ -> ());
       state.selection <-
         {
           state.selection with
