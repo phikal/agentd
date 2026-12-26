@@ -25,9 +25,26 @@ it starts a sub-agent rooted at the current directory instead.
 Each line of standard input is one prompt or shell escape.
 When standard input is not a terminal, no prompt is printed and input is
 processed line by line.
+In a terminal,
+.Nm
+re-executes itself under
+.Xr rlwrap 1
+when that is installed, so arrow keys edit the current line and Up recalls
+earlier prompts; the history is kept in
+.Pa $XDG_STATE_HOME Ns /agentd/shell_history .
+Redirection of standard output or error, an absent or
+.Ql dumb
+terminal type, and
+.Fl -help
+or
+.Fl -version
+leave the plain line reader in place.
+Set
+.Ev AGENTD_SHELL_RLWRAP
+to any value to skip the re-execution.
 The REPL reads complete lines with a plain
 .Ql >\&
-prompt and never enters raw mode.
+prompt and never enters raw mode itself.
 Terminal control sequences in an input line, such as the bytes an arrow key
 produces, are removed before the line becomes a prompt.
 Ctrl-D ends the session.
@@ -162,6 +179,10 @@ and
 escapes.
 .It Ev AGENTD_TOOL_OUTPUT_CAP
 Bound shell output retained as context for the next prompt.
+.It Ev AGENTD_SHELL_RLWRAP
+When set, do not re-execute under
+.Xr rlwrap 1
+even in a terminal.
 .El
 .Sh EXIT STATUS
 .Nm

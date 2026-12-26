@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `agentd-shell` re-executes itself under `rlwrap(1)` when it is installed and standard
+  input, output, and error are a terminal with a capable `TERM`, giving arrow-key line editing
+  and a prompt history at `$XDG_STATE_HOME/agentd/shell_history`. Pipes, help, and version
+  output keep the plain line reader; set `AGENTD_SHELL_RLWRAP` to skip the wrapper.
+
 - `agentd-web` and `agentd-tui` look for `agentctl` next to `agentd-do` before falling back to
   `PATH`, so a built or installed tree works without installing both binaries on `PATH`.
 

@@ -1514,6 +1514,95 @@ let test_e2e_repl_shell_escapes () =
               check string "unkept context is not forwarded" "question two" second
           | _ -> fail "expected two user prompts"))
 
+(* In a terminal, agentd-shell re-executes itself under rlwrap when that is installed, so arrow
+   keys edit the current line and Up recalls a prompt. The history lives under the state
+   directory. *)
+let test_e2e_repl_rlwrap () =
+  match (Paths.which "rlwrap", Paths.which "python3") with
+  | Some _, Some python ->
+      with_integration ~script_text:"text first answer\nend-turn\ntext second answer\nend-turn\n"
+        "repl-rlwrap" (fun t ->
+          let harness = Filename.concat t.root "drive.py" in
+          write_file harness
+            {|import fcntl, os, pty, re, select, struct, sys, termios, time
+shell, cwd, state = sys.argv[1], sys.argv[2], sys.argv[3]
+os.chdir(cwd)
+os.environ["TERM"] = "xterm"
+os.environ.pop("INSIDE_EMACS", None)
+os.environ["AGENTD_PROVIDER"] = "mock"
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(shell, [shell])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+out = b""
+def pump(seconds):
+    global out
+    end = time.time() + seconds
+    while time.time() < end:
+        ready, _, _ = select.select([fd], [], [], 0.05)
+        if ready:
+            try:
+                out += os.read(fd, 65536)
+            except OSError:
+                return
+def plain():
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Za-z0-9]|\x1b[=>]", "", out.decode(errors="replace"))
+pump(2.0)
+os.write(fd, b"first prompt\r")
+deadline = time.time() + 20
+while time.time() < deadline and "first answer" not in plain():
+    pump(0.2)
+# Up recalls the previous prompt, so pressing Enter again sends it unchanged.
+os.write(fd, b"\x1b[A")
+pump(0.3)
+os.write(fd, b"\r")
+deadline = time.time() + 20
+while time.time() < deadline and "second answer" not in plain():
+    pump(0.2)
+os.write(fd, b"\x04")
+status = None
+deadline = time.time() + 5
+while time.time() < deadline:
+    pump(0.1)
+    got, st = os.waitpid(pid, os.WNOHANG)
+    if got:
+        status = os.waitstatus_to_exitcode(st)
+        break
+if status is None:
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+print("exit=%s" % status)
+print("first=%s" % ("first answer" in plain()))
+print("second=%s" % ("second answer" in plain()))
+history = os.path.join(state, "agentd", "shell_history")
+print("history=%s" % (open(history).read().strip() if os.path.exists(history) else "missing"))
+|};
+          let result =
+            run_proc ~timeout:60. ~prog:python
+              ~args:[ harness; t.agentd_shell; t.proj; t.state ]
+              ~env:(env_of t []) ~cwd:t.proj ()
+          in
+          let out = result.stdout in
+          let has line = contains_substring ~sub:line out in
+          check int "driver exits 0" 0 (exit_code result);
+          check bool "rlwrapped shell exits cleanly on EOF" true (has "exit=0");
+          check bool "both prompts were answered" true (has "first=True" && has "second=True");
+          check bool "rlwrap history records the prompt" true (has "history=first prompt");
+          check bool "the shell did not fall back to a plain reader" false
+            (contains_substring ~sub:"rlwrap: warning" result.stderr);
+          with_env_var "XDG_STATE_HOME" t.state (fun () ->
+              match Session.newest ~cwd:t.proj with
+              | None -> fail "expected a session file"
+              | Some session ->
+                  let user_texts =
+                    List.filter_map
+                      (function Types.User { text; _ } -> Some text | _ -> None)
+                      session.Session.items
+                  in
+                  check (list string) "Up recalled the previous prompt without arrow bytes"
+                    [ "first prompt"; "first prompt" ] user_texts))
+  | _ -> ()
+
 (* The daemon commands report the protocol generation, list the owner, and clean up on stop. *)
 let test_e2e_daemon_lifecycle () =
   with_integration ~script_text:"text hi\nend-turn\n" "daemon-lifecycle" (fun t ->
@@ -1894,6 +1983,7 @@ let tests =
     test_case "max_turns" `Quick test_e2e_max_turns;
     test_case "continue" `Quick test_e2e_continue;
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
+    test_case "repl rlwrap" `Quick test_e2e_repl_rlwrap;
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
     test_case "cli usage" `Quick test_e2e_cli_usage;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
