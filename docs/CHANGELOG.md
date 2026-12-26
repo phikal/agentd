@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- The website's `demos/` section is renamed `examples/` and its pages now present their
+  sessions as illustrative examples rather than recorded runs; navigation, page links, and the
+  example README links use the new name.
+
 - The default system prompt now directs every model to wrap commit message subjects and bodies at
   80 columns in every repository, while leaving trailer lines intact.
 
@@ -68,10 +72,10 @@
   shell without requiring a daemon restart. The key is used only for that request and is not
   written to sessions, run journals, or provider traces. The RPC protocol generation is now 4.
 
-- The website's demo section now covers every example front end: new web and IRC demo pages
-  show recorded mock-provider sessions of `etc/web/agentd-web` and `etc/irc/agentd-ircd`
+- The website's example section now covers every example front end: new web and IRC example
+  pages show mock-provider sessions of `etc/web/agentd-web` and `etc/irc/agentd-ircd`
   alongside the existing mail, TUI, REPL, one-shot, and task pages, and the example READMEs
-  link to their demo pages.
+  link to their example pages.
 
 - An `etc/web/` example serves a small local web interface to agentd: a browser page with the
   transcript, an input box, an interrupt button, and a prompt queue like `etc/tui/`, driven by
