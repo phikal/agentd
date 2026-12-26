@@ -1406,6 +1406,21 @@ let test_model_inference () =
     (choose Config.Anthropic [ "claude-opus-4-5-20251101"; "claude-sonnet-4-5-20250929" ]);
   check string "deepseek chat over reasoner" "deepseek-chat"
     (choose Config.Openai [ "deepseek-reasoner"; "deepseek-chat" ]);
+  let hinted hint preferred =
+    Provider.select_catalog_model ~kind:Config.Openai ~hint ~requested:preferred
+      [ "gpt-9"; "deepseek/embed"; "deepseek/v4-flash"; "deepseek/v4-pro" ]
+    |> Result.get_ok
+  in
+  check string "family over unrelated default" "deepseek/v4-pro"
+    (hinted "DeepSeek" (Some "gpt-9"));
+  check string "partial variant over family default" "deepseek/v4-flash"
+    (hinted "deepseek-fla" (Some "deepseek/v4-pro"));
+  check string "context breaks ties" "deepseek/v4-flash"
+    (hinted "deepseek" (Some "deepseek/v4-flash"));
+  check string "unknown alias keeps default" "deepseek/v4-pro"
+    (hinted "unknown" (Some "deepseek/v4-pro"));
+  check string "stale context falls back to listed chat models" "deepseek/v4-pro"
+    (hinted "deepseek" (Some "deepseek/obsolete"));
   check bool "unlisted model" true
     (Result.is_error (Provider.select_catalog_model ~kind:Config.Openai
        ~requested:(Some "missing") openai_catalog));

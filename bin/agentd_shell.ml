@@ -46,7 +46,8 @@ let reexec_under_rlwrap () =
     match Paths.which "rlwrap" with
     | None -> ()
     | Some rlwrap ->
-        let self = Paths.canonical Sys.executable_name in
+        (* Keep the invocation name: it may carry a model hint. *)
+        let self = Sys.argv.(0) in
         let extra = Array.to_list (Array.sub Sys.argv 1 (Array.length Sys.argv - 1)) in
         let history =
           match rlwrap_history () with

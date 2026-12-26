@@ -76,6 +76,33 @@ let with_integration ?script_text name f =
       rm_rf t.root)
     (fun () -> f t)
 
+let alias t name binary =
+  let path = Filename.concat t.root name in
+  Unix.symlink binary path;
+  path
+
+let test_e2e_model_alias () =
+  with_integration ~script_text:"text hello\nend-turn\ntext again\nend-turn\n" "aliases" (fun t ->
+      let model = "deepseek/deepseek-v4.1-flash-1214" in
+      let first = agentd_do t [ "--provider"; "mock"; "--model"; model; "hello" ] [] in
+      check int "seed the live run journal" 0 (exit_code first);
+      let linked = { t with agentd_do = alias t "deepseek-do" t.agentd_do;
+                            agentd_shell = alias t "flash-shell" t.agentd_shell } in
+      let run args =
+        let result = agentd_do linked ("--json" :: args) [] in
+        check int "alias exits successfully" 0 (exit_code result);
+        Jsonu.get_string "model" (List.hd (json_lines result.stdout))
+      in
+      check (option string) "reuse matching model" (Some model) (run [ "again" ]);
+      let shell = agentd_shell linked [ "--verbose" ] [] in
+      check int "shell alias exits successfully" 0 (exit_code shell);
+      check bool "shell matches a model component" true
+        (contains_substring ~sub:model shell.stderr);
+      check (option string) "explicit selection wins" (Some "other")
+        (run [ "--model"; "other"; "override" ]);
+      check (option string) "resume keeps the session model" (Some "other")
+        (run [ "--resume=latest"; "resume" ]))
+
 let test_e2e_oneshot () =
   with_integration ~script_text:"text hello from mock\nusage in=7 out=3\nend-turn\n" "oneshot"
     (fun t ->
@@ -257,7 +284,7 @@ end-turn
       let out_path = Filename.concat io_dir "stdout" in
       let err_path = Filename.concat io_dir "stderr" in
       let pid =
-        spawn_proc ~prog:t.agentd_todo ~args:[ "--provider"; "mock" ]
+        spawn_proc ~prog:(alias t "mock-todo" t.agentd_todo) ~args:[]
           ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
       in
       Fun.protect
@@ -1529,7 +1556,6 @@ shell, cwd, state = sys.argv[1], sys.argv[2], sys.argv[3]
 os.chdir(cwd)
 os.environ["TERM"] = "xterm"
 os.environ.pop("INSIDE_EMACS", None)
-os.environ["AGENTD_PROVIDER"] = "mock"
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp(shell, [shell])
@@ -1579,7 +1605,7 @@ print("history=%s" % (open(history).read().strip() if os.path.exists(history) el
 |};
           let result =
             run_proc ~timeout:60. ~prog:python
-              ~args:[ harness; t.agentd_shell; t.proj; t.state ]
+              ~args:[ harness; alias t "mock-shell" t.agentd_shell; t.proj; t.state ]
               ~env:(env_of t []) ~cwd:t.proj ()
           in
           let out = result.stdout in
@@ -1964,6 +1990,7 @@ let tests =
     test_case "todo rescans" `Quick test_e2e_todo;
     test_case "todo does not restart daemon" `Quick test_e2e_todo_does_not_restart_daemon;
     test_case "todo interrupt correction" `Slow test_e2e_todo_interrupt;
+    test_case "model aliases" `Quick test_e2e_model_alias;
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "tui front end" `Quick test_e2e_tui_front_end;
     test_case "tool loop" `Quick test_e2e_tools;

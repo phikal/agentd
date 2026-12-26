@@ -118,10 +118,10 @@ let prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id ~continue ~credenti
 
 (* Ask the daemon to resolve the provider and model for [selection], including model inference,
    so one-shot runs and the REPL can fail before taking a prompt. *)
-let resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue ~credentials =
+let resolve_selection ~model_hint ~env conn ~cwd ~selection ~resume_id ~continue ~credentials =
   let params =
     Jsonu.obj
-      ([ Jsonu.field "cwd" (`String cwd) ]
+      ([ Jsonu.field "cwd" (`String cwd); Jsonu.f_string "model_hint" model_hint ]
       @ selection_fields selection
       @ [ Jsonu.field "continue" (`Bool continue) ]
       @ credential_fields credentials
@@ -672,7 +672,7 @@ let handle_shell_escape ~env ~cwd ~cfg ~(state : repl_state) (escape : Repl.shel
             state.pending_context @ [ { Repl.command = escape.command; output; status } ]
         end
 
-let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credentials =
+let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credentials =
   let cfg = Config.load () in
   let style = Style.for_interactive cfg in
   let state =
@@ -684,7 +684,7 @@ let repl ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credentials =
     }
   in
   match
-    resolve_selection ~env conn ~cwd ~selection ~resume_id:opts.resume ~continue:false
+    resolve_selection ~model_hint ~env conn ~cwd ~selection ~resume_id:opts.resume ~continue:false
       ~credentials
   with
   | Error message ->
@@ -963,47 +963,96 @@ let models_command ~(opts : opts) rest =
 
 (* ---- Selection and session resolution ---- *)
 
-(* argv[0] may be a symlink named after a configured provider, for example a
-   ~/.local/bin/deepseek link to agentd-do. Use that name as a selection hint, resolved
-   dynamically against the configuration rather than from a hard-coded table. *)
-let own_names =
-  [
-    "agentd-do"; "agentd-do.exe"; "agentd-do.bc.exe"; "agentd_do"; "agentd_do.exe";
-    "agentd_do.bc.exe"; "agentd-shell"; "agentd-shell.exe"; "agentd-shell.bc.exe";
-    "agentd_shell"; "agentd_shell.exe"; "agentd_shell.bc.exe"; "agentd-todo";
-    "agentd-todo.exe"; "agentd-todo.bc.exe"; "agentd_todo"; "agentd_todo.exe";
-    "agentd_todo.bc.exe";
-  ]
+let argv0_hint =
+  let name = String.lowercase_ascii program_name in
+  match name with
+  | "agentd-do" | "agentd-shell" | "agentd-todo" -> None
+  | _ ->
+      let suffixes = [ "-do"; "-shell"; "-todo" ] in
+      let hint =
+        match List.find_opt (fun suffix -> String.ends_with ~suffix name) suffixes with
+        | Some suffix -> Filename.chop_suffix name suffix
+        | None -> name
+      in
+      if Provider.model_tokens hint = [] then None else Some hint
 
-let argv0_selection cfg =
-  let prog = Filename.basename Sys.argv.(0) in
-  if prog = "" || List.mem prog own_names then None
-  else
-    let lower = String.lowercase_ascii prog in
-    match
-      List.find_opt
-        (fun (d : Config.provider_def) ->
-          String.lowercase_ascii d.Config.id = lower
-          || String.lowercase_ascii d.Config.display_name = lower)
-        (Config.all_providers cfg)
-    with
-    | Some d -> Some d.Config.id
-    | None -> None
-
-let selection_from_opts ~(cfg : Config.t) ~(opts : opts) ~continue =
-  let provider =
-    match opts.provider with
-    | Some _ -> opts.provider
-    | None -> argv0_selection cfg
+(* Consult the bounded run journals, not conversation contents. A stale socket
+   must not hold up a prompt, and looking for hints must never start a daemon. *)
+let live_models ~env ~cwd =
+  let runs daemon =
+    match Client.call_daemon ~env ~timeout:0.2 daemon ~method_name:"runs" with
+    | None -> []
+    | Some result -> Option.value (Jsonu.get_list "runs" result) ~default:[]
   in
-  Selection.normalize
-    {
-      provider;
-      model = (match opts.model with
-        | None when opts.resume = None && not continue -> Config.string_opt cfg "model"
-        | model -> model);
-      effort = opts.effort;
-    }
+  let priority run =
+    ( Jsonu.get_string "cwd" run = Some cwd,
+      Jsonu.get_bool "active" run = Some true,
+      Jsonu.get_float "started" run )
+  in
+  Registry.list () |> Eio.Fiber.List.map runs |> List.concat
+  |> List.sort (fun a b -> compare (priority b) (priority a))
+  |> List.filter_map (fun run ->
+         match Jsonu.get_string "provider" run, Jsonu.get_string "model" run with
+         | Some provider, Some model -> Some (provider, model)
+         | _ -> None)
+
+let hinted_selection ~env ~cwd ~cfg ~(opts : opts) hint =
+  let defs = Config.all_providers cfg |> List.filter (Config.available cfg) in
+  let named =
+    List.find_map
+      (fun (d : Config.provider_def) ->
+        if Provider.hint_score hint d.id = 3 || Provider.hint_score hint d.display_name = 3
+        then Some d.id else None)
+      defs
+  in
+  let provider = match opts.provider with Some _ as id -> id | None -> named in
+  let configured = Selection.of_config cfg in
+  let defaults =
+    List.filter_map
+      (fun (d : Config.provider_def) ->
+        Option.map (fun model -> (d.id, model)) d.default_model)
+      defs
+  in
+  let defaults =
+    match configured.provider, configured.model with
+    | Some id, Some model -> (id, model) :: defaults
+    | _ -> defaults
+  in
+  let consider (rank, _ as best) (id, model) =
+    if (provider <> None && provider <> Some id)
+       || not (List.exists (fun (d : Config.provider_def) -> d.id = id) defs)
+       || not (Provider.chat_candidate model) then best
+    else
+      let score = Provider.hint_score hint model in
+      let score = if named = Some id then max 1 score else score in
+      if score > rank then (score, Some (id, model)) else best
+  in
+  let best =
+    if opts.model <> None && provider <> None then None
+    else List.fold_left consider (0, None) (live_models ~env ~cwd @ defaults) |> snd
+  in
+  let provider, preferred =
+    match best with
+    | Some (id, model) -> (Some id, Some model)
+    | None when provider <> None && provider <> configured.provider -> (provider, Some "auto")
+    | None -> (provider, configured.model)
+  in
+  (provider, match opts.model with Some _ as model -> model | None -> preferred)
+
+let selection_from_opts ~env ~cwd ~cfg ~(opts : opts) ~resuming =
+  let hint = if resuming then None else argv0_hint in
+  let provider, model =
+    match hint with
+    | Some name -> hinted_selection ~env ~cwd ~cfg ~opts name
+    | None ->
+        let model = match opts.model with
+          | None when not resuming -> Config.string_opt cfg "model"
+          | model -> model
+        in
+        (opts.provider, model)
+  in
+  let model_hint = if opts.model = None then hint else None in
+  (Selection.normalize { provider; model; effort = opts.effort }, model_hint)
 
 (* 'agentctl sessions [DIR]': list recorded sessions for a directory, newest first. Reads the
    session files directly and never starts a daemon. *)
@@ -1063,7 +1112,6 @@ let do_main ~todo ~continue opts rest =
   Eio_main.run @@ fun env ->
   let cfg = Config.load () in
   let cwd = Paths.canonical (Sys.getcwd ()) in
-  let selection = selection_from_opts ~cfg ~opts ~continue in
   let args_text = String.concat " " rest in
   let resume_opt = normalize_resume_id opts.resume in
   let resuming = resume_opt <> None || continue in
@@ -1095,6 +1143,9 @@ let do_main ~todo ~continue opts rest =
       | Some id, _ -> Some id
       | None, id -> id
     in
+    let selection, model_hint =
+      selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:(resume_id <> None || continue)
+    in
     (* Preflight locally, without a daemon: a missing provider or an unusable selection must
        fail before anything spawns an idle daemon. Model inference (the /models listing) is
        left to the daemon below. *)
@@ -1111,7 +1162,7 @@ let do_main ~todo ~continue opts rest =
     let resolved =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
-            resolve_selection ~env conn ~cwd ~selection ~resume_id ~continue ~credentials)
+            resolve_selection ~model_hint ~env conn ~cwd ~selection ~resume_id ~continue ~credentials)
       with
       | Error e -> Error e
       | Ok result -> result
@@ -1192,7 +1243,9 @@ let shell_main opts =
   Eio_main.run @@ fun env ->
   let cfg = Config.load () in
   let cwd = Paths.canonical (Sys.getcwd ()) in
-  let selection = selection_from_opts ~cfg ~opts ~continue:false in
+  let selection, model_hint =
+    selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:(opts.resume <> None)
+  in
   let resume_opt = normalize_resume_id opts.resume in
   match resolved_resume_id ~cwd ~resume_id:resume_opt with
   | Error e ->
@@ -1211,7 +1264,7 @@ let shell_main opts =
           let credentials = credentials_of_resolution ~cfg local_resolved in
           (match
              Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-                 repl ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
+                 repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
            with
           | Ok code -> code
           | Error e ->

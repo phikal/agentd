@@ -357,6 +357,27 @@ picks the first available public hosted provider in that order; local providers
 are used only when selected explicitly, and an explicitly selected provider
 that cannot start is an error.
 .Pp
+For a new session, a symbolic link to a prompt client can suggest a provider
+or model.
+For example, link
+.Pa deepseek-do
+to
+.Xr agentd-do 1 ,
+.Pa flash-shell
+to
+.Xr agentd-shell 1 ,
+or
+.Pa sonnet-todo
+to
+.Xr agentd-todo 1 .
+The clients strip the command suffix and compare the remaining name without
+regard to case against available provider names and model identifiers.
+A hint can match part of a model name, such as a family or variant.
+For equally good matches, the clients prefer recent runs on live daemons,
+starting with the current directory, then provider defaults.
+Only the selected provider's chat catalog is queried.
+Explicit options take precedence, and resuming a session ignores the link name.
+.Pp
 When no model is selected (no flag, resumed session, environment setting, or
 provider default) ,
 .Nm

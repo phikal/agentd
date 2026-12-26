@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Symlinks such as `deepseek-do`, `flash-shell`, and `sonnet-todo` hint at a provider
+  or model for new sessions. The clients consider recent runs on live daemons,
+  configured defaults, and partial matches in the selected provider's chat catalog.
+
 - `agentd-shell` re-executes itself under `rlwrap(1)` when it is installed and standard
   input, output, and error are a terminal with a capable `TERM`, giving arrow-key line editing
   and a prompt history at `$XDG_STATE_HOME/agentd/shell_history`. Pipes, help, and version

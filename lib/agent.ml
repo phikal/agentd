@@ -130,7 +130,7 @@ let resolve_cheap ~(cfg : Config.t) ~(requested : Selection.t) ~cwd ~resume_id ~
 
 (* Fully resolve provider and model for a request, running model inference when needed. Shared
    by the run loop and the [resolve] protocol method so clients can fail before a prompt. *)
-let resolve ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
+let resolve ~model_hint ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(requested : Selection.t) ~cwd
     ~resume_id ~continue_session ~inherited_session_id =
   match
     resolve_cheap ~cfg ~requested ~cwd ~resume_id ~continue_session ~inherited_session_id
@@ -139,7 +139,7 @@ let resolve ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(request
   | Ok resolved -> (
       let def = resolved.provider_def in
       let requested_model = if resolved.model = "" then None else Some resolved.model in
-      match Provider.resolve_model ~preflight ~env ~cfg ~def requested_model with
+      match Provider.resolve_model ?hint:model_hint ~preflight ~env ~cfg ~def requested_model with
       | Error message -> Error message
       | Ok model -> Ok { resolved with model })
 
@@ -155,7 +155,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
     result
   in
   match
-    resolve ~preflight:false ~env ~cfg ~requested:req.selection ~cwd:req.cwd ~resume_id:req.resume_id
+    resolve ~model_hint:None ~preflight:false ~env ~cfg ~requested:req.selection ~cwd:req.cwd ~resume_id:req.resume_id
       ~continue_session:req.continue_session ~inherited_session_id:req.inherited_session_id
   with
   | Error message -> fail message

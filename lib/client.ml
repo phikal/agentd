@@ -96,18 +96,16 @@ let daemon_protocol ~(env : Eio_unix.Stdenv.base) conn =
   | Error message when String.starts_with ~prefix:"agentd did not answer" message -> Unresponsive
   | Error _ -> Lost
 
-(* Send one method over a daemon's socket; returns [true] on a successful reply. *)
-let call_daemon ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) ~method_name =
+(* Send one method over a daemon's socket; returning the result on success. *)
+let call_daemon ?(timeout = 5.0) ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) ~method_name =
   try
     Eio.Switch.run @@ fun sw ->
     let flow = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Unix daemon.socket) in
     Protocol.with_connection
       (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t)
       (fun conn ->
-        match call ~env ~timeout:5.0 conn ~method_name ~params:(Jsonu.obj []) with
-        | Ok _ -> true
-        | Error _ -> false)
-  with Eio.Io _ | Unix.Unix_error _ | End_of_file -> false
+        call ~env ~timeout conn ~method_name ~params:(Jsonu.obj []) |> Result.to_option)
+  with Eio.Io _ | Unix.Unix_error _ | End_of_file -> None
 
 (* Wait up to [tries] 50ms sleeps for [daemon] to leave the registry. *)
 let wait_gone ~(env : Eio_unix.Stdenv.base) (daemon : Registry.daemon) ~tries =

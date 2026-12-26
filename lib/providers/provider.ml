@@ -189,19 +189,42 @@ let choose_model ~(kind : Config.provider_kind) (ids : string list) =
   let pool = List.filter chat_candidate ids in
   match List.sort (compare_candidates kind) pool with id :: _ -> Some id | [] -> None
 
-let select_catalog_model ~kind ~requested ids =
-  match requested with
-  | Some id when not (List.mem id ids) -> Error ("model not listed: " ^ id)
-  | Some id when not (chat_candidate id) -> Error ("not a chat model: " ^ id)
-  | Some id -> Ok id
-  | None -> (
+(* A short alias can omit a namespace, version or intervening words. Match
+   whole components or prefixes, not arbitrary fragments inside words. *)
+let hint_score hint id =
+  let words = model_tokens hint and tokens = model_tokens id in
+  let compact = String.concat "" in
+  if words = [] then 0
+  else if compact words = compact tokens then 3
+  else if List.for_all (fun word -> List.mem word tokens) words then 2
+  else if List.for_all (fun word -> List.exists (String.starts_with ~prefix:word) tokens) words
+          || String.starts_with ~prefix:(compact words) (compact tokens) then 1
+  else 0
+
+let select_catalog_model ?hint ~kind ~requested ids =
+  match hint, requested with
+  | Some hint, _ ->
+      (* A remembered model is a tie-breaker, not a requirement: the catalog
+         may have changed since the run that supplied it. *)
+      let rank id = (hint_score hint id, Some id = requested, model_rank kind id) in
+      let candidates = List.filter chat_candidate ids |> List.map (fun id -> (rank id, id)) in
+      let order (a, x) (b, y) =
+        match compare b a with 0 -> String.compare x y | c -> c
+      in
+      (match List.sort order candidates with
+      | (_, id) :: _ -> Ok id
+      | [] -> Error "no chat models listed")
+  | None, Some id when not (List.mem id ids) -> Error ("model not listed: " ^ id)
+  | None, Some id when not (chat_candidate id) -> Error ("not a chat model: " ^ id)
+  | None, Some id -> Ok id
+  | None, None -> (
       match choose_model ~kind ids with
       | Some id -> Ok id
       | None -> Error "no chat models listed")
 
 (* The resolve RPC checks explicit selections too. The subsequent prompt reuses the
    checked model without another network request. *)
-let resolve_model ?(preflight = false) ~env ~cfg ~(def : Config.provider_def) model =
+let resolve_model ?hint ?(preflight = false) ~env ~cfg ~(def : Config.provider_def) model =
   let requested =
     match (match model with None -> def.default_model | some -> some) with
     | Some m when m <> "" && String.lowercase_ascii m <> "auto" -> Some m
@@ -211,5 +234,5 @@ let resolve_model ?(preflight = false) ~env ~cfg ~(def : Config.provider_def) mo
   | _ when def.kind = Config.Mock -> Ok (Option.value requested ~default:"mock")
   | Some m when not preflight -> Ok m
   | _ ->
-      Result.bind (list_models ~env ~cfg ~def) (select_catalog_model ~kind:def.kind ~requested)
+      Result.bind (list_models ~env ~cfg ~def) (select_catalog_model ?hint ~kind:def.kind ~requested)
       |> Result.map_error (fun why -> Printf.sprintf "provider %s: %s" def.id why)
