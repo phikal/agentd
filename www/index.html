@@ -74,7 +74,7 @@ An optional <a href="https://github.com/containers/bubblewrap">bubblewrap sandbo
 The client chooses the workflow; the daemon and the model-facing project tools stay the same.
 </p>
 
-<svg viewBox="0 0 800 478" width="800" height="478" style="max-width: 100%; height: auto;" role="img" aria-labelledby="workflow-diagram-title workflow-diagram-description">
+<svg viewBox="0 0 800 496" width="800" height="496" style="max-width: 100%; height: auto;" role="img" aria-labelledby="workflow-diagram-title workflow-diagram-description">
   <title id="workflow-diagram-title">Agentd workflows and tools</title>
   <desc id="workflow-diagram-description">Interactive, one-shot, and unattended prompt clients connect over a Unix socket to the agentd daemon that owns a directory tree. Mail, TUI, web, IRC, and Emacs front ends invoke agentd-do. The TUI, web, and Emacs front ends also invoke agentctl to select providers and models; the TUI and Emacs front ends also use it to inspect runs and attach. agentctl also lists daemons and sessions and stops daemon trees. The daemon streams requests to a model provider over hosted HTTPS or local HTTP, executes model-facing tools itself, records resumable JSONL sessions, runs background tasks, and confines writes with a bwrap sandbox when bwrap is available. Solid arrows show daemon RPC flow; dashed arrows show a front end invoking a prompt or admin client.</desc>
   <defs>
@@ -100,8 +100,8 @@ The client chooses the workflow; the daemon and the model-facing project tools s
     <rect x="574" y="204" width="182" height="32" rx="3"/>
     <rect x="574" y="240" width="182" height="32" rx="3"/>
     <rect x="560" y="294" width="210" height="64" rx="4"/>
-    <rect x="30" y="370" width="270" height="72" rx="4"/>
-    <rect x="330" y="370" width="440" height="72" rx="4"/>
+    <rect x="30" y="388" width="270" height="72" rx="4"/>
+    <rect x="330" y="388" width="440" height="72" rx="4"/>
 
     <line x1="300" y1="74" x2="330" y2="74" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
     <line x1="300" y1="152" x2="330" y2="152" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
@@ -109,9 +109,9 @@ The client chooses the workflow; the daemon and the model-facing project tools s
     <line x1="300" y1="316" x2="330" y2="316" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
     <line x1="530" y1="78" x2="560" y2="78" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
     <line x1="530" y1="206" x2="560" y2="206" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-    <line x1="430" y1="358" x2="430" y2="370" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-    <path d="M30 406 H14 V152 H30" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
-    <line x1="80" y1="370" x2="80" y2="358" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+    <line x1="430" y1="358" x2="430" y2="388" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M30 424 H14 V152 H30" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+    <line x1="80" y1="388" x2="80" y2="358" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
   </g>
 
   <g fill="currentColor">
@@ -159,15 +159,15 @@ The client chooses the workflow; the daemon and the model-facing project tools s
     <text x="574" y="329" font-size="11">bwrap sandbox confines writes</text>
     <text x="574" y="345" font-size="11">auto when bwrap is available</text>
 
-    <text x="44" y="392" font-size="14" font-weight="bold">Front ends</text>
-    <text x="44" y="412" font-size="12">mail, TUI, web, IRC, Emacs</text>
-    <text x="44" y="428" font-size="11">agentd-do; TUI, web, Emacs also agentctl</text>
+    <text x="44" y="410" font-size="14" font-weight="bold">Front ends</text>
+    <text x="44" y="430" font-size="12">mail, TUI, web, IRC, Emacs</text>
+    <text x="44" y="446" font-size="11">agentd-do; TUI, web, Emacs also agentctl</text>
 
-    <text x="344" y="392" font-size="14" font-weight="bold">Recorded JSONL sessions</text>
-    <text x="344" y="412" font-size="12">resume, compaction, XDG_STATE_HOME</text>
-    <text x="344" y="428" font-size="11">shared by subsequent clients</text>
+    <text x="344" y="410" font-size="14" font-weight="bold">Recorded JSONL sessions</text>
+    <text x="344" y="430" font-size="12">resume, compaction, XDG_STATE_HOME</text>
+    <text x="344" y="446" font-size="11">shared by subsequent clients</text>
 
-    <text x="30" y="462" font-size="11">solid arrows: request, event, and result flow; dashed arrows: front ends invoke clients</text>
+    <text x="30" y="480" font-size="11">solid arrows: request, event, and result flow; dashed arrows: front ends invoke clients</text>
   </g>
 </svg>
 
