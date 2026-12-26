@@ -330,7 +330,13 @@ let base_defs cfg : provider_def list =
       max_tokens = Some 8192; local = false; internal = false };
     { id = "openrouter"; kind = Openai; display_name = "OpenRouter";
       base_url = "https://openrouter.ai/api/v1"; api_key_env = Some "OPENROUTER_API_KEY";
-      default_model = None; headers = [ ("X-Title", "agentd") ]; extra_body = None;
+      default_model = None;
+      headers =
+        [
+          ("HTTP-Referer", "https://github.com/phikal/agentd");
+          ("X-Title", "agentd");
+        ];
+      extra_body = None;
       context_limit = None; max_tokens = None; local = false; internal = false };
     { id = "opencode-zen"; kind = Openai; display_name = "OpenCode Zen";
       base_url = "https://opencode.ai/zen/v1"; api_key_env = Some "OPENCODE_API_KEY";

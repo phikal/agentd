@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- OpenRouter requests identify agentd with `HTTP-Referer: https://github.com/phikal/agentd` and
+  `X-Title: agentd` on both model discovery and chat completion calls.
+
 - OpenRouter's `openrouter/auto` router alias is accepted without a model-catalog lookup and
   remains selected across interactive prompts, allowing each prompt to be routed afresh. JSON
   results now include provider and model attribution, including `served_model` when it differs

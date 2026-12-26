@@ -81,6 +81,17 @@ let alias t name binary =
   Unix.symlink binary path;
   path
 
+let count_substring ~sub text =
+  let length = String.length sub in
+  if length = 0 then 0
+  else
+    let rec count at n =
+      if at + length > String.length text then n
+      else if String.sub text at length = sub then count (at + length) (n + 1)
+      else count (at + 1) n
+    in
+    count 0 0
+
 let test_e2e_model_alias () =
   with_integration ~script_text:"text hello\nend-turn\ntext again\nend-turn\n" "aliases" (fun t ->
       let model = "deepseek/deepseek-v4.1-flash-1214" in
@@ -1199,7 +1210,8 @@ let http_response fd status content_type body =
        "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
        status reason content_type (String.length body) body)
 
-let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh key works") () =
+let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh key works")
+    ?request_log () =
   let server = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
   Unix.listen server 8;
@@ -1214,6 +1226,13 @@ let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh ke
       let client, _ = Unix.accept server in
       (try
          let head = read_http_head client in
+         Option.iter
+           (fun path ->
+             let fd = Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ] 0o600 in
+             Fun.protect
+               ~finally:(fun () -> Unix.close fd)
+               (fun () -> write_all fd (head ^ "\n")))
+           request_log;
          let lower = String.lowercase_ascii head in
          let authorized =
            contains_substring ~sub:"\r\nauthorization: bearer current\r\n" lower
@@ -1370,13 +1389,39 @@ let test_e2e_openrouter_auto () =
           check int "interactive router prompts succeed" 0 (exit_code shell);
           let trace = Option.value (Paths.read_file_opt trace_path) ~default:"" in
           let requested = "\"model\":\"openrouter/auto\"" in
-          let rec count at n =
-            if at + String.length requested > String.length trace then n
-            else if String.sub trace at (String.length requested) = requested then
-              count (at + String.length requested) (n + 1)
-            else count (at + 1) n
+          check int "all three requests keep the router alias" 3
+            (count_substring ~sub:requested trace)))
+
+let test_e2e_openrouter_attribution () =
+  let request_dir = temp_dir "agentd-openrouter-headers" in
+  let request_log = Filename.concat request_dir "requests.log" in
+  let server = spawn_auth_server ~request_log () in
+  Fun.protect
+    ~finally:(fun () ->
+      stop_auth_server server;
+      rm_rf request_dir)
+    (fun () ->
+      let _, port, _ = server in
+      with_integration "openrouter-attribution" (fun t ->
+          let result =
+            agentd_do t [ "--provider"; "openrouter"; "hello" ]
+              [
+                ( "AGENTD_PROVIDERS_OPENROUTER_BASE_URL",
+                  Printf.sprintf "http://127.0.0.1:%d/v1" port );
+                ("OPENROUTER_API_KEY", "current");
+              ]
           in
-          check int "all three requests keep the router alias" 3 (count 0 0)))
+          check int "OpenRouter discovery and completion succeed" 0 (exit_code result);
+          let requests =
+            Option.value (Paths.read_file_opt request_log) ~default:""
+            |> String.lowercase_ascii
+          in
+          check int "the title accompanies discovery and completion" 2
+            (count_substring ~sub:"\r\nx-title: agentd\r\n" requests);
+          check int "the project referer accompanies discovery and completion" 2
+            (count_substring
+               ~sub:"\r\nhttp-referer: https://github.com/phikal/agentd\r\n"
+               requests)))
 
 (* A piped prompt becomes the prompt. *)
 let test_e2e_stdin_prompt () =
@@ -2105,6 +2150,7 @@ let tests =
     test_case "newer daemon" `Quick test_e2e_newer_daemon;
     test_case "current credentials replace stale daemon keys" `Quick test_e2e_current_credentials;
     test_case "OpenRouter auto alias" `Quick test_e2e_openrouter_auto;
+    test_case "OpenRouter attribution" `Quick test_e2e_openrouter_attribution;
     test_case "interrupt" `Slow test_e2e_interrupt;
     test_case "interrupt process group" `Slow test_e2e_interrupt_group;
   ]
