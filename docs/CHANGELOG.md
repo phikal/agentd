@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- A new `etc/emacs/agentd.el` client provides an outline transcript and an editable prompt queue
+  per project, with provider, model, and effort selection and run attachment. It closes prompt
+  subprocess input so `agentd-do` does not wait for stdin, preserves queue edits and ordering,
+  and includes ERT regression tests in `etc/emacs/agentd-test.el`.
+
 - OpenRouter requests identify agentd with `HTTP-Referer: https://github.com/phikal/agentd` and
   `X-Title: agentd` on both model discovery and chat completion calls.
 
@@ -88,10 +93,10 @@
   selection, `--new`, `--json`, and `--verbose` options as `do` (`continue` also does not
   take `--resume`), and passing either former flag is now a usage error (exit 2).
 
-- The Emacs front end (`etc/emacs/agentd.el`) is gone, with `agentctl do --sexp` and
-  `agentctl attach --sexp`, the mutually exclusive `--json`/`--sexp` check, and `lib/sexp.ml`
-  that serialized records for it. The JSON record stream, `lib/paths.ml`'s editor lock and
-  swap protection, and the rest of the CLI are unchanged.
+- The previous Emacs front end and `agentctl do --sexp`/`agentctl attach --sexp` were removed,
+  along with the mutually exclusive `--json`/`--sexp` check and `lib/sexp.ml`. The JSON record
+  stream, `lib/paths.ml`'s editor lock and swap protection, and the rest of the CLI were unchanged.
+  A new JSON-based Emacs client is listed above.
 
 - `agentctl` gains `help [COMMAND]` and `version` subcommands. `agentctl help` prints the
   top-level help, `agentctl do --help` (and `-h`) prints a short page for that subcommand
