@@ -6,7 +6,7 @@ The server keeps one conversation for the current directory.  Each prompt
 runs ``agentd-do --json`` (resuming the session of the earlier prompts) and
 its JSON records are appended to a transcript the browser polls for.  Prompts
 sent while a run is working are queued and started one at a time when the run
-before them finishes, like ``etc/tui/agentd-tui``.  It listens on loopback and
+before them finishes, like ``agentd-tui`` in the TUI example.  It listens on loopback and
 uses only the Python standard library.
 """
 

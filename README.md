@@ -1,7 +1,7 @@
 # Web front end
 
-`etc/web/agentd-web` is a small local web interface for agentd, built on the same
-`agentd-do --json` records as the [terminal front end](../tui/README.md). It serves one
+`agentd-web` is a small local web interface for agentd, built on the same
+`agentd-do --json` records as the terminal front end (`examples/tui`). It serves one
 conversation for the directory it was started in: the transcript, an input box, an
 interrupt button, and the prompt queue are all updated in the browser as runs progress. An
 example session is on the [web example](https://phikal.github.io/agentd/examples/web.html).
@@ -12,8 +12,7 @@ nothing in the core is web-aware.
 ## Setup
 
 ```sh
-make
-install -Dm755 etc/web/agentd-web ~/.local/bin/agentd-web
+install -Dm755 agentd-web ~/.local/bin/agentd-web
 agentd-web                    # in the directory the agent should work on
 ```
 
@@ -63,14 +62,16 @@ Like the other front ends, `agentd-web` has no authentication and no encryption,
 whoever can reach the port the agent's tools and permissions. It listens on `127.0.0.1` only
 and is meant for local, single-user use; do not put it in front of an untrusted network. Keep
 the directory it runs in a project workspace, and use the sandbox documented in
-[`docs/man/agentd.1`](../../docs/man/agentd.1) as a guardrail.
+[`docs/man/agentd.1`](https://github.com/phikal/agentd/blob/master/docs/man/agentd.1) as a guardrail.
 
 ## Testing
 
 ```sh
-make
-python3 etc/web/test_web.py
+python3 test_web.py
 ```
+
+The test finds the `agentd-do` and `agentctl` binaries in a build tree above this checkout
+(for example `etc/web/` inside a checkout of `master` after `make examples`), or on `PATH`.
 
 The end-to-end test drives the real `agentd-do` with the scripted mock provider through the
 HTTP API and checks queueing, dropping a queued prompt, answers arriving in order,
