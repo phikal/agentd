@@ -16,7 +16,7 @@
           (agentd--queue-counter 0))
      (unwind-protect
          (progn
-           (with-current-buffer transcript (agentd-mode))
+           (with-current-buffer transcript (agentd-transcript-mode))
            (with-current-buffer queue
              (agentd-queue-mode)
              (insert "* Pending prompts\n"))
@@ -66,6 +66,13 @@
     (looking-at outline-regexp)
     (should (= 2 (funcall outline-level)))))
 
+(ert-deftest agentd-json-lines-skips-blank-and-invalid-lines ()
+  (should (equal '(((a . 1)) ((b . 2)))
+                 (agentd--json-lines "{\"a\":1}\n\n  {\"b\":2}\n   \n")))
+  (should (null (agentd--json-lines "")))
+  (should (equal '(((a . 1)))
+                 (agentd--json-lines "garbage\n{\"a\":1}\ngarbage\n"))))
+
 (ert-deftest agentd-call-captures-standard-error ()
   (let ((default-directory temporary-file-directory))
     (pcase-let ((`(,status ,output ,error-text)
@@ -92,6 +99,73 @@
             (accept-process-output nil 0.05)))
         (should (not (process-live-p process)))
         (should (null (agentd--conversation-process conversation)))))))
+
+(ert-deftest agentd-commands-declare-their-modes ()
+  (should (equal '(agentd-queue-mode)
+                 (command-modes #'agentd-kill-entry)))
+  (should (equal '(agentd-transcript-mode agentd-queue-mode)
+                 (command-modes #'agentd-send-entry)))
+  (should (null (command-modes #'agentd-do))))
+
+(ert-deftest agentd-local-mode-shows-the-lighter-in-one-buffer ()
+  (let* ((root (file-name-as-directory
+                (file-truename temporary-file-directory)))
+         (agentd-mode nil)
+         (agentd--daemons nil)
+         (buffer (generate-new-buffer " *agentd-test-lighter*")))
+    (cl-letf (((symbol-function 'agentd--running-daemons)
+               (lambda () (list root)))
+              ((symbol-function 'agentd--recent-models)
+               (lambda (_root) '("model-a" "model-b"))))
+      (unwind-protect
+          (progn
+            (with-current-buffer buffer
+              (setq default-directory temporary-file-directory)
+              (agentd-local-mode 1)
+              (should agentd-local-mode)
+              (should (string-match-p "agentd:model-a,model-b"
+                                      (agentd--lighter t))))
+            (with-temp-buffer
+              (setq default-directory temporary-file-directory)
+              (should (null (agentd--lighter t)))))
+        (with-current-buffer buffer
+          (when agentd-local-mode (agentd-local-mode -1)))
+        (kill-buffer buffer)
+        (agentd--update-timer)))))
+
+(ert-deftest agentd-do-resolves-a-project-root ()
+  (let* ((root (file-name-as-directory (file-truename temporary-file-directory)))
+         (nested (expand-file-name "agentd-test-nested/" root)))
+    (make-directory nested t)
+    (unwind-protect
+        (cl-letf (((symbol-function 'agentd--project-root)
+                   (lambda (&optional _directory) root))
+                  ((symbol-function 'agentd--daemon-root)
+                   (lambda (&optional _directory) nil)))
+          (should (equal root (agentd--default-root nested))))
+      (delete-directory nested t))))
+
+(ert-deftest agentd-finds-agentctl-next-to-agentd-do ()
+  (let* ((directory (make-temp-file "agentd-test-bin-" t))
+         (do-program (expand-file-name "agentd_do.exe" directory))
+         (sibling (expand-file-name "agentctl.exe" directory)))
+    (unwind-protect
+        (progn
+          (with-temp-file do-program (insert "#!/bin/sh\n"))
+          (set-file-modes do-program #o755)
+          (cl-letf (((symbol-function 'file-executable-p)
+                     (lambda (file)
+                       (or (equal file sibling) (file-exists-p file)))))
+            (let ((agentd-agentctl-program nil)
+                  (agentd-do-program do-program))
+              (should (equal sibling (agentd--find-agentctl))))
+            (let ((agentd-agentctl-program "custom-agentctl")
+                  (agentd-do-program do-program))
+              (should (equal "custom-agentctl" (agentd--find-agentctl))))
+            (let ((agentd-agentctl-program nil)
+                  (agentd-do-program (expand-file-name "elsewhere/agentd-do" directory)))
+              (should (equal "agentctl" (agentd--find-agentctl))))))
+      (delete-directory directory t))))
 
 (provide 'agentd-test)
 ;;; agentd-test.el ends here

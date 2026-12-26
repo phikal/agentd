@@ -10,9 +10,13 @@
   80 columns in every repository, while leaving trailer lines intact.
 
 - A new `etc/emacs/agentd.el` client provides an outline transcript and an editable prompt queue
-  per project, with provider, model, and effort selection and run attachment. It closes prompt
-  subprocess input so `agentd-do` does not wait for stdin, preserves queue edits and ordering,
-  and includes ERT regression tests in `etc/emacs/agentd-test.el`.
+  per project, with provider, model, and effort selection and run attachment. `agentd-mode` is a
+  global minor mode whose mode-line lighter names the models of the daemon owning the current
+  directory (or shows `agentd:locked` while the agent edits the visited file), `agentd-local-mode`
+  toggles that indicator in one buffer, and `agentd`, `agentd-do`, and `agentd-queue` fall back
+  from the owning daemon to the current project's root. It closes prompt subprocess input so
+  `agentd-do` does not wait for stdin, preserves queue edits and ordering, and includes ERT
+  regression tests in `etc/emacs/agentd-test.el`.
 
 - OpenRouter requests identify agentd with `HTTP-Referer: https://github.com/phikal/agentd` and
   `X-Title: agentd` on both model discovery and chat completion calls.
