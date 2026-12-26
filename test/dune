@@ -11,4 +11,4 @@
   ../bin/agentd_do.exe
   ../bin/agentd_shell.exe
   ../bin/agentd_todo.exe
-  ../etc/tui/agentd-tui))
+  (glob_files ../etc/tui/agentd-tui)))

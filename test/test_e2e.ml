@@ -151,12 +151,12 @@ let test_e2e_oneshot () =
       check bool "verbose selection on separate lines" true
         (String.starts_with ~prefix:"provider: mock\nmodel: mock\n" verbose.stderr))
 
-(* The TUI front end in etc/tui/: prompts typed while a run is still going are queued and
-   sent afterwards, each resuming the session the first one started. Driven through a pty
-   because curses needs a terminal. *)
+(* The TUI front end in etc/tui/ (the examples/tui branch checked out by `make examples`):
+   prompts typed while a run is still going are queued and sent afterwards, each resuming the
+   session the first one started. Driven through a pty because curses needs a terminal. *)
 let test_e2e_tui_front_end () =
   match Paths.which "python3" with
-  | Some python ->
+  | Some python when Sys.file_exists "../etc/tui/agentd-tui" ->
       let tui = Paths.canonical "../etc/tui/agentd-tui" in
       let script =
         "delay 400\ntext first answer\nusage in=3 out=2\nend-turn\n\

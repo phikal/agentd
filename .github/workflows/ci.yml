@@ -59,6 +59,12 @@ jobs:
         if: steps.checkout.outputs.checked_out == 'true'
         run: opam exec -- dune runtest
 
+      # The examples live on their own examples/* branches; check them out as worktrees
+      # under etc/ so their end-to-end tests can run against this build.
+      - name: Check out the example worktrees
+        if: steps.checkout.outputs.checked_out == 'true'
+        run: make examples
+
       - name: Run the mail example end to end
         if: steps.checkout.outputs.checked_out == 'true'
         run: python3 etc/mail/test_mail.py

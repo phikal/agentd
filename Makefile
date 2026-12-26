@@ -45,7 +45,12 @@ BUILD_TARGETS := $(foreach exe,$(EXES),bin/$(exe)$(BIN_SUFFIX))
 # large). Set STRIP= to install them unstripped.
 STRIP ?= strip
 
-.PHONY: all build test tests install uninstall clean switch deps site website
+# Example front ends, each on its own examples/<name> branch and blended in as a worktree
+# under etc/<name> by `make examples` (or `make example-<name>`).
+EXAMPLES := emacs irc mail tui web
+EXAMPLES_DIR ?= etc
+
+.PHONY: all build test tests install uninstall clean switch deps site website examples $(addprefix example-,$(EXAMPLES))
 
 all: build
 
@@ -134,3 +139,17 @@ website:
 # this checkout.
 site: website
 	MAN_DIR="$(CURDIR)/docs/man" "$(WEBSITE_WORKTREE)/scripts/build-site.sh" "$(WEBSITE_WORKTREE)/www"
+
+# Each example front end lives on its own branch (examples/mail, examples/tui, examples/web,
+# examples/irc, examples/emacs) with its files at the branch root, so the branch can be checked
+# out on its own. Blend them into this checkout as git worktrees under etc/.
+examples: $(addprefix example-,$(EXAMPLES))
+
+$(addprefix example-,$(EXAMPLES)): example-%:
+	@if [ -e "$(EXAMPLES_DIR)/$*/.git" ]; then \
+	  echo "example $* already at $(EXAMPLES_DIR)/$*"; \
+	else \
+	  git rev-parse --verify --quiet "refs/heads/examples/$*" >/dev/null || \
+	    git fetch origin "refs/heads/examples/$*:refs/heads/examples/$*" || exit 1; \
+	  git worktree add "$(EXAMPLES_DIR)/$*" "examples/$*" || exit 1; \
+	fi

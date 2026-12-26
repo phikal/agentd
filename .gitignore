@@ -3,8 +3,9 @@
 /_opam/
 /.deps-stamp
 
-# Git worktree holding the website branch (`make website`)
+# Git worktrees holding the website and example branches (`make website`, `make examples`)
 /website/
+/etc/
 
 # Local editor/OS noise
 .cache/
