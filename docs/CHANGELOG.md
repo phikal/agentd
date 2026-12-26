@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- The example front ends in `etc/` now live on their own branches (`examples/mail`,
+  `examples/tui`, `examples/web`, `examples/irc`, `examples/emacs`) with their files at the
+  branch root, so each can be checked out directly; their file history is preserved. `make
+  examples` blends them into this checkout as git worktrees under `etc/` (Git ignores them) and
+  `make example-<name>` checks out one, fetching the branch from `origin` when it is missing.
+
 - The website's `demos/` section is renamed `examples/` and its pages now present their
   sessions as illustrative examples rather than recorded runs; navigation, page links, and the
   example README links use the new name.

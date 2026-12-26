@@ -389,16 +389,19 @@ agentd-do -- "-x is broken"
 .Xr agentd 1
 .Pp
 The
-.Pa etc/mail/ ,
-.Pa etc/tui/ ,
-.Pa etc/web/ ,
-.Pa etc/irc/ ,
+.Pa examples/mail ,
+.Pa examples/tui ,
+.Pa examples/web ,
+.Pa examples/irc ,
 and
-.Pa etc/emacs/
-directories shipped with the source drive
+.Pa examples/emacs
+branches of the source repository drive
 .Nm Fl -json
 and
-.Fl -resume .
+.Fl -resume ;
+.Cm make examples
+checks them out as git worktrees under
+.Pa etc/ .
 .Pa docs/philosophy.md
 describes the design choices behind
 .Nm agentd .

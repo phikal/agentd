@@ -48,11 +48,14 @@ Modules under `lib/`:
 - `prompt.ml`, `render.ml`, `diag.ml`: model-facing prompt text, plain REPL rendering, and
   optional trace/transcript logs.
 
-`etc/` holds examples built on the CLI rather than on new core code; `etc/mail/` is an email
-front end that drives `agentd-do --json` and `--resume` from IMAP and SMTP, `etc/tui/` is a
-curses front end with a prompt queue built on `agentd-do --json`, `etc/web/` is a local web
-interface with the same prompt queue, and `etc/irc/` is a local IRC server whose channels are
-agentd sessions.
+The examples built on the CLI rather than on new core code live on their own branches rather
+than in this tree: `examples/mail` is an email front end that drives `agentd-do --json` and
+`--resume` from IMAP and SMTP, `examples/tui` is a curses front end with a prompt queue built
+on `agentd-do --json`, `examples/web` is a local web interface with the same prompt queue,
+`examples/irc` is a local IRC server whose channels are agentd sessions, and `examples/emacs`
+is an Emacs client. Each branch holds its example's files at the branch root so it can be
+checked out on its own; `make examples` blends them into this checkout as git worktrees under
+`etc/` (Git ignores them), and `make example-<name>` checks out one.
 
 The website published to GitHub Pages is kept on the `website` branch rather than in this
 tree: it holds the hand-written HTML5 pages in `www/`, the `scripts/build-site.sh` renderer,

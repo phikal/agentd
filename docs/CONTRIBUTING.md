@@ -13,8 +13,8 @@ scripted mock provider. Keep changes focused and
 add tests where the behavior lives. Record notable user-facing changes in `docs/CHANGELOG.md`
 under `[Unreleased]`.
 
-GitHub Actions runs `dune build`, `dune runtest`, `python3 etc/mail/test_mail.py`, and
-`python3 etc/web/test_web.py` on every push and pull request (`.github/workflows/ci.yml`).
+GitHub Actions runs `dune build`, `dune runtest`, `make examples`, `python3 etc/mail/test_mail.py`,
+and `python3 etc/web/test_web.py` on every push and pull request (`.github/workflows/ci.yml`).
 
 For manual checks, point the XDG variables at scratch directories so test sessions and daemons
 stay out of your own state:
@@ -47,6 +47,22 @@ python3 -m http.server -d website/www 8000
 The manual pages are the source of truth for flags, settings, protocol detail, and the narrative
 documentation, so update `docs/man/` first; the Pages workflow on the website branch fetches
 `docs/man/` from `master` and deploys the site.
+
+The example front ends are not part of this branch either: each lives on its own branch
+(`examples/mail`, `examples/tui`, `examples/web`, `examples/irc`, `examples/emacs`) with its
+files at the branch root, so the branch can be checked out directly. `make examples` blends
+them into this checkout as git worktrees under `etc/` (Git ignores them), and `make
+example-<name>` checks out just one; `make examples` also fetches missing `examples/*` branches
+from `origin`:
+
+```sh
+make examples                               # check out every example worktree (once)
+make example-mail                           # or just one
+python3 etc/mail/test_mail.py               # run an example's test from the checkout
+```
+
+The example tests find the built `agentd-do` and `agentctl` in a build tree above their
+checkout or on `PATH`, so run `make` first.
 
 Do not open upstream issues or pull requests on a contributor's behalf; prepare code, tests, and
 notes locally and leave the conversation to the contributor.

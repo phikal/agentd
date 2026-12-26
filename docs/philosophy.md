@@ -27,7 +27,8 @@ A capability the model needs is a CLI tool with a README; a skill tells it when 
 There is no in-process plugin ABI and no marketplace. A capability the model needs is a CLI tool
 with a README and a skill that says when to reach for one, and everything a host program needs is
 already observable from outside the daemon through JSONL sessions, `--json`, transcripts, and
-traces. Front ends (see `etc/mail/`, `etc/tui/`, `etc/web/`, `etc/irc/`, and `etc/emacs/`) drive
+traces. Front ends (see the `examples/mail`, `examples/tui`, `examples/web`, `examples/irc`, and
+`examples/emacs` branches, checked out under `etc/` by `make examples`) drive
 `agentd-do` for prompts and `agentctl` for administration rather than being loaded into the
 daemon.
 
