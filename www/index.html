@@ -68,51 +68,115 @@ compaction.</li>
 An optional <a href="https://github.com/containers/bubblewrap">bubblewrap sandbox</a> that confines tool writes to the session directory.</li>
 </ul>
 
-<h2>How it is put together</h2>
+<h2>Workflows and tools</h2>
 
-<svg viewBox="0 0 640 350" width="640" height="350" role="img" aria-label="the agent clients talk to the per-tree agentd daemon over a Unix socket using JSONL; the daemon talks to the provider over HTTPS, runs tools and background tasks, and stores sessions in XDG_STATE_HOME.">
+<p>
+The client chooses the workflow; the daemon and the model-facing project tools stay the same.
+</p>
+
+<svg viewBox="0 0 800 478" width="800" height="478" style="max-width: 100%; height: auto;" role="img" aria-labelledby="workflow-diagram-title workflow-diagram-description">
+  <title id="workflow-diagram-title">Agentd workflows and tools</title>
+  <desc id="workflow-diagram-description">Interactive, one-shot, and unattended prompt clients connect over a Unix socket to the agentd daemon that owns a directory tree. Mail, TUI, web, IRC, and Emacs front ends invoke agentd-do. The TUI, web, and Emacs front ends also invoke agentctl to select providers and models; the TUI and Emacs front ends also use it to inspect runs and attach. agentctl also lists daemons and sessions and stops daemon trees. The daemon streams requests to a model provider over hosted HTTPS or local HTTP, executes model-facing tools itself, records resumable JSONL sessions, runs background tasks, and confines writes with a bwrap sandbox when bwrap is available. Solid arrows show daemon RPC flow; dashed arrows show a front end invoking a prompt or admin client.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L8,4 L0,8 Z" fill="currentColor"/>
+    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="currentColor"/>
     </marker>
   </defs>
+
+  <g fill="currentColor" font-size="11" font-weight="bold">
+    <text x="30" y="24">Clients and workflows</text>
+    <text x="560" y="24">Provider, tools, and policy</text>
+  </g>
+
   <g fill="none" stroke="currentColor" stroke-width="1.5">
-    <rect x="20" y="24" width="180" height="48" rx="4"/>
-    <rect x="410" y="24" width="200" height="48" rx="4"/>
-    <rect x="360" y="110" width="250" height="40" rx="4"/>
-    <rect x="360" y="170" width="250" height="40" rx="4"/>
-    <rect x="360" y="230" width="250" height="40" rx="4"/>
-    <rect x="360" y="290" width="250" height="40" rx="4"/>
-    <line x1="205" y1="40" x2="404" y2="40" marker-end="url(#arrow)"/>
-    <line x1="405" y1="56" x2="206" y2="56" marker-end="url(#arrow)"/>
-    <path d="M510,72 V90 H305 V310"/>
-    <line x1="305" y1="130" x2="356" y2="130" marker-end="url(#arrow)"/>
-    <line x1="305" y1="190" x2="356" y2="190" marker-end="url(#arrow)"/>
-    <line x1="305" y1="250" x2="356" y2="250" marker-end="url(#arrow)"/>
-    <line x1="305" y1="310" x2="356" y2="310" marker-end="url(#arrow)"/>
+    <rect x="30" y="40" width="270" height="68" rx="4"/>
+    <rect x="30" y="118" width="270" height="68" rx="4"/>
+    <rect x="30" y="196" width="270" height="68" rx="4"/>
+    <rect x="30" y="274" width="270" height="84" rx="4"/>
+    <rect x="330" y="40" width="200" height="318" rx="4"/>
+    <rect x="560" y="40" width="210" height="76" rx="4"/>
+    <rect x="560" y="128" width="210" height="156" rx="4"/>
+    <rect x="574" y="168" width="182" height="32" rx="3"/>
+    <rect x="574" y="204" width="182" height="32" rx="3"/>
+    <rect x="574" y="240" width="182" height="32" rx="3"/>
+    <rect x="560" y="294" width="210" height="64" rx="4"/>
+    <rect x="30" y="370" width="270" height="72" rx="4"/>
+    <rect x="330" y="370" width="440" height="72" rx="4"/>
+
+    <line x1="300" y1="74" x2="330" y2="74" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <line x1="300" y1="152" x2="330" y2="152" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <line x1="300" y1="230" x2="330" y2="230" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <line x1="300" y1="316" x2="330" y2="316" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <line x1="530" y1="78" x2="560" y2="78" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <line x1="530" y1="206" x2="560" y2="206" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <line x1="430" y1="358" x2="430" y2="370" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M30 406 H14 V152 H30" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+    <line x1="80" y1="370" x2="80" y2="358" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
   </g>
-  <g fill="currentColor" font-size="13" text-anchor="middle">
-    <text x="110" y="53">agent clients</text>
-    <text x="510" y="53">agentd (per tree)</text>
-    <text x="485" y="128">provider</text>
-    <text x="485" y="188">tools</text>
-    <text x="485" y="248">tasks</text>
-    <text x="485" y="308">sessions</text>
-  </g>
-  <g fill="currentColor" text-anchor="middle">
-    <text x="305" y="30" font-size="12">Unix socket, <a href="https://jsonlines.org/">JSONL</a></text>
-    <text x="485" y="144" font-size="11">HTTPS, streamed</text>
-    <text x="485" y="204" font-size="11">read, write, edit, bash</text>
-    <text x="485" y="264" font-size="11">keep running across clients</text>
-    <text x="485" y="324" font-size="11">XDG_STATE_HOME</text>
+
+  <g fill="currentColor">
+    <text x="44" y="62" font-size="14" font-weight="bold">Interactive</text>
+    <text x="44" y="82" font-size="12">agentd-shell</text>
+    <text x="44" y="98" font-size="11">conversation, !cmd</text>
+
+    <text x="44" y="140" font-size="14" font-weight="bold">One-shot or scripted</text>
+    <text x="44" y="160" font-size="12">agentd-do</text>
+    <text x="44" y="176" font-size="11">stdout answer, --json</text>
+
+    <text x="44" y="218" font-size="14" font-weight="bold">Unattended</text>
+    <text x="44" y="238" font-size="12">agentd-todo</text>
+    <text x="44" y="254" font-size="11">TODO notes, watch for more</text>
+
+    <text x="44" y="296" font-size="14" font-weight="bold">agentctl</text>
+    <text x="44" y="316" font-size="12">inspect, attach, stop</text>
+    <text x="44" y="332" font-size="11">daemons, sessions, runs</text>
+    <text x="44" y="348" font-size="11">providers, models</text>
+
+    <g text-anchor="middle">
+      <text x="430" y="72" font-size="16" font-weight="bold">agentd</text>
+      <text x="430" y="92" font-size="12">per directory tree</text>
+      <text x="430" y="122" font-size="11" font-weight="bold">Queues runs</text>
+      <text x="430" y="140" font-size="12">one at a time per directory</text>
+      <text x="430" y="170" font-size="11" font-weight="bold">Keeps alive</text>
+      <text x="430" y="188" font-size="12">sessions + streams</text>
+      <text x="430" y="206" font-size="12">tool executions</text>
+      <text x="430" y="224" font-size="12">background tasks</text>
+      <text x="430" y="260" font-size="12">Unix socket, JSONL</text>
+      <text x="430" y="306" font-size="11">forwards to peer daemons</text>
+    </g>
+
+    <text x="574" y="62" font-size="14" font-weight="bold">Model provider</text>
+    <text x="574" y="82" font-size="12">hosted HTTPS or local HTTP</text>
+    <text x="574" y="98" font-size="11">streamed responses</text>
+
+    <text x="574" y="148" font-size="11" font-weight="bold">Model-facing tools</text>
+    <text x="574" y="162" font-size="11">executed by the daemon</text>
+    <text x="588" y="189" font-size="12">read, write, edit</text>
+    <text x="588" y="225" font-size="12">bash, shell commands</text>
+    <text x="588" y="261" font-size="12">wait, background tasks</text>
+
+    <text x="574" y="312" font-size="11" font-weight="bold">Execution policy</text>
+    <text x="574" y="329" font-size="11">bwrap sandbox confines writes</text>
+    <text x="574" y="345" font-size="11">auto when bwrap is available</text>
+
+    <text x="44" y="392" font-size="14" font-weight="bold">Front ends</text>
+    <text x="44" y="412" font-size="12">mail, TUI, web, IRC, Emacs</text>
+    <text x="44" y="428" font-size="11">agentd-do; TUI, web, Emacs also agentctl</text>
+
+    <text x="344" y="392" font-size="14" font-weight="bold">Recorded JSONL sessions</text>
+    <text x="344" y="412" font-size="12">resume, compaction, XDG_STATE_HOME</text>
+    <text x="344" y="428" font-size="11">shared by subsequent clients</text>
+
+    <text x="30" y="462" font-size="11">solid arrows: request, event, and result flow; dashed arrows: front ends invoke clients</text>
   </g>
 </svg>
 
 <p>
 A daemon is started at the Git repository root (or the working directory outside Git) the
-first time a prompt client needs it. Nested daemons own their own subtrees; a daemon that receives a
-request for a directory owned by a peer relays the request, its events, and its response, and
-file tools aimed at a peer's path are forwarded the same way.
+first time a prompt client needs it. Clients talk to the closest owning daemon over a Unix socket
+using newline-delimited <a href="https://jsonlines.org/">JSONL</a>. Nested daemons own their own
+subtrees; a daemon that receives a request for a directory owned by a peer relays the request, its
+events, and its response, and file tools aimed at a peer's path are forwarded the same way.
 </p>
 
 </main>
