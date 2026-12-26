@@ -87,8 +87,9 @@ requests use `Types.context_window` starting at the newest `compact_seed`.
 - Commit every small, self-contained change eagerly as soon as it is ready, rather than waiting
   for the whole task to finish. Commit each feature or fix separately, with its tests and
   documentation. Match recent commit subjects, check the staged diff, and exclude unrelated or
-  pre-existing user work. Concise commits let the user follow progress alongside the session output
-  log when reviewing the agent's background work.
+  pre-existing user work. Wrap commit message text at 80 columns, including the subject and body,
+  but leave trailer lines intact. Concise commits let the user follow progress alongside the
+  session output log when reviewing the agent's background work.
 
 ## Manual checks and debugging
 
