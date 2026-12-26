@@ -333,7 +333,7 @@ let base_defs cfg : provider_def list =
       default_model = None;
       headers =
         [
-          ("HTTP-Referer", "https://github.com/phikal/agentd");
+          ("HTTP-Referer", "https://phikal.github.io/agentd/");
           ("X-Title", "agentd");
         ];
       extra_body = None;

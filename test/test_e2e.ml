@@ -1448,7 +1448,7 @@ let test_e2e_openrouter_attribution () =
             (count_substring ~sub:"\r\nx-title: agentd\r\n" requests);
           check int "the project referer accompanies discovery and completion" 2
             (count_substring
-               ~sub:"\r\nhttp-referer: https://github.com/phikal/agentd\r\n"
+               ~sub:"\r\nhttp-referer: https://phikal.github.io/agentd/\r\n"
                requests)))
 
 (* A piped prompt becomes the prompt. *)
