@@ -46,16 +46,16 @@ session 5a340780-5441-48f5-a87f-2c01dd1b3486
 	3 NOTES.md
 Added NOTES.md with two TODOs; wc -l reports 3 lines.
 usage: in 1420 | cached 0 | out 61 | cost $0.0012 | turns 3 | 0.1s
-resume with: agentd-do --resume=5a340780-5441-48f5-a87f-2c01dd1b3486
-re-attach with: agentctl attach b4b9a7e1-2f1c-4588-aa38-ec7fc1e57c6e
+resume with: agentd-do --resume=latest
+re-attach with: agentctl attach
 </pre>
 
 <p>
 Three provider round-trips: <code>write</code>, <code>bash</code>, then the answer. The
 <code>--verbose</code> banner, session id, usage line, and resume and re-attach hints are on
 stderr; the tool annotations and the answer are on stdout. The <code>resume with:</code>
-hint is the command that continues this conversation, and <code>re-attach with:</code> is
-the run id kept in the daemon's journal.
+hint is the command that continues this conversation, and <code>re-attach with:</code>
+attaches to the directory's active run in the daemon's journal.
 </p>
 
 <h2>The same run as a JSONL stream</h2>
@@ -108,25 +108,23 @@ agentd-do: mock | mock
 session f0bbba1f-0c65-43b2-881e-9f37be2202eb
 The failing test is test_config; it expects the new default.
 usage: in 520 | cached 0 | out 18 | cost $0.0002 | turns 1 | 0.0s
-resume with: agentd-do --resume=f0bbba1f-0c65-43b2-881e-9f37be2202eb
-re-attach with: agentctl attach 8c0f216b-7212-4d29-b0ca-bae1504de17b
+resume with: agentd-do --resume=latest
+re-attach with: agentctl attach
 
 $ agentd-do --resume=latest --verbose --provider mock "fix it"
 agentd-do: mock | mock (resumed)
 session f0bbba1f-0c65-43b2-881e-9f37be2202eb
 Test_config passes now; I added the missing default to config.ml.
 usage: in 640 | cached 480 | out 21 | cost $0.0003 | turns 1 | 0.0s
-resume with: agentd-do --resume=f0bbba1f-0c65-43b2-881e-9f37be2202eb
-re-attach with: agentctl attach 7bcc020c-74b8-451f-ab98-d0dfe67b7373
+resume with: agentd-do --resume=latest
+re-attach with: agentctl attach
 
 $ agentctl list
-/home/me/project  pid 518983  /run/user/1000/agentd/d-f6e6705f58ef5eac.sock
+/home/me/project  pid 518983
 
 $ agentctl status .
 root: /home/me/project
-id: 5b4a2e5a-1838-48a9-9181-c4de1b727d4a
 pid: 518983
-socket: /run/user/1000/agentd/d-f6e6705f58ef5eac.sock
 version: 0.1.0
 protocol: 4
 children: 0
