@@ -356,7 +356,9 @@ and the id of wait, falling back to the raw JSON text on one line."
   "Fold the tool output just appended to CONVERSATION's transcript.
 The output is the body of the preceding tool call heading; hide it so tool
 results arrive collapsed.  Only the log is folded, never a prompt being
-composed after `agentd--prompt-marker'."
+composed after `agentd--prompt-marker'.  The fold keeps the body's trailing
+newline visible so later log lines insert on a line of their own instead of
+running together with the heading."
   (let ((buffer (agentd--conversation-buffer conversation)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
@@ -364,8 +366,13 @@ composed after `agentd--prompt-marker'."
           (let ((end (or (marker-position agentd--prompt-marker) (point-max))))
             (goto-char end)
             (when (ignore-errors (outline-back-to-heading))
-              (outline-flag-region
-               (progn (outline-end-of-heading) (point)) end t))))))))
+              (outline-end-of-heading)
+              ;; Fold from the heading's trailing newline through the body,
+              ;; but leave the body's own trailing newline visible: standard
+              ;; outline folding would hide it too, gluing the next log line
+              ;; onto the heading.  Keeping the fold start at the heading's
+              ;; newline also lets `outline-cycle' recognise it as folded.
+              (outline-flag-region (point) (1- end) t))))))))
 
 (defun agentd--record (conversation record)
   "Render one agentd JSON RECORD in CONVERSATION.

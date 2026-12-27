@@ -216,15 +216,39 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
       (search-forward "done")
       (should-not (eq (get-char-property (match-beginning 0) 'invisible)
                       'outline))
-      ;; ...while the tool output is hidden behind the heading.
+      ;; ...while the indented tool output is hidden behind the heading.
+      ;; Its trailing newline stays visible so the next log line does not
+      ;; run together with the heading.
       (goto-char (point-min))
       (search-forward "\ta")
-      (should (eq (get-char-property (point) 'invisible) 'outline))
-      (should (eq (get-char-property
-                   (save-excursion
-                     (goto-char (point-min)) (search-forward "\tb") (point))
-                   'invisible)
-                  'outline)))))
+      (should (eq (get-char-property (match-beginning 0) 'invisible)
+                  'outline))
+      (search-forward "\tb")
+      (should (eq (get-char-property (match-beginning 0) 'invisible)
+                  'outline))
+      (should-not (eq (get-char-property (point) 'invisible) 'outline)))))
+
+(ert-deftest agentd-transcript-fold-keeps-newline-before-next-log-line ()
+  (agentd-test--with-conversation
+    (agentd--record conversation '((kind . "tool_call") (call_id . "c1")
+                                   (tool_name . "bash")
+                                   (arguments . "{\"command\":\"ls\"}")))
+    (agentd--record conversation '((kind . "tool_result") (call_id . "c1")
+                                   (output . "a\nb\n")))
+    (agentd--record conversation '((kind . "tool_call") (call_id . "c2")
+                                   (tool_name . "bash")
+                                   (arguments . "{\"command\":\"pwd\"}")))
+    (with-current-buffer transcript
+      ;; Folding hides only the indented body, leaving a visible newline
+      ;; before the next log line so tool calls stay on separate lines.
+      (goto-char (point-min))
+      (search-forward "[bash]")
+      (should (eq 'agentd-tool-call (get-text-property (match-beginning 0) 'face)))
+      (search-forward "[bash] pwd")
+      (should-not (eq (get-char-property (match-beginning 0) 'invisible)
+                      'outline))
+      (should-not (eq (get-char-property (1- (match-beginning 0)) 'invisible)
+                      'outline)))))
 
 (ert-deftest agentd-transcript-outline-headings-and-navigation ()
   (agentd-test--with-conversation
