@@ -151,7 +151,7 @@ write one object per session carrying
 and
 .Cm cwd .
 .It Cm list
-List running daemons with their root, process id, and socket.
+List running daemons with their root and process id.
 With
 .Fl -json
 write one JSON object per daemon carrying
@@ -163,8 +163,8 @@ the output is empty when no daemon is running.
 Show the daemon owning
 .Ar directory
 (default: current directory): its
-.Cm id , root , pid , socket ,
-protocol generation, version, children, and background tasks.
+root, process id, protocol generation, version, children, and background
+tasks.
 With
 .Fl -json
 write the daemon's status response as one JSON object with
@@ -265,8 +265,10 @@ Runs for the same working directory execute one at a time in submission order.
 Use
 .Cm agentctl queue
 to inspect queued, active, and recent finished runs, then
+.Cm agentctl attach
+to replay or follow one, or
 .Cm agentctl attach Ar id
-to replay or follow one.
+to pick a specific run.
 In
 .Fl -json
 mode, the closing result record includes

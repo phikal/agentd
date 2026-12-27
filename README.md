@@ -27,7 +27,7 @@ agentd-shell                       # interactive REPL; !cmd runs a shell command
 The user interfaces start the daemon that owns the directory on demand.
 `agentctl list`, `agentctl status`, and `agentctl stop` inspect and manage it.
 Use `agentd-do --resume=latest` to continue the newest session and
-`agentctl attach ID` to follow an existing run.
+`agentctl attach` to follow the directory's active run.
 
 Examples
 ========

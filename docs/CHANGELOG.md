@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Plain `agentctl list` and `agentctl status` output is terser: `list` prints each daemon's root
+  and process id, and `status` prints its root, process id, protocol generation, version,
+  children, and tasks, without the daemon id or socket. The re-attach hints shown with
+  `agentd-do --verbose` now print `agentctl attach` for the directory's active run instead of a
+  run id, and the resume hint prints `agentd-do --resume=latest` instead of a session id; the
+  `--json` output still carries every field.
+
 - The bubblewrap sandbox now confines reads as well as writes: `bash` commands and background
   tasks see only the session working directory, the writable directories, a small default set of
   system directories (`/usr`, `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc`), the agentd runtime and

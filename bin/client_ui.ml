@@ -331,9 +331,9 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result 
     if verbose then begin
       print_stats result;
       (match Jsonu.get_string "session_id" result with
-      | Some id -> prerr_plain_line (Printf.sprintf "resume with: agentd-do --resume=%s" id)
+      | Some _ -> prerr_plain_line "resume with: agentd-do --resume=latest"
       | None -> ());
-      prerr_plain_line (Printf.sprintf "re-attach with: agentctl attach %s" run_id)
+      prerr_plain_line "re-attach with: agentctl attach"
     end;
     if was_interrupted && exit_code = 0 then 130 else exit_code
   end
@@ -762,7 +762,7 @@ let list_command ~(opts : opts) rest =
       else
         List.iter
           (fun (d : Registry.daemon) ->
-            print_plain_line (Printf.sprintf "%s  pid %d  %s" d.root d.pid d.socket))
+            print_plain_line (Printf.sprintf "%s  pid %d" d.root d.pid))
           daemons;
       0
   | _ ->
@@ -799,14 +799,8 @@ let status_command ~(opts : opts) rest =
                         (match Jsonu.get_string "root" d with
                         | Some root -> print_plain_line (Printf.sprintf "root: %s" root)
                         | None -> ());
-                        (match Jsonu.get_string "id" d with
-                        | Some id -> print_plain_line (Printf.sprintf "id: %s" id)
-                        | None -> ());
                         (match Jsonu.get_int "pid" d with
                         | Some pid -> print_plain_line (Printf.sprintf "pid: %d" pid)
-                        | None -> ());
-                        (match Jsonu.get_string "socket" d with
-                        | Some socket -> print_plain_line (Printf.sprintf "socket: %s" socket)
                         | None -> ())
                     | None -> ());
                     (match Jsonu.get_string "version" result with

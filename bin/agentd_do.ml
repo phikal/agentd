@@ -22,8 +22,8 @@ let cmd =
           `P
             "Talks to the closest agentd daemon owning the current directory, starting one \
              when needed. --new instead starts a sub-agent rooted at the current directory. \
-             Use --resume=latest to continue the newest session, and agentctl attach ID to \
-             replay a run.";
+             Use --resume=latest to continue the newest session, and agentctl attach to \
+             replay the directory's active run.";
           `S Manpage.s_see_also;
           `P "agentd-shell(1), agentctl(1), agentd(1)";
         ]

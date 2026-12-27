@@ -601,14 +601,24 @@ let test_e2e_client_stops_reading () =
       in
       let status () =
         let result = agentctl t [ "status"; t.proj ] [] in
-        (exit_code result, field "pid: " result.stdout, field "socket: " result.stdout)
+        (exit_code result, field "pid: " result.stdout)
+      in
+      let socket_of () =
+        let result = agentctl t [ "status"; "--json"; t.proj ] [] in
+        check int "status --json exit 0" 0 (exit_code result);
+        match json_lines result.stdout with
+        | j :: _ -> (
+            match Jsonu.get_obj "daemon" j with
+            | Some d -> Option.get (Jsonu.get_string "socket" d)
+            | None -> failwith "status --json has no daemon object")
+        | [] -> failwith "status --json printed nothing"
       in
       let started = agentd_do t [ "--provider"; "mock"; "start" ] [] in
       check int "daemon started by a prompt" 0 (exit_code started);
-      let code, pid, socket = status () in
+      let code, pid = status () in
       check int "status exit 0" 0 code;
       let pid = Option.get pid in
-      let socket = Option.get socket in
+      let socket = socket_of () in
       (* Speak the protocol directly: one prompt, and not a single byte read afterwards. *)
       let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
       Unix.connect fd (Unix.ADDR_UNIX socket);
@@ -632,7 +642,7 @@ let test_e2e_client_stops_reading () =
       Unix.sleepf 1.0;
       Unix.close fd;
       Unix.sleepf 1.5;
-      let code, pid_after, _ = status () in
+      let code, pid_after = status () in
       check int "the daemon still answers status" 0 code;
       check (option string) "the same daemon is still running" (Some pid) pid_after;
       let result = agentd_do t [ "--provider"; "mock"; "--json"; "second" ] [] in
@@ -643,7 +653,7 @@ let test_e2e_client_stops_reading () =
       in
       check (option string) "following prompt outcome" (Some "complete")
         (Option.bind result_record (fun j -> Jsonu.get_string "outcome" j));
-      let _, pid_last, _ = status () in
+      let _, pid_last = status () in
       check (option string) "same daemon served the next prompt" (Some pid) pid_last)
 
 let test_e2e_sandbox () =
