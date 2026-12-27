@@ -225,11 +225,17 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
       (should-not (cl-some (lambda (o)
                              (eq (overlay-get o 'invisible) 'outline))
                            (overlays-in (point-min) (point-max))))
-      ;; and a second cycle folds it back.
+      ;; and a second cycle folds it back, still leaving the model prose below
+      ;; visible.
       (call-interactively #'outline-cycle)
-      (should (cl-some (lambda (o)
-                         (eq (overlay-get o 'invisible) 'outline))
-                       (overlays-in (point-min) (point-max))))
+      (let ((overlay (cl-find-if (lambda (o)
+                                   (eq (overlay-get o 'invisible) 'outline))
+                                 (overlays-in (point-min) (point-max)))))
+        (should overlay)
+        (let ((hidden (buffer-substring-no-properties
+                       (overlay-start overlay) (overlay-end overlay))))
+          (should (string-match-p "\ta\n\tb" hidden))
+          (should-not (string-match-p "after" hidden))))
       (goto-char (point-min))
       (search-forward "> hello")
       (beginning-of-line)

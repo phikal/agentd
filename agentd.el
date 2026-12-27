@@ -396,6 +396,40 @@ and the id of wait, falling back to the raw JSON text on one line."
                       ("wait" (gethash "id" arguments))))))
     (agentd--one-line (if (stringp value) value arguments-json))))
 
+(defun agentd--flag-foldable (function from to flag)
+  "Call FUNCTION to flag FROM..TO, folding only tool output.
+In an agentd transcript, outline treats model prose below a heading as
+body, so hiding a heading's subtree would hide prose as well.  Restrict
+hidden regions to text marked `agentd-foldable', leaving model prose
+visible."
+  (if (not (and flag (derived-mode-p 'agentd-transcript-mode)))
+      (funcall function from to flag)
+    ;; Show the range first, then re-hide only the foldable tool output in it.
+    (funcall function from to nil)
+    (save-excursion
+      (goto-char from)
+      (while (< (point) to)
+        (let ((start (text-property-any (point) to 'agentd-foldable t)))
+          (if (not start)
+              (goto-char to)
+            (let* ((run-end (or (next-single-property-change
+                                 start 'agentd-foldable)
+                                (point-max)))
+                   ;; Include the newline ending the preceding heading so the
+                   ;; fold starts right after it, but keep the body's own
+                   ;; trailing newline visible so the next log line inserts on
+                   ;; a line of its own.
+                   (hide-start (if (and (> start from)
+                                        (eq (char-before start) ?\n))
+                                   (1- start)
+                                 start))
+                   (hide-end (min to (1- run-end))))
+              (when (< hide-start hide-end)
+                (funcall function hide-start hide-end t))
+              (goto-char (max run-end (1+ start))))))))))
+
+(advice-add 'outline-flag-region :around #'agentd--flag-foldable)
+
 (defun agentd--fold-tool-output (conversation)
   "Fold the tool output just appended to CONVERSATION's transcript.
 The output is the body of the preceding tool call heading; hide it so tool
@@ -526,8 +560,14 @@ tool output is tab-indented and foldable."
        ("tool_result"
         (let ((output (or (alist-get 'output record) "")))
           (unless (string-empty-p output)
-            (agentd--line conversation (agentd--gutter-lines output)
-                           'agentd-tool-output)
+            (let ((bounds (agentd--line conversation
+                                        (agentd--gutter-lines output)
+                                        'agentd-tool-output)))
+              (when bounds
+                (with-current-buffer (agentd--conversation-buffer conversation)
+                  (let ((inhibit-read-only t))
+                    (put-text-property (car bounds) (cadr bounds)
+                                       'agentd-foldable t)))))
             (when agentd-fold-tool-output
               (agentd--fold-tool-output conversation)))))
        (_ nil)))))
