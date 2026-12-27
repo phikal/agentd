@@ -449,6 +449,12 @@ is invisible unless listed in
 The native
 write and edit tools refuse paths outside the session directory, including
 symlinked parents.
+When the session directory is the root of a linked Git worktree, the worktree
+and common Git directories named by its
+.Pa .git
+file and
+.Pa commondir
+are also bound writable so Git commands work.
 .Pp
 The daemon, provider HTTP connections, and client and
 daemon-to-daemon Unix sockets stay outside the sandbox, and commands inside

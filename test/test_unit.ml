@@ -676,6 +676,23 @@ let test_sandbox () =
                    contains_substring ~sub:"--ro-bind /bin /bin" joined
                  else true)
           | Error e -> fail ("unexpected unveil sandbox error: " ^ e));
+          (* A linked worktree can reach its Git metadata: the per-worktree directory named by
+             its .git file and the common repository directory named by commondir. *)
+          let repo = Filename.concat outside "repo" in
+          let common = Filename.concat repo ".git" in
+          let gitdir = Filename.concat common "worktrees/wt" in
+          let wt = Filename.concat outside "wt" in
+          Unix.mkdir wt 0o755;
+          write_file (Filename.concat gitdir "commondir") "../..\n";
+          write_file (Filename.concat wt ".git") (Printf.sprintf "gitdir: %s\n" gitdir);
+          (match Sandbox.command explicit ~cwd:wt ~shell ~argv with
+          | Ok (_, args) ->
+              let joined = String.concat " " args in
+              check bool "worktree git directory writable" true
+                (contains_substring ~sub:("--bind " ^ Paths.canonical gitdir) joined);
+              check bool "worktree common git directory writable" true
+                (contains_substring ~sub:("--bind " ^ Paths.canonical common) joined)
+          | Error e -> fail ("unexpected worktree sandbox error: " ^ e));
           (* Native file tools may only write inside the session directory. *)
           let on = cfg_of (Some "on") in
           check bool "inside cwd allowed" true

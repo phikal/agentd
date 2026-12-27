@@ -8,6 +8,8 @@
   executable directories, and any directories in the new `sandbox.unveil` setting
   (`AGENTD_SANDBOX_UNVEIL`); everything else, including `$HOME`, is invisible unless explicitly
   unveiled. The daemon, provider connections, and client/daemon sockets stay outside the sandbox.
+  In a linked Git worktree, the metadata directories named by `.git` and `commondir` are bound
+  writable so Git commands in the worktree keep working.
 
 - `agentd-todo` left the core: the unattended TODO workflow is now the standalone
   `agentd-todo` script on the `examples/todo` branch, built on `agentd-do --json`.

@@ -7,7 +7,9 @@
    else, including /home, is invisible unless listed in [sandbox.unveil]. The daemon itself, its
    provider connections, and the client/daemon Unix sockets stay outside the sandbox, keeping
    model requests and client and daemon-to-daemon communication working. The native write and
-   edit tools also refuse paths outside the session directory, including symlinked parents.
+   edit tools also refuse paths outside the session directory, including symlinked parents; the
+   Git metadata of a linked worktree rooted at the session directory is bound writable so Git
+   commands work there.
 
    Controlled by [sandbox] (AGENTD_SANDBOX): auto enables the sandbox when bwrap is found, on
    requires it (the bash tool reports an error when it is missing), and off disables it;
@@ -64,6 +66,10 @@ let bindable_dir ?(canonical = true) raw =
   let dir = if canonical then Paths.canonical absolute else Paths.normalize absolute in
   if String.length dir > 1 && Sys.file_exists dir && Sys.is_directory dir then Some dir else None
 
+let rec dedup acc = function
+  | [] -> List.rev acc
+  | dir :: rest -> dedup (if List.mem dir acc then acc else dir :: acc) rest
+
 (* Directories kept writable inside the sandbox besides [cwd]. /tmp is always included because
    many programs (git, shells, compilers) need a writable temporary directory; [sandbox.writable]
    (a colon-separated list) adds more. *)
@@ -72,12 +78,42 @@ let writable_dirs cfg =
     String.split_on_char ':' (Config.string cfg "sandbox.writable")
     |> List.filter_map bindable_dir
   in
-  let rec dedup acc = function
-    | [] -> List.rev acc
-    | dir :: rest -> dedup (if List.mem dir acc then acc else dir :: acc) rest
-  in
   let always_tmp = match bindable_dir "/tmp" with Some dir -> [ dir ] | None -> [] in
   dedup [] (always_tmp @ configured)
+
+(* Git metadata directories for a linked worktree rooted at [cwd]. A linked worktree's [.git] is
+   a file naming the repository's per-worktree directory, which names the common directory (the
+   main repository's [.git], holding refs and objects) through [commondir]. Both are outside
+   [cwd], so they must be bound writable for Git commands run in the sandbox to work. *)
+let git_worktree_dirs ~cwd =
+  let read_trim path = match Paths.read_file_opt path with Some s -> Some (String.trim s) | None -> None in
+  let resolve ~base path =
+    let path = if Filename.is_relative path then Filename.concat base path else path in
+    Paths.canonical path
+  in
+  let prefix = "gitdir:" in
+  let git_file = Filename.concat cwd ".git" in
+  let gitdir =
+    if Sys.file_exists git_file && not (Sys.is_directory git_file) then
+      match read_trim git_file with
+      | Some line when String.starts_with ~prefix line ->
+          let raw =
+            String.trim
+              (String.sub line (String.length prefix) (String.length line - String.length prefix))
+          in
+          if raw = "" then None else bindable_dir (resolve ~base:cwd raw)
+      | _ -> None
+    else None
+  in
+  match gitdir with
+  | None -> []
+  | Some gitdir ->
+      let common =
+        match read_trim (Filename.concat gitdir "commondir") with
+        | Some raw when raw <> "" -> bindable_dir (resolve ~base:gitdir raw)
+        | _ -> None
+      in
+      dedup [] (gitdir :: Option.to_list common)
 
 (* Directories exposed read-only inside the sandbox by default. These are the system directories
    programs typically need to run (shell, dynamic loader, C library, configuration), the agentd
@@ -121,7 +157,8 @@ let command cfg ~cwd ~shell ~argv =
               (default_read_only_dirs () @ unveil_dirs cfg)
           in
           let bindings =
-            List.concat_map (fun dir -> [ "--bind"; dir; dir ]) (writable_dirs cfg)
+            List.concat_map (fun dir -> [ "--bind"; dir; dir ])
+              (dedup [] (writable_dirs cfg @ git_worktree_dirs ~cwd))
           in
           let args =
             [
