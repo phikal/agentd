@@ -52,10 +52,12 @@ finishes.
 | `agentd-queue-move-down` | `M-<down>` in queue | move the entry at point down |
 
 `agentd-new`, `agentd-do`, and `agentd-queue` use the current project's root, else
-`default-directory`; with a prefix argument they prompt for a project. In a transcript buffer,
-`RET` starts `agentd-do`; `TAB` folds or unfolds the tool output beneath
-the call line using `outline-minor-mode`, where every line not indented with a tab is a
-heading. In a queue buffer, `q` returns to a transcript.
+`default-directory`; with a prefix argument they prompt for a project. A transcript buffer is
+editable: the log can be changed in place, and `RET` submits the prompt composed at the end of
+the buffer (`agentd-transcript-send`). `TAB` folds or unfolds the tool output
+beneath the call line using `outline-minor-mode`. Tool calls, bracketed notices, user prompts,
+and single-line status messages are the outline headings, so model prose is never folded or
+treated as a heading. In a queue buffer, `q` returns to a transcript.
 
 ## Queueing
 

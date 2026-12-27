@@ -163,13 +163,13 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (agentd--record conversation '((kind . "assistant") (text . "after")))
     (with-current-buffer transcript
       (should outline-minor-mode)
-      (should (equal "^[^\t]" outline-regexp))
+      (should (equal agentd--outline-regexp outline-regexp))
       (should (eq (key-binding (kbd "TAB")) #'outline-cycle))
       (goto-char (point-min))
       (search-forward "[bash]")
       (beginning-of-line)
       (should (outline-on-heading-p))
-      (call-interactively #'outline-cycle)
+      ;; The tool output arrives already folded behind its tool call.
       (let ((overlay (cl-find-if (lambda (o)
                                    (eq (overlay-get o 'invisible) 'outline))
                                  (overlays-in (point-min) (point-max)))))
@@ -178,17 +178,122 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
                        (overlay-start overlay) (overlay-end overlay))))
           (should (string-match-p "\ta\n\tb" hidden))
           (should-not (string-match-p "after" hidden))))
+      ;; `outline-cycle' expands it.
       (call-interactively #'outline-cycle)
       (should-not (cl-some (lambda (o)
                              (eq (overlay-get o 'invisible) 'outline))
                            (overlays-in (point-min) (point-max))))
+      ;; and a second cycle folds it back.
+      (call-interactively #'outline-cycle)
+      (should (cl-some (lambda (o)
+                         (eq (overlay-get o 'invisible) 'outline))
+                       (overlays-in (point-min) (point-max))))
       (goto-char (point-min))
       (search-forward "> hello")
       (beginning-of-line)
       (should (outline-on-heading-p))
       (goto-char (point-min))
       (search-forward "\ta")
+      (should-not (outline-on-heading-p))
+      (goto-char (point-min))
+      (search-forward "after")
+      (beginning-of-line)
       (should-not (outline-on-heading-p)))))
+
+(ert-deftest agentd-transcript-folds-tool-output-automatically ()
+  (agentd-test--with-conversation
+    (agentd--record conversation '((kind . "tool_call") (call_id . "c1")
+                                   (tool_name . "bash")
+                                   (arguments . "{\"command\":\"ls\"}")))
+    (agentd--record conversation '((kind . "tool_result") (call_id . "c1")
+                                   (output . "a\nb\n")))
+    (agentd--record conversation '((kind . "assistant") (text . "done")))
+    (with-current-buffer transcript
+      ;; The tool call heading and following prose stay visible...
+      (goto-char (point-min))
+      (search-forward "[bash]")
+      (should (outline-on-heading-p))
+      (search-forward "done")
+      (should-not (eq (get-char-property (match-beginning 0) 'invisible)
+                      'outline))
+      ;; ...while the tool output is hidden behind the heading.
+      (goto-char (point-min))
+      (search-forward "\ta")
+      (should (eq (get-char-property (point) 'invisible) 'outline))
+      (should (eq (get-char-property
+                   (save-excursion
+                     (goto-char (point-min)) (search-forward "\tb") (point))
+                   'invisible)
+                  'outline)))))
+
+(ert-deftest agentd-transcript-outline-headings-and-navigation ()
+  (agentd-test--with-conversation
+    (agentd--record conversation '((kind . "user") (text . "hello")))
+    (agentd--record conversation '((kind . "assistant") (text . "line one\nline two")))
+    (agentd--record conversation '((kind . "tool_call") (call_id . "c1")
+                                   (tool_name . "bash")
+                                   (arguments . "{\"command\":\"ls\"}")))
+    (agentd--record conversation '((kind . "tool_result") (call_id . "c1")
+                                   (output . "a\n")))
+    (with-current-buffer transcript
+      (should (eq (key-binding (kbd "n")) #'outline-next-visible-heading))
+      (should (eq (key-binding (kbd "p")) #'outline-previous-visible-heading))
+      (should (eq (key-binding (kbd "u")) #'outline-up-heading))
+      ;; Multi-line model prose is body, not a run of headings.
+      (goto-char (point-min))
+      (search-forward "line one")
+      (beginning-of-line)
+      (should-not (outline-on-heading-p))
+      (search-forward "line two")
+      (beginning-of-line)
+      (should-not (outline-on-heading-p))
+      ;; Heading navigation skips the prose between headings.
+      (goto-char (point-min))
+      (outline-next-visible-heading 1)
+      (should (looking-at-p "\\[bash\\]"))
+      (outline-previous-visible-heading 1)
+      (should (looking-at-p "> hello")))))
+
+(ert-deftest agentd-transcript-is-editable-and-submits-prompt ()
+  (agentd-test--with-conversation
+    (agentd--record conversation '((kind . "user") (text . "hello")))
+    (with-current-buffer transcript
+      (should-not buffer-read-only)
+      ;; The single-key outline bindings navigate the log...
+      (goto-char (point-min))
+      (should (eq (key-binding (kbd "n")) #'outline-next-visible-heading))
+      ;; ...but self-insert while a prompt is being composed.
+      (goto-char (point-max))
+      (should (eq (key-binding (kbd "n")) #'self-insert-command))
+      ;; Composing a prompt at the end and pressing RET submits and clears it.
+      (insert "do the thing")
+      (let ((submitted nil))
+        (cl-letf (((symbol-function 'agentd--submit-or-edit)
+                   (lambda (_conversation prompt) (setq submitted prompt))))
+          (call-interactively #'agentd-transcript-send))
+        (should (equal "do the thing" submitted)))
+      (should (equal "" (buffer-substring-no-properties
+                         agentd--prompt-marker (point-max)))))))
+
+(ert-deftest agentd-transcript-keeps-prompt-at-end ()
+  (agentd-test--with-conversation
+    (with-current-buffer transcript
+      (goto-char (point-max))
+      (insert "pending prompt"))
+    (agentd--record conversation '((kind . "assistant") (text . "new log")))
+    (with-current-buffer transcript
+      (should (equal "new log\npending prompt" (buffer-string)))
+      (should (equal "pending prompt"
+                     (buffer-substring-no-properties
+                      agentd--prompt-marker (point-max)))))))
+
+(ert-deftest agentd-transcript-send-focuses-prompt-from-log ()
+  (agentd-test--with-conversation
+    (agentd--record conversation '((kind . "user") (text . "hello")))
+    (with-current-buffer transcript
+      (goto-char (point-min))
+      (call-interactively #'agentd-transcript-send)
+      (should (= (point-max) (point))))))
 
 (ert-deftest agentd-run-arguments-build-the-command-line ()
   (let ((conversation (agentd--make-conversation

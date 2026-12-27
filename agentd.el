@@ -27,7 +27,10 @@
 ;;
 ;; `agentd-new' opens a conversation for the current project, `agentd-do'
 ;; submits or queues a prompt, `agentd-queue' edits pending prompts, and
-;; `agentd-attach' opens a transcript attached to a daemon run.
+;; `agentd-attach' opens a transcript attached to a daemon run.  The
+;; transcript is editable: model output arrives as a styled, foldable log,
+;; and the prompt composed at its end is submitted with RET.
+;;
 ;; `agentd-mode' binds the commands under `C-c C-a'.
 ;;
 ;; Without a prefix argument, `agentd-new', `agentd-do', and `agentd-queue'
@@ -66,6 +69,12 @@ Assume it is on PATH alongside `agentd-do-program'."
   "Temporarily make visited file buffers read-only while the agent edits them."
   :type 'boolean)
 
+(defcustom agentd-fold-tool-output t
+  "Fold tool output in transcripts as it arrives.
+When non-nil, the output of each tool call is hidden behind the tool call
+line; expand it with `outline-cycle'."
+  :type 'boolean)
+
 (defconst agentd--prompt-history-limit 100
   "Maximum number of submitted prompts retained for completion.")
 
@@ -83,6 +92,11 @@ Assume it is on PATH alongside `agentd-do-program'."
 Set in agentd transcript and queue buffers so commands work even when the
 buffer's `default-directory' is not the conversation root, and for attached
 conversations that are not in `agentd--conversations'.")
+
+(defvar-local agentd--prompt-marker nil
+  "Marker at the start of the editable prompt in a transcript buffer.
+Log output is inserted before this marker so a prompt being composed stays
+at the end of the buffer.")
 
 (defvar-local agentd--locked nil
   "Non-nil while this buffer is temporarily locked read-only by agentd.")
@@ -294,21 +308,33 @@ A single trailing newline in OUTPUT is not turned into an empty row."
 (defun agentd--insert (conversation text &optional face)
   "Append TEXT to CONVERSATION's transcript with FACE and return its bounds.
 Return (START END) when TEXT was inserted, otherwise nil.  When FACE is
-non-nil it is applied to all of TEXT."
+non-nil it is applied to all of TEXT.  TEXT is inserted before the
+transcript's prompt marker, so a prompt being composed stays at the end of
+the buffer; a window showing the transcript follows the new output only
+when its point was already at the end, so reading earlier output is not
+disturbed."
   (let ((buffer (agentd--conversation-buffer conversation))
         bounds)
     (when (and (buffer-live-p buffer) (not (string-empty-p text)))
       (with-current-buffer buffer
-        (let ((inhibit-read-only t)
-              (window (get-buffer-window buffer)))
+        (let* ((inhibit-read-only t)
+               (window (get-buffer-window buffer))
+               (follow (and window (= (window-point window) (point-max)))))
           (save-excursion
-            (goto-char (point-max))
-            (let ((start (point)))
-              (insert text)
-              (when face
-                (put-text-property start (point) 'face face))
-              (setq bounds (list start (point)))))
-          (when window
+            (let ((marker agentd--prompt-marker))
+              (goto-char (or marker (point-max)))
+              ;; Advance the prompt marker past the inserted log so a prompt
+              ;; being composed stays at the end of the buffer.
+              (when (markerp marker)
+                (set-marker-insertion-type marker t))
+              (let ((start (point)))
+                (insert text)
+                (when face
+                  (put-text-property start (point) 'face face))
+                (setq bounds (list start (point))))
+              (when (markerp marker)
+                (set-marker-insertion-type marker nil))))
+          (when (and window follow)
             (set-window-point window (point-max)))))
       bounds)))
 
@@ -339,6 +365,21 @@ and the id of wait, falling back to the raw JSON text on one line."
                       ((or "read" "write" "edit") (gethash "path" arguments))
                       ("wait" (gethash "id" arguments))))))
     (agentd--one-line (if (stringp value) value arguments-json))))
+
+(defun agentd--fold-tool-output (conversation)
+  "Fold the tool output just appended to CONVERSATION's transcript.
+The output is the body of the preceding tool call heading; hide it so tool
+results arrive collapsed.  Only the log is folded, never a prompt being
+composed after `agentd--prompt-marker'."
+  (let ((buffer (agentd--conversation-buffer conversation)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (save-excursion
+          (let ((end (or (marker-position agentd--prompt-marker) (point-max))))
+            (goto-char end)
+            (when (ignore-errors (outline-back-to-heading))
+              (outline-flag-region
+               (progn (outline-end-of-heading) (point)) end t))))))))
 
 (defun agentd--record (conversation record)
   "Render one agentd JSON RECORD in CONVERSATION.
@@ -443,7 +484,9 @@ tool output is tab-indented and foldable."
         (let ((output (or (alist-get 'output record) "")))
           (unless (string-empty-p output)
             (agentd--line conversation (agentd--gutter-lines output)
-                           'agentd-tool-output))))
+                           'agentd-tool-output)
+            (when agentd-fold-tool-output
+              (agentd--fold-tool-output conversation)))))
        (_ nil)))))
 
 ;;;; processes and JSONL streaming
@@ -828,9 +871,27 @@ common choices and completion accepts any string."
 
 ;;;; major modes and keymaps
 
+(defconst agentd--outline-regexp
+  "^\\(\\[[^]]+\\]\\|> \\|queued \\|retrying \\|error: \\)"
+  "Regexp matching transcript lines that start an outline heading.
+Tool calls and bracketed notices ([bash], [interrupted], ...), user
+prompts (\"> ...\"), and single-line status messages are headings; model
+prose and tool output are body.")
+
+(defun agentd--prompt-filter (command)
+  "Return COMMAND when point is in the transcript log, not its prompt.
+Used as a menu-item `:filter' so the single-key outline bindings
+self-insert while a prompt is being composed."
+  (when (and (markerp agentd--prompt-marker)
+             (< (point) agentd--prompt-marker))
+    command))
+
 (defvar-keymap agentd-transcript-mode-map
   :doc "Keymap for `agentd-transcript-mode'."
-  "RET" #'agentd-do)
+  "RET" #'agentd-transcript-send
+  "n" '(menu-item "" outline-next-visible-heading :filter agentd--prompt-filter)
+  "p" '(menu-item "" outline-previous-visible-heading :filter agentd--prompt-filter)
+  "u" '(menu-item "" outline-up-heading :filter agentd--prompt-filter))
 
 (defvar-keymap agentd-queue-mode-map
   :doc "Keymap for `agentd-queue-mode'."
@@ -842,22 +903,44 @@ common choices and completion accepts any string."
   "M-<up>" #'agentd-queue-move-up
   "M-<down>" #'agentd-queue-move-down)
 
-(define-derived-mode agentd-transcript-mode special-mode "Agentd"
-  "Read-only plain transcript of an agentd conversation.
-The text looks like an agentd-shell session: tool calls are highlighted
-and their tab-indented output can be folded with outline-minor-mode
-(\\[outline-cycle] on a tool call line).  Every line not indented with a
-tab starts an outline heading, so only the indented output is hidden.
+(define-derived-mode agentd-transcript-mode text-mode "Agentd"
+  "Editable transcript of an agentd conversation.
+The log can be edited in place, and the prompt composed at the end of the
+buffer is submitted with \\[agentd-transcript-send].  Tool calls are
+highlighted and their tab-indented output can be folded with
+outline-minor-mode (\\[outline-cycle] on a tool call line).  Tool calls,
+bracketed notices, user prompts, and single-line status messages are
+outline headings; model prose and tool output are body.
 \\{agentd-transcript-mode-map}"
   :interactive nil
-  (setq buffer-read-only t)
-  (setq-local outline-regexp "^[^\t]")
+  (unless (and (markerp agentd--prompt-marker)
+               (eq (marker-buffer agentd--prompt-marker) (current-buffer)))
+    (setq-local agentd--prompt-marker (point-max-marker)))
+  (setq-local outline-regexp agentd--outline-regexp)
+  (setq-local outline-level (lambda () 1))
   (setq-local outline-minor-mode-cycle t)
   (setq-local outline-minor-mode-highlight nil)
   (outline-minor-mode 1)
   (setq-local mode-line-process
               '(:eval (agentd--conversation-status
                        agentd--buffer-conversation))))
+
+(defun agentd-transcript-send ()
+  "Submit the prompt composed at the end of the transcript buffer.
+With point in the log, move to the prompt.  With point after
+`agentd--prompt-marker', send the prompt text to the daemon and clear it."
+  (declare (modes agentd-transcript-mode))
+  (interactive)
+  (let ((conversation (agentd--current-conversation)))
+    (if (< (point) agentd--prompt-marker)
+        (goto-char (point-max))
+      (let ((prompt (buffer-substring-no-properties
+                     agentd--prompt-marker (point-max))))
+        (if (string-empty-p (string-trim prompt))
+            (user-error "Empty prompt")
+          (delete-region agentd--prompt-marker (point-max))
+          (goto-char (point-max))
+          (agentd--submit-or-edit conversation prompt))))))
 
 (define-derived-mode agentd-queue-mode tabulated-list-mode "Agentd-Queue"
   "Prompt queue of an agentd conversation.
