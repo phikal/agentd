@@ -14,7 +14,6 @@
 <a href="examples/">examples</a> |
 <a href="man/agentd-do.1.html">agentd-do(1)</a> |
 <a href="man/agentd-shell.1.html">agentd-shell(1)</a> |
-<a href="man/agentd-todo.1.html">agentd-todo(1)</a> |
 <a href="man/agentctl.1.html">agentctl(1)</a> |
 <a href="man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -28,7 +27,7 @@
 <p>
 <img style="float: right; max-width: 80px; padding-left: 1ch" src="https://upload.wikimedia.org/wikipedia/commons/0/06/AGPLv3_Logo.svg">
 agentd is a coding assistant you run from the shell.  A small daemon owns a
-directory tree and the agentd-do, agentd-shell, and agentd-todo clients drive it from anywhere
+directory tree and the agentd-do and agentd-shell clients drive it from anywhere
 inside that tree; agentctl administers daemons, sessions, and runs.
 It talks to hosted or local models, executes tools, keeps plain-text sessions, and prints
 line-oriented output suitable for scripts, mail, and other automation.
@@ -98,7 +97,7 @@ The client chooses the workflow; the daemon and the model-facing project tools s
 
 <svg viewBox="0 0 800 496" width="800" height="496" style="max-width: 100%; height: auto;" role="img" aria-labelledby="workflow-diagram-title workflow-diagram-description">
   <title id="workflow-diagram-title">Agentd workflows and tools</title>
-  <desc id="workflow-diagram-description">Interactive, one-shot, and unattended prompt clients connect over a Unix socket to the agentd daemon that owns a directory tree. Mail, TUI, web, IRC, and Emacs front ends invoke agentd-do. The TUI, web, and Emacs front ends also invoke agentctl to select providers and models; the TUI and Emacs front ends also use it to inspect runs and attach. agentctl also lists daemons and sessions and stops daemon trees. The daemon streams requests to a model provider over hosted HTTPS or local HTTP, executes model-facing tools itself, records resumable JSONL sessions, runs background tasks, and confines writes with a bwrap sandbox when bwrap is available. Solid arrows show daemon RPC flow; dashed arrows show a front end invoking a prompt or admin client.</desc>
+  <desc id="workflow-diagram-description">The interactive and one-shot prompt clients connect over a Unix socket to the agentd daemon that owns a directory tree. The unattended TODO worker (agentd-todo) is an example front end built on agentd-do, as are the mail, TUI, web, IRC, and Emacs front ends, which invoke agentd-do. The TUI, web, and Emacs front ends also invoke agentctl to select providers and models; the TUI and Emacs front ends also use it to inspect runs and attach. agentctl also lists daemons and sessions and stops daemon trees. The daemon streams requests to a model provider over hosted HTTPS or local HTTP, executes model-facing tools itself, records resumable JSONL sessions, runs background tasks, and confines writes with a bwrap sandbox when bwrap is available. Solid arrows show daemon RPC flow; dashed arrows show a front end invoking a prompt or admin client.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 Z" fill="currentColor"/>
@@ -127,7 +126,7 @@ The client chooses the workflow; the daemon and the model-facing project tools s
 
     <line x1="300" y1="74" x2="330" y2="74" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
     <line x1="300" y1="152" x2="330" y2="152" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-    <line x1="300" y1="230" x2="330" y2="230" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <line x1="300" y1="230" x2="330" y2="230" stroke-dasharray="4 4" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
     <line x1="300" y1="316" x2="330" y2="316" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
     <line x1="530" y1="78" x2="560" y2="78" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
     <line x1="530" y1="206" x2="560" y2="206" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
@@ -145,7 +144,7 @@ The client chooses the workflow; the daemon and the model-facing project tools s
     <text x="44" y="160" font-size="12">agentd-do</text>
     <text x="44" y="176" font-size="11">stdout answer, --json</text>
 
-    <text x="44" y="218" font-size="14" font-weight="bold">Unattended</text>
+    <text x="44" y="218" font-size="14" font-weight="bold">Unattended (example)</text>
     <text x="44" y="238" font-size="12">agentd-todo</text>
     <text x="44" y="254" font-size="11">TODO notes, watch for more</text>
 
@@ -182,7 +181,7 @@ The client chooses the workflow; the daemon and the model-facing project tools s
     <text x="574" y="345" font-size="11">auto when bwrap is available</text>
 
     <text x="44" y="410" font-size="14" font-weight="bold">Front ends</text>
-    <text x="44" y="430" font-size="12">mail, TUI, web, IRC, Emacs</text>
+    <text x="44" y="430" font-size="12">TODO, mail, TUI, web, IRC, Emacs</text>
     <text x="44" y="446" font-size="11">agentd-do; TUI, web, Emacs also agentctl</text>
 
     <text x="344" y="410" font-size="14" font-weight="bold">Recorded JSONL sessions</text>
