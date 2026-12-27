@@ -2,12 +2,12 @@
 
 `agentd.el` is an Emacs client for agentd, built on the same `agentd-do --json` and
 `agentctl --json` records as the terminal (`examples/tui`) and web (`examples/web`) front
-ends. It keeps one conversation per project: an outline transcript with foldable entries, an
-editable prompt queue, and provider, model, and effort selection. Nothing in the core is
+ends. It keeps one conversation per project: an outline transcript with foldable entries, a
+tabulated prompt queue, and provider, model, and effort selection. Nothing in the core is
 Emacs-aware; each prompt is one `agentd-do` process, and `agentctl` supplies provider and model
 lists, the run queue, and run attachment.
 
-It is a single file that requires only Emacs 28.1 or newer and the `compat` package.
+It is a single file that requires only Emacs 28.1 or newer, `compat`, and `project`.
 
 ## Setup
 
@@ -19,56 +19,56 @@ Add the directory to `load-path` and require the feature:
 (agentd-mode 1)
 ```
 
-`agentd-do-program` names the prompt executable (default `agentd-do` on `PATH`). The
-administration executable is `agentctl` next to `agentd-do`, including the `.exe` suffix of a
-dune build tree, falling back to `agentctl` on `PATH`; `agentd-agentctl-program` overrides it.
-Session, configuration, and daemon state are the user's usual XDG directories, so the daemon it
-starts is shared with the other clients for that directory.
+`agentd-mode` binds `agentd-command-map` under `agentd-keymap-prefix` (default `C-c C-a`).
+`agentd-do-program` names the prompt executable and `agentd-agentctl-program` the administration
+executable; both default to `agentd-do` and `agentctl` on `exec-path`. Session, configuration,
+and daemon state are the user's usual XDG directories, so the daemon it starts is shared with
+the other clients for that directory. The client is local: it talks to daemons on the same
+machine and does not support Tramp directories.
 
 ## The mode line
 
-`agentd-mode` is a global minor mode whose mode-line lighter shows `agentd:MODEL` for the models
-the daemon owning the current directory has recently run, or `agentd:locked` while the agent
-edits the visited file. The lighter refreshes every `agentd-status-refresh` seconds (5 by
-default) and stops its timer while no buffer shows it. `agentd-local-mode` turns the indicator
-on in one buffer, leaving it off in the rest. `agentd-lock-file-buffers` (on by default) makes a
-visited file buffer read-only while a `write` or `edit` tool call targets that file, and reverts
-clean external changes once the run finishes.
+`agentd-mode` is a global minor mode whose mode-line lighter shows the owning daemon and the
+models it has recently run (`agentd:MODEL` or `agentd:MODEL1,MODEL2+N`), or `agentd:locked`
+while the agent edits the visited file. There is no polling: the cache is refreshed when the
+mode is enabled and after runs or commands complete (`C-c C-a r` calls `agentd-refresh`
+directly). `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only
+while a `write` or `edit` tool call targets that file, and reverts clean external changes once
+the run finishes.
 
 ## Commands
 
-| Command | Action |
-| --- | --- |
-| `agentd` | open the transcript for the current project, or with a prefix argument for a selected project |
-| `agentd-do` | submit a prompt from the region or minibuffer, queuing it while a run is going |
-| `agentd-queue` | edit the pending prompt queue |
-| `agentd-send-entry` | re-send the entry at point, or start the queue entry at point |
-| `agentd-kill-entry` | delete the queue entry at point |
-| `agentd-select-provider` | choose the provider for the next prompt |
-| `agentd-select-model` | choose the model for the next prompt |
-| `agentd-select-effort` | choose the reasoning effort for the next prompt |
-| `agentd-attach` | attach to a run known to the daemon |
-| `agentd-cycle-entry` | fold or unfold the entry at point |
-| `agentd-cycle-all` | fold or unfold every entry |
-| `agentd-shutdown` | interrupt client processes and restore locked buffers |
+| Command | Key | Action |
+| --- | --- | --- |
+| `agentd-new` | `n` | open the transcript for the current project |
+| `agentd-do` | `d` | submit a prompt from the region or minibuffer, queuing it while a run is going |
+| `agentd-queue` | `q` | show the pending prompt queue |
+| `agentd-attach` | `a` | attach to a run known to the daemon |
+| `agentd-select-provider` | `p` | choose the provider for the next prompt |
+| `agentd-select-model` | `m` | choose the model for the next prompt |
+| `agentd-select-effort` | `e` | choose the reasoning effort for the next prompt |
+| `agentd-interrupt` | `i` | interrupt the running prompt |
+| `agentd-refresh` | `r` | refresh daemon and run information |
+| `agentd-shutdown` | `s` | interrupt client processes and restore locked buffers |
+| `agentd-queue-edit` | `e` / `RET` in queue | edit the queued prompt at point |
+| `agentd-queue-start` | `s` in queue | start the queued prompt at point now |
+| `agentd-kill-entry` | `k` in queue | delete the queue entry at point |
+| `agentd-queue-move-up` | `M-<up>` in queue | move the entry at point up |
+| `agentd-queue-move-down` | `M-<down>` in queue | move the entry at point down |
 
-`agentd`, `agentd-do`, and `agentd-queue` use the running daemon owning `default-directory`,
-else the current project's root, else `default-directory`; with a prefix argument they prompt
-for a project or daemon.
-
-In a transcript buffer, `C-c C-c` sends the entry at point again, `C-c C-q` shows the queue,
-`C-c C-p`, `C-c C-m`, and `C-c C-e` choose the provider, model, and effort, `C-c C-i`
-interrupts the running prompt, `C-c C-a` attaches to a run, `TAB` folds an entry, and `C-c TAB`
-folds every entry. In a queue buffer, `C-c C-c` starts the entry at point, `C-c C-k` deletes
-it, `C-c C-q` returns to the transcript, `M-<up>` and `M-<down>` reorder entries, and `M-<left>`
-and `M-<right>` demote and promote them.
+`agentd-new`, `agentd-do`, and `agentd-queue` use the running daemon owning
+`default-directory`, else the current project's root, else `default-directory`; with a prefix
+argument `agentd-do` prompts for the daemon and the others prompt for the project. In a
+transcript buffer, `RET` starts `agentd-do` and `TAB` folds an entry. In a queue buffer, `q`
+returns to a transcript.
 
 ## Queueing
 
-While a run is in flight, submitted prompts are appended to the queue buffer and start in that
-order as the current run finishes, each resuming the conversation's session so the whole
-transcript is one agentd session. Edits made in the queue buffer are sent as written; the
-positions of the entries determine their order.
+While a run is in flight, submitted prompts are appended to the conversation's pending list and
+shown in the queue buffer; they start in that order as the current run finishes, each resuming
+the conversation's session so the whole transcript is one agentd session. Edits and reordering
+in the queue buffer update the pending list, and hidden entry ids keep rows stable while they
+move.
 
 ## Tests
 
