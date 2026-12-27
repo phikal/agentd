@@ -49,6 +49,7 @@ changes once the run finishes.
 | `agentd-select-effort` | `e` | choose the reasoning effort for the next prompt |
 | `agentd-interrupt` | `i` | interrupt the running prompt |
 | `agentd-shutdown` | `s` | interrupt client processes and restore locked buffers |
+| `agentd-stop-daemon` | `k` | gracefully stop the daemon owning a directory, prompting with the current project's daemon as default |
 | `agentd-queue-edit` | `e` / `RET` in queue | edit the queued prompt at point |
 | `agentd-queue-start` | `s` in queue | start the queued prompt at point now |
 | `agentd-kill-entry` | `k` in queue | delete the queue entry at point |

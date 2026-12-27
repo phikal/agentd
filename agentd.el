@@ -1036,7 +1036,7 @@ exits unsuccessfully."
                      (not (eobp)))
               (funcall function (agentd--read-json)))))
       (when (buffer-live-p output) (kill-buffer output))
-      (delete-file errors)))))
+      (delete-file errors))))
 
 (defun agentd--providers (root)
   "Return the ids of available, non-internal providers at ROOT."
@@ -1119,6 +1119,41 @@ not prevent the conversation from opening."
             (agentd--choose-model conversation)
             (agentd--choose-effort conversation))
         (error (message "agentd: %s" (error-message-string err)))))))
+
+(defun agentd--daemons (&optional directory)
+  "Return the running daemons reported by `agentctl list' as alists."
+  (let (daemons)
+    (agentd--agentctl '("list") (or directory (agentd--default-root))
+      (lambda (record) (push record daemons)))
+    (nreverse daemons)))
+
+(defun agentd--daemon-owning (daemons directory)
+  "Return the daemon in DAEMONS that owns DIRECTORY, or nil.
+Ownership follows agentctl: the longest root that contains DIRECTORY."
+  (let ((path (file-name-as-directory (expand-file-name directory)))
+        best best-length)
+    (dolist (daemon daemons best)
+      (let* ((root (alist-get 'root daemon))
+             (prefix (and root
+                          (file-name-as-directory (expand-file-name root)))))
+        (when (and prefix (string-prefix-p prefix path)
+                   (or (null best) (> (length prefix) best-length)))
+          (setq best daemon
+                best-length (length prefix)))))))
+
+(defun agentd--read-daemon (&optional directory)
+  "Prompt for a running agentd daemon and return its root directory.
+DIRECTORY defaults to the current project's root; the daemon owning it,
+if any, is the default choice, otherwise the first running daemon is."
+  (let* ((root (agentd--canonical (or directory (agentd--default-root))))
+         (daemons (agentd--daemons root))
+         (roots (mapcar (lambda (record) (alist-get 'root record)) daemons)))
+    (unless roots
+      (user-error "No agentd daemon is running"))
+    (let ((owner (agentd--daemon-owning daemons root)))
+      (completing-read "Stop agentd daemon for: " roots nil nil nil nil
+                       (or (and owner (alist-get 'root owner))
+                           (car roots))))))
 
 (defun agentd--select-run (root)
   "Prompt for a run id known to the agentd daemon at ROOT."
@@ -1271,6 +1306,25 @@ With a prefix argument, prompt for a project."
   (dolist (conversation agentd--attachments)
     (agentd--shutdown-conversation conversation)))
 
+(defun agentd-stop-daemon (&optional directory)
+  "Stop the agentd daemon owning DIRECTORY and its sub-daemons.
+The daemon is asked to stop gracefully, so in-flight runs finish first.
+Interactively, prompt for a running daemon, defaulting to the one owning
+the current project's root.  With a prefix argument, prompt for a project."
+  (interactive
+   (list (agentd--read-daemon (agentd--default-root nil current-prefix-arg))))
+  (let ((root (agentd--canonical (or directory (agentd--default-root))))
+        (stopped nil))
+    (agentd--agentctl (list "stop" root) root
+      (lambda (record)
+        (let ((record-root (alist-get 'root record)))
+          (when record-root (push record-root stopped)))))
+    (message "agentd: stopped %s"
+             (mapconcat (lambda (record-root)
+                          (concat "daemon in " record-root))
+                        (or (nreverse stopped) (list (directory-file-name root)))
+                        ", "))))
+
 
 ;;;; Keymap
 
@@ -1284,7 +1338,8 @@ With a prefix argument, prompt for a project."
   "C-c C-a C-m" #'agentd-select-model
   "C-c C-a C-e" #'agentd-select-effort
   "C-c C-a C-i" #'agentd-interrupt
-  "C-c C-a C-s" #'agentd-shutdown)
+  "C-c C-a C-s" #'agentd-shutdown
+  "C-c C-a C-k" #'agentd-stop-daemon)
 
 ;;;###autoload
 (define-minor-mode agentd-mode
