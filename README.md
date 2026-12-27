@@ -29,6 +29,14 @@ The user interfaces start the daemon that owns the directory on demand.
 Use `agentd-do --resume=latest` to continue the newest session and
 `agentctl attach ID` to follow an existing run.
 
+Examples
+========
+
+Optional front ends built on the `agentd-do --json` interface live on their own branches:
+`examples/mail`, `examples/tui`, `examples/web`, `examples/irc`, `examples/todo`, and
+`examples/emacs`. `make examples` checks them out as git worktrees under `etc/`. Example
+sessions are on the [examples page](https://phikal.github.io/agentd/examples/).
+
 Install
 =======
 
