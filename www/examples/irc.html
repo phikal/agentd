@@ -106,8 +106,9 @@ IRC nicknames are not authenticated identities, and the server has no authentica
 encryption. It is meant only for loopback use: set <code>AGENTD_IRC_ALLOW</code> to trusted
 nicknames, point <code>AGENTD_IRC_DIR</code> at a dedicated or disposable directory rather
 than one containing secrets, and do not expose the port to an untrusted network. The agent's
-sandbox setting still applies when <code>bwrap</code> is available; set
-<code>AGENTD_MAX_TURNS</code> to bound unattended runs.
+sandbox setting still applies when a mechanism (<code>bwrap</code> on Linux or
+<code>sandbox-exec</code> on macOS) is available; set <code>AGENTD_MAX_TURNS</code> to bound
+unattended runs.
 </p>
 
 <h2>The end-to-end test</h2>

@@ -76,7 +76,7 @@ setting has a default, so uncomment only what you need:
 # export AGENTD_MODEL=auto             # or a model id; "auto" picks one from /models
 # export OPENAI_API_KEY=sk-...         # or ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ...
 # export AGENTD_MAX_TURNS=20           # cap round-trips for unattended runs
-# export AGENTD_SANDBOX=auto           # confine tool reads and writes with bwrap(1)
+# export AGENTD_SANDBOX=auto           # bwrap(1) on Linux, sandbox-exec(1) on macOS
 # export AGENTD_SANDBOX_UNVEIL="$HOME/shared"   # extra read-only directories
 # export AGENTD_SANDBOX_WRITABLE="$HOME/cache"  # extra writable directories
 </pre>
