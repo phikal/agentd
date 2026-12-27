@@ -4,8 +4,10 @@
 `agentctl --json` records as the terminal (`examples/tui`) and web (`examples/web`) front
 ends. It keeps one conversation per project: a plain transcript styled like `agentd-shell` with
 highlighted tool calls and foldable tool output, a tabulated prompt queue, and provider, model,
-and effort selection. Nothing in the core is Emacs-aware; each prompt is one `agentd-do`
-process, and `agentctl` supplies provider and model lists, the run queue, and run attachment.
+and effort selection. Further transcripts can be opened for other close-by buffers or for runs
+known to the daemon, and each behaves like the project's own. Nothing in the core is
+Emacs-aware; each prompt is one `agentd-do` process, and `agentctl` supplies provider and model
+lists, the run queue, and run attachment.
 
 It is a single file that requires only Emacs 28.1 or newer, `compat`, and `project`.
 
@@ -40,10 +42,9 @@ changes once the run finishes.
 
 | Command | Key | Action |
 | --- | --- | --- |
-| `agentd-new` | `n` | open the transcript, offering provider/model/effort selection for a new conversation |
+| `agentd-transcript` | `t` | open a transcript, either a new one with provider/model/effort selection, a close-by transcript, or a run known to the daemon |
 | `agentd-do` | `d` | submit a prompt from the region or minibuffer, queuing it while a run is going |
 | `agentd-queue` | `q` | show the pending prompt queue |
-| `agentd-attach` | `a` | attach to a run known to the daemon |
 | `agentd-select-provider` | `p` | choose the provider for the next prompt |
 | `agentd-select-model` | `m` | choose the model for the next prompt |
 | `agentd-select-effort` | `e` | choose the reasoning effort for the next prompt |
@@ -56,7 +57,7 @@ changes once the run finishes.
 | `agentd-queue-move-up` | `M-<up>` in queue | move the entry at point up |
 | `agentd-queue-move-down` | `M-<down>` in queue | move the entry at point down |
 
-`agentd-new`, `agentd-do`, and `agentd-queue` use the current project's root, else
+`agentd-transcript`, `agentd-do`, and `agentd-queue` use the current project's root, else
 `default-directory`; with a prefix argument they prompt for a project. A transcript buffer is
 editable: the log can be changed in place, and `RET` submits the prompt composed after the
 read-only `> ` input prompt at the end of the buffer (`agentd-transcript-send`). `TAB` folds

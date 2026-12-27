@@ -25,16 +25,17 @@
 ;; This is the Emacs integration for the agentd coding assistant
 ;; (https://phikal.github.io/agentd/).
 ;;
-;; `agentd-new' opens a conversation for the current project, `agentd-do'
-;; submits or queues a prompt, `agentd-queue' edits pending prompts, and
-;; `agentd-attach' opens a transcript attached to a daemon run.  The
-;; transcript is editable: model output arrives as a styled, foldable log,
-;; and the prompt composed at its end is submitted with RET.
+;; `agentd-transcript' opens a transcript buffer for the current project,
+;; either a new one or one close by, such as the project's conversation or
+;; a run known to its daemon.  `agentd-do' submits or queues a prompt and
+;; `agentd-queue' edits pending prompts.  The transcript is editable: model
+;; output arrives as a styled, foldable log, and the prompt composed at its
+;; end is submitted with RET.
 ;;
 ;; `agentd-mode' binds the commands under `C-c C-a'.  Without a prefix
-;; argument, `agentd-new', `agentd-do', and `agentd-queue' use the current
-;; project's root, else `default-directory'; with a prefix argument they
-;; prompt for a project.
+;; argument, `agentd-transcript', `agentd-do', and `agentd-queue' use the
+;; current project's root, else `default-directory'; with a prefix argument
+;; they prompt for a project.
 ;;
 ;; The client is local: it talks to daemons running on the same machine and
 ;; does not support Tramp directories.
@@ -148,14 +149,15 @@ file buffers temporarily locked while the agent edits them."
 (defvar agentd--conversations (make-hash-table :test #'equal)
   "Map canonical project roots to their `agentd--conversation' structs.")
 
-(defvar agentd--attachments nil
-  "List of conversations created by `agentd-attach' for daemon runs.")
+(defvar agentd--transcripts nil
+  "List of all conversations that have or had transcript buffers.
+Every conversation, whether started here or opened from a daemon run, is
+listed here once so commands treat them alike.")
 
 (defvar-local agentd--buffer-conversation nil
   "Conversation whose transcript or queue is shown by this buffer.
 Set in agentd transcript and queue buffers so commands work even when the
-buffer's `default-directory' is not the conversation root, and for attached
-conversations that are not in `agentd--conversations'.")
+buffer's `default-directory' is not the conversation root.")
 
 (defvar-local agentd--prompt-start-marker nil
   "Marker at the start of the read-only input prompt in a transcript buffer.
@@ -184,6 +186,24 @@ and this marker; text composed after it is submitted with RET.")
            agentd--buffer-conversation)
       (agentd--conversation)
       (error "No agentd conversation for this directory")))
+
+(defun agentd--register-conversation (conversation &optional root)
+  "Record CONVERSATION as a transcript and, with ROOT, as its project's.
+ROOT defaults to nil, which registers an additional transcript for a
+project without changing the project's default conversation."
+  (unless (memq conversation agentd--transcripts)
+    (push conversation agentd--transcripts))
+  (when root
+    (puthash (agentd--canonical root) conversation agentd--conversations))
+  conversation)
+
+(defun agentd--drop-conversation (conversation)
+  "Forget CONVERSATION after it could not be opened."
+  (setq agentd--transcripts (delq conversation agentd--transcripts))
+  (maphash (lambda (root registered)
+             (when (eq registered conversation)
+               (remhash root agentd--conversations)))
+           agentd--conversations))
 
 (defun agentd--conversation-status (conversation)
   "Return the mode-line status string for CONVERSATION."
@@ -629,7 +649,6 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
 (defun agentd--process-sentinel (process event)
   "Finish PROCESS after EVENT and update its conversation."
   (let ((conversation (process-get process 'agentd-conversation))
-        (kind (process-get process 'agentd-kind))
         (buffer (process-get process 'agentd-buffer))
         (stderr-buffer (process-get process 'agentd-stderr-buffer)))
     (when (and conversation
@@ -645,18 +664,13 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
           (agentd--line conversation stderr 'agentd-notice)))
       (when (buffer-live-p stderr-buffer)
         (kill-buffer stderr-buffer))
-      (if (eq kind 'run)
-          (progn
-            (agentd--release-file-locks conversation)
-            (agentd--update-mode-lines conversation)
-            (message "agentd: %s" (string-trim event))
-            (agentd--start-next conversation))
-        (agentd--update-mode-lines conversation)
-        (message "agentd attach: %s" (string-trim event))))))
+      (agentd--release-file-locks conversation)
+      (agentd--update-mode-lines conversation)
+      (message "agentd: %s" (string-trim event))
+      (agentd--start-next conversation))))
 
-(defun agentd--start-process (conversation kind command)
-  "Start COMMAND as a JSONL process for CONVERSATION.
-KIND is `run' or `attach'.  Return the process."
+(defun agentd--start-process (conversation command)
+  "Start COMMAND as a JSONL process for CONVERSATION."
   (let* ((root (agentd--conversation-root conversation))
          (default-directory root)
          (stderr-buffer (generate-new-buffer " *agentd-stderr*"))
@@ -667,7 +681,7 @@ KIND is `run' or `attach'.  Return the process."
           (setf (agentd--conversation-stderr conversation) "")
           (setq process
                 (make-process
-                 :name (format "agentd-%s:%s" kind root)
+                 :name (format "agentd:%s" root)
                  :buffer nil
                  :command command
                  :connection-type 'pipe
@@ -677,7 +691,6 @@ KIND is `run' or `attach'.  Return the process."
                  :filter #'agentd--process-filter
                  :sentinel #'agentd--process-sentinel))
           (process-put process 'agentd-conversation conversation)
-          (process-put process 'agentd-kind kind)
           (process-put process 'agentd-buffer work-buffer)
           (process-put process 'agentd-stderr-buffer stderr-buffer)
           (set-process-query-on-exit-flag process nil)
@@ -733,7 +746,7 @@ KIND is `run' or `attach'.  Return the process."
   (condition-case err
       (let ((process
              (agentd--start-process
-              conversation 'run
+              conversation
               (cons agentd-do-program
                     (agentd--run-arguments conversation prompt)))))
         (setf (agentd--conversation-process conversation) process)
@@ -832,7 +845,7 @@ KIND is `run' or `attach'.  Return the process."
   "e" #'agentd-queue-edit
   "s" #'agentd-queue-start
   "k" #'agentd-kill-entry
-  "q" #'agentd-new
+  "q" #'agentd-show-transcript
   "M-<up>" #'agentd-queue-move-up
   "M-<down>" #'agentd-queue-move-down)
 
@@ -916,8 +929,9 @@ and reorder them with `agentd-queue-move-up' and `agentd-queue-move-down'.
 (defun agentd--make-queue-buffer (conversation)
   "Create and initialize CONVERSATION's queue buffer."
   (let ((buffer (get-buffer-create
-                 (agentd--buffer-name (agentd--conversation-root conversation)
-                                      " queue"))))
+                 (generate-new-buffer-name
+                  (agentd--buffer-name
+                   (agentd--conversation-root conversation) " queue")))))
     (with-current-buffer buffer
       (agentd-queue-mode)
       (setq agentd--buffer-conversation conversation
@@ -1003,6 +1017,13 @@ faces applied to transcript lines.
               '(:eval (agentd--conversation-status
                        agentd--buffer-conversation))))
 
+(defun agentd-show-transcript ()
+  "Show the transcript of this buffer's conversation."
+  (declare (modes agentd-queue-mode))
+  (interactive)
+  (display-buffer
+   (agentd--ensure-transcript-buffer (agentd--current-conversation))))
+
 (defun agentd-transcript-send ()
   "Submit the prompt composed at the end of the transcript buffer.
 With point in the log, move to the prompt.  With point after
@@ -1023,8 +1044,9 @@ With point in the log, move to the prompt.  With point after
 (defun agentd--make-transcript-buffer (conversation)
   "Create and initialize CONVERSATION's transcript buffer."
   (let ((buffer (get-buffer-create
-                 (agentd--buffer-name (agentd--conversation-root conversation)
-                                      ""))))
+                 (generate-new-buffer-name
+                  (agentd--buffer-name (agentd--conversation-root conversation)
+                                       "")))))
     (with-current-buffer buffer
       (agentd-transcript-mode)
       (setq agentd--buffer-conversation conversation
@@ -1039,6 +1061,18 @@ With point in the log, move to the prompt.  With point after
         (agentd--make-queue-buffer conversation))
   conversation)
 
+(defun agentd--ensure-transcript-buffer (conversation)
+  "Return CONVERSATION's live transcript buffer, creating it if needed."
+  (unless (buffer-live-p (agentd--conversation-buffer conversation))
+    (agentd--make-transcript-buffer conversation))
+  (agentd--conversation-buffer conversation))
+
+(defun agentd--ensure-queue-buffer (conversation)
+  "Return CONVERSATION's live queue buffer, creating it if needed."
+  (unless (buffer-live-p (agentd--conversation-queue-buffer conversation))
+    (agentd--make-queue-buffer conversation))
+  (agentd--conversation-queue-buffer conversation))
+
 (defun agentd--ensure-conversation (root &optional create)
   "Return the conversation rooted at ROOT, creating its buffers when CREATE."
   (let ((root (agentd--canonical root)))
@@ -1046,8 +1080,21 @@ With point in the log, move to the prompt.  With point after
         (and create
              (let ((conversation (agentd--make-conversation :root root)))
                (agentd--make-conversation-buffers conversation)
-               (puthash root conversation agentd--conversations)
+               (agentd--register-conversation conversation root)
                conversation)))))
+
+(defun agentd--conversation-for-command (root)
+  "Return the conversation a command for ROOT should use.
+Prefer the transcript or queue buffer shown in the current buffer when it
+belongs to ROOT, so an opened transcript behaves like the project's own."
+  (let ((root (agentd--canonical root)))
+    (if (and agentd--buffer-conversation
+             (buffer-live-p
+              (agentd--conversation-buffer agentd--buffer-conversation))
+             (equal (agentd--conversation-root agentd--buffer-conversation)
+                    root))
+        agentd--buffer-conversation
+      (agentd--ensure-conversation root t))))
 
 
 ;;;; Selection and attachment
@@ -1200,24 +1247,76 @@ if any, is the default choice, otherwise the first running daemon is."
                        (or (and owner (alist-get 'root owner))
                            (car roots))))))
 
-(defun agentd--select-run (root)
-  "Prompt for a run id known to the agentd daemon at ROOT."
-  (let (choices)
-    (agentd--agentctl '("queue") root
-      (lambda (record)
-        (let ((id (alist-get 'run_id record)))
-          (when id
-            (push (format "%s  %s  %s/%s"
-                          id
-                          (or (alist-get 'state record) "?")
-                          (or (alist-get 'provider record) "?")
-                          (or (alist-get 'model record) "?"))
-                  choices)))))
-    (unless choices
-      (user-error "No runs for this directory"))
-    (let ((choice (completing-read "Attach to run: "
-                                   (nreverse choices) nil t)))
-      (car (split-string choice)))))
+(defun agentd--runs (root)
+  "Return the run records known to the agentd daemon at ROOT.
+Return nil when no daemon owns ROOT."
+  (condition-case nil
+      (let (runs)
+        (agentd--agentctl '("queue") root
+          (lambda (record)
+            (when (alist-get 'run_id record)
+              (push record runs))))
+        (nreverse runs))
+    (error nil)))
+
+(defun agentd--transcript-for-run (root run-id)
+  "Return the transcript showing RUN-ID in ROOT, if one exists."
+  (let ((root (agentd--canonical root)))
+    (cl-find-if (lambda (conversation)
+                  (and (equal (agentd--conversation-root conversation) root)
+                       (equal (agentd--conversation-run-id conversation)
+                              run-id)))
+                agentd--transcripts)))
+
+(defun agentd--attach-run (root run-id)
+  "Open a transcript buffer showing RUN-ID in ROOT.
+Reuse an existing transcript for the run when its buffer is still live;
+otherwise create an ordinary conversation and stream the run journal into
+it with `agentctl attach'.  The transcript behaves like any other."
+  (let ((root (agentd--canonical root)))
+    (let ((existing (agentd--transcript-for-run root run-id)))
+      (if (and existing
+               (buffer-live-p
+                (agentd--conversation-buffer existing)))
+          (progn
+            (display-buffer (agentd--conversation-buffer existing))
+            existing)
+        (when existing
+          (agentd--drop-conversation existing)
+          (dolist (buffer (list (agentd--conversation-buffer existing)
+                                (agentd--conversation-queue-buffer existing)))
+            (when (buffer-live-p buffer) (kill-buffer buffer))))
+        (let ((conversation (agentd--make-conversation
+                             :root root :run-id run-id)))
+          (agentd--make-conversation-buffers conversation)
+          (agentd--register-conversation conversation)
+          (condition-case err
+              (let ((process
+                     (agentd--start-process
+                      conversation
+                      (list agentd-agentctl-program "attach" "--json"
+                            run-id))))
+                (setf (agentd--conversation-process conversation) process)
+                (agentd--update-mode-lines conversation)
+                (display-buffer
+                 (agentd--conversation-buffer conversation))
+                conversation)
+            (error
+             (agentd--drop-conversation conversation)
+             (dolist (buffer (list (agentd--conversation-buffer conversation)
+                                   (agentd--conversation-queue-buffer
+                                    conversation)))
+               (when (buffer-live-p buffer) (kill-buffer buffer)))
+             (error "%s" (error-message-string err)))))))))
+
+(defun agentd--new-conversation (root)
+  "Create, configure, and register a new conversation for ROOT."
+  (let ((conversation
+         (agentd--make-conversation :root (agentd--canonical root))))
+    (agentd--configure-new-conversation conversation)
+    (agentd--make-conversation-buffers conversation)
+    (agentd--register-conversation conversation
+                                   (agentd--conversation-root conversation))))
 
 (defun agentd-select-provider ()
   "Choose the provider used for the next prompt in this conversation."
@@ -1237,58 +1336,108 @@ if any, is the default choice, otherwise the first running daemon is."
   (interactive)
   (agentd--choose-effort (agentd--current-conversation)))
 
-(defun agentd-attach (&optional directory)
-  "Open a new transcript buffer attached to a daemon run.
-The run is selected from the runs known to the daemon for DIRECTORY (by
-default the current project root).  With a prefix argument, prompt for a
-project."
-  (interactive
-   (list (agentd--default-root nil current-prefix-arg)))
-  (let* ((root (agentd--canonical (or directory (agentd--default-root))))
-         (run-id (agentd--select-run root))
-         (conversation (agentd--make-conversation :root root))
-         (buffer (get-buffer-create
-                  (agentd--buffer-name root (format " attach %s" run-id)))))
-    (with-current-buffer buffer
-      (agentd-transcript-mode)
-      (setq agentd--buffer-conversation conversation
-            default-directory root))
-    (setf (agentd--conversation-buffer conversation) buffer)
-    (condition-case err
-        (let ((process
-               (agentd--start-process
-                conversation 'attach
-                (list agentd-agentctl-program "attach" "--json" run-id))))
-          (setf (agentd--conversation-process conversation) process)
-          (push conversation agentd--attachments)
-          (agentd--update-mode-lines conversation)
-          (display-buffer buffer)
-          conversation)
-      (error
-       (when (buffer-live-p buffer) (kill-buffer buffer))
-       (error "%s" (error-message-string err))))))
-
 
 ;;;; Commands
 
+(defun agentd--close-transcripts (root)
+  "Return transcripts whose directories are close to ROOT.
+That is transcripts for ROOT itself, a directory containing it, or a
+directory it contains.  Preserve the newest-first order of
+`agentd--transcripts'."
+  (let ((root (agentd--canonical root)))
+    (cl-remove-if-not
+     (lambda (conversation)
+       (let ((other (agentd--conversation-root conversation)))
+         (and other
+              (or (string-prefix-p other root)
+                  (string-prefix-p root other)))))
+     agentd--transcripts)))
+
+(defun agentd--transcript-label (conversation)
+  "Return a completion label for CONVERSATION."
+  (let ((buffer (agentd--conversation-buffer conversation)))
+    (if (buffer-live-p buffer)
+        (buffer-name buffer)
+      (concat (agentd--buffer-name
+               (agentd--conversation-root conversation) "")
+              " (closed)"))))
+
+(defun agentd--open-transcript-choice (root)
+  "Read and return the transcript choice for ROOT.
+The choices are a new transcript, a close-by transcript buffer, or a run
+known to the daemon for ROOT.  Return a list (KIND DATA)."
+  (let* ((root (agentd--canonical root))
+         (transcripts (agentd--close-transcripts root))
+         (runs (agentd--runs root))
+         (entries
+          (append
+           (list (list "new transcript" 'new root))
+           (mapcar (lambda (conversation)
+                     (list (agentd--transcript-label conversation)
+                           'conversation conversation))
+                   transcripts)
+           (mapcar (lambda (run)
+                     (list (format "run %s  %s  %s/%s"
+                                   (or (alist-get 'run_id run) "?")
+                                   (or (alist-get 'state run) "?")
+                                   (or (alist-get 'provider run) "?")
+                                   (or (alist-get 'model run) "?"))
+                           'run run))
+                   runs)))
+         (entries (let ((seen (make-hash-table :test #'equal)))
+                    (mapcar
+                     (lambda (entry)
+                       (let ((label (car entry))
+                             (count (gethash (car entry) seen 0)))
+                         (puthash label (1+ count) seen)
+                         (if (> count 0)
+                             (cons (format "%s <%d>" label (1+ count))
+                                   (cdr entry))
+                           entry)))
+                     entries)))
+         (default
+          (or (cl-find-if
+               (lambda (entry)
+                 (and (eq (nth 1 entry) 'conversation)
+                      (equal (agentd--conversation-root (nth 2 entry)) root)))
+               entries)
+              (car entries))))
+    (if (= (length entries) 1)
+        (cdr (car entries))
+      (let* ((label (completing-read
+                     "Open transcript (new or close by): "
+                     (mapcar #'car entries) nil t nil nil
+                     (and default (car default))))
+             (entry (cl-find label entries :key #'car :test #'equal)))
+        (if entry
+            (cdr entry)
+          (list 'new root))))))
+
 ;;;###autoload
-(defun agentd-new (&optional directory)
-  "Open an agentd conversation for DIRECTORY.
-Interactively, use the current project's root, else `default-directory'.
-With a prefix argument, prompt for a project.  A new conversation offers
-provider, model, and effort selection before its buffer is shown."
+(defun agentd-transcript (&optional directory)
+  "Open a transcript buffer for DIRECTORY as a new or close-by one.
+Close-by transcripts are the transcripts of the project's directories and
+the runs known to the daemon for it.  A run's transcript is an ordinary
+transcript buffer that can later continue its session by submitting a
+prompt.  Interactively, use the current project's root, else
+`default-directory'; with a prefix argument, prompt for a project."
   (interactive
    (list (agentd--default-root nil current-prefix-arg)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
-         (conversation (or (agentd--conversation root)
-                           (let ((conversation
-                                  (agentd--make-conversation :root root)))
-                             (agentd--configure-new-conversation conversation)
-                             (agentd--make-conversation-buffers conversation)
-                             (puthash root conversation agentd--conversations)
-                             conversation))))
-    (display-buffer (agentd--conversation-buffer conversation))
-    conversation))
+         (choice (agentd--open-transcript-choice root)))
+    (pcase-let ((`(,kind ,data) choice))
+      (pcase kind
+        ('new
+         (let ((conversation (agentd--new-conversation root)))
+           (display-buffer
+            (agentd--conversation-buffer conversation))
+           conversation))
+        ('conversation
+         (display-buffer (agentd--ensure-transcript-buffer data))
+         data)
+        ('run
+         (agentd--attach-run root (alist-get 'run_id data)))
+        (_ (user-error "Unknown transcript choice"))))))
 
 ;;;###autoload
 (defun agentd-do (prompt &optional directory)
@@ -1309,9 +1458,9 @@ root, else `default-directory'.  With a prefix argument, prompt for a project."
                      nil nil nil 'agentd--history))))
      (list prompt directory)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
-         (conversation (agentd--ensure-conversation root t)))
+         (conversation (agentd--conversation-for-command root)))
     (agentd--submit-or-edit conversation prompt)
-    (display-buffer (agentd--conversation-buffer conversation))))
+    (display-buffer (agentd--ensure-transcript-buffer conversation))))
 
 ;;;###autoload
 (defun agentd-queue (&optional directory)
@@ -1320,8 +1469,8 @@ Interactively, use the current project's root, else `default-directory'.
 With a prefix argument, prompt for a project."
   (interactive (list (agentd--default-root nil current-prefix-arg)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
-         (conversation (agentd--ensure-conversation root t)))
-    (display-buffer (agentd--conversation-queue-buffer conversation))
+         (conversation (agentd--conversation-for-command root)))
+    (display-buffer (agentd--ensure-queue-buffer conversation))
     conversation))
 
 (defun agentd-interrupt ()
@@ -1345,10 +1494,7 @@ With a prefix argument, prompt for a project."
 (defun agentd-shutdown ()
   "Interrupt client processes and restore all file buffers locked by agentd."
   (interactive)
-  (maphash (lambda (_root conversation)
-             (agentd--shutdown-conversation conversation))
-           agentd--conversations)
-  (dolist (conversation agentd--attachments)
+  (dolist (conversation agentd--transcripts)
     (agentd--shutdown-conversation conversation)))
 
 (defun agentd-stop-daemon (&optional directory)
@@ -1375,10 +1521,9 @@ the current project's root.  With a prefix argument, prompt for a project."
 
 (defvar-keymap agentd-mode-map
   :doc "Keymap for `agentd-mode'."
-  "C-c C-a C-n" #'agentd-new
+  "C-c C-a C-t" #'agentd-transcript
   "C-c C-a C-d" #'agentd-do
   "C-c C-a C-q" #'agentd-queue
-  "C-c C-a C-a" #'agentd-attach
   "C-c C-a C-p" #'agentd-select-provider
   "C-c C-a C-m" #'agentd-select-model
   "C-c C-a C-e" #'agentd-select-effort
