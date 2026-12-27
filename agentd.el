@@ -987,16 +987,21 @@ With point in the log, move to the prompt.  With point after
             default-directory (agentd--conversation-root conversation)))
     buffer))
 
+(defun agentd--make-conversation-buffers (conversation)
+  "Create CONVERSATION's transcript and queue buffers and return it."
+  (setf (agentd--conversation-buffer conversation)
+        (agentd--make-transcript-buffer conversation)
+        (agentd--conversation-queue-buffer conversation)
+        (agentd--make-queue-buffer conversation))
+  conversation)
+
 (defun agentd--ensure-conversation (root &optional create)
   "Return the conversation rooted at ROOT, creating its buffers when CREATE."
   (let ((root (agentd--canonical root)))
     (or (gethash root agentd--conversations)
         (and create
              (let ((conversation (agentd--make-conversation :root root)))
-               (setf (agentd--conversation-buffer conversation)
-                     (agentd--make-transcript-buffer conversation)
-                     (agentd--conversation-queue-buffer conversation)
-                     (agentd--make-queue-buffer conversation))
+               (agentd--make-conversation-buffers conversation)
                (puthash root conversation agentd--conversations)
                conversation)))))
 
@@ -1036,28 +1041,39 @@ exits unsuccessfully."
       (when (buffer-live-p output) (kill-buffer output))
       (when (buffer-live-p errors) (kill-buffer errors)))))
 
-(defun agentd--choose-provider (conversation)
-  "Choose the provider used for CONVERSATION's next prompt.
-An empty choice means automatic selection by agentd from configuration and
-the resumed session."
+(defun agentd--providers (root)
+  "Return the ids of available, non-internal providers at ROOT."
   (let (providers)
-    (agentd--agentctl '("providers") (agentd--conversation-root conversation)
+    (agentd--agentctl '("providers") root
       (lambda (record)
         (let ((id (alist-get 'id record)))
-          (when id (push id providers)))))
-    (let* ((default (or (agentd--conversation-selected-provider conversation)
-                        (agentd--conversation-provider conversation)
-                        ""))
-           (choice (completing-read "Provider (empty for automatic): "
-                                    (nreverse providers) nil nil nil nil
-                                    default)))
-      (setf (agentd--conversation-selected-provider conversation)
-            (and (not (string-empty-p choice)) choice)
-            (agentd--conversation-selected-model conversation) nil)
-      (message "agentd: provider %s; model reset to automatic"
-               (if (string-empty-p choice)
-                   "automatic (configuration/session default)"
-                 choice)))))
+          (when (and id
+                     (alist-get 'available record)
+                     (not (alist-get 'internal record)))
+            (push id providers)))))
+    (nreverse providers)))
+
+(defun agentd--choose-provider (conversation &optional providers)
+  "Choose the provider used for CONVERSATION's next prompt.
+PROVIDERS, when given, is the provider id list already fetched from agentctl;
+otherwise `agentd--providers' is used.  An empty choice means automatic
+selection by agentd from configuration and the resumed session."
+  (let* ((providers (or providers
+                        (agentd--providers
+                         (agentd--conversation-root conversation))))
+         (default (or (agentd--conversation-selected-provider conversation)
+                      (agentd--conversation-provider conversation)
+                      ""))
+         (choice (completing-read "Provider (empty for automatic): "
+                                  providers nil nil nil nil
+                                  default)))
+    (setf (agentd--conversation-selected-provider conversation)
+          (and (not (string-empty-p choice)) choice)
+          (agentd--conversation-selected-model conversation) nil)
+    (message "agentd: provider %s; model reset to automatic"
+             (if (string-empty-p choice)
+                 "automatic (configuration/session default)"
+               choice))))
 
 (defun agentd--choose-model (conversation)
   "Choose the model used for CONVERSATION's next prompt."
@@ -1089,6 +1105,23 @@ common choices and completion accepts any string."
                                   conversation))))
     (setf (agentd--conversation-selected-effort conversation)
           (and (not (string-empty-p choice)) choice))))
+
+(defun agentd--configure-new-conversation (conversation)
+  "Offer provider, model, and effort selection for new CONVERSATION.
+Prompt for the provider only when more than one is available, then for the
+model and reasoning effort.  A failure to list models is reported but does
+not prevent the conversation from opening."
+  (let ((providers (agentd--providers
+                    (agentd--conversation-root conversation))))
+    (if (null providers)
+        (message "agentd: no provider available; set credentials and retry")
+      (when (> (length providers) 1)
+        (agentd--choose-provider conversation providers))
+      (condition-case err
+          (progn
+            (agentd--choose-model conversation)
+            (agentd--choose-effort conversation))
+        (error (message "agentd: %s" (error-message-string err)))))))
 
 (defun agentd--select-run (root)
   "Prompt for a run id known to the agentd daemon at ROOT."
@@ -1165,11 +1198,18 @@ project."
 (defun agentd-new (&optional directory)
   "Open an agentd conversation for DIRECTORY.
 Interactively, use the current project's root, else `default-directory'.
-With a prefix argument, prompt for a project."
+With a prefix argument, prompt for a project.  A new conversation offers
+provider, model, and effort selection before its buffer is shown."
   (interactive
    (list (agentd--default-root nil current-prefix-arg)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
-         (conversation (agentd--ensure-conversation root t)))
+         (conversation (or (agentd--conversation root)
+                           (let ((conversation
+                                  (agentd--make-conversation :root root)))
+                             (agentd--configure-new-conversation conversation)
+                             (agentd--make-conversation-buffers conversation)
+                             (puthash root conversation agentd--conversations)
+                             conversation))))
     (display-buffer (agentd--conversation-buffer conversation))
     conversation))
 

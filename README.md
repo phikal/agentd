@@ -40,7 +40,7 @@ changes once the run finishes.
 
 | Command | Key | Action |
 | --- | --- | --- |
-| `agentd-new` | `n` | open the transcript for the current project |
+| `agentd-new` | `n` | open the transcript, offering provider/model/effort selection for a new conversation |
 | `agentd-do` | `d` | submit a prompt from the region or minibuffer, queuing it while a run is going |
 | `agentd-queue` | `q` | show the pending prompt queue |
 | `agentd-attach` | `a` | attach to a run known to the daemon |
