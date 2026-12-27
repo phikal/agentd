@@ -964,6 +964,7 @@ self-insert while a prompt is being composed."
 
 (defvar-keymap agentd-transcript-mode-map
   :doc "Keymap for `agentd-transcript-mode'."
+  "TAB" #'outline-cycle
   "RET" #'agentd-transcript-send
   "n" '(menu-item "" outline-next-visible-heading :filter agentd--prompt-filter)
   "p" '(menu-item "" outline-previous-visible-heading :filter agentd--prompt-filter)
