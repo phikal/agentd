@@ -575,7 +575,7 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
          afresh; the result's model records the concrete model that served this turn. *)
       let router_alias =
         match (state.selection.provider, state.selection.model) with
-        | Some provider, Some model -> Provider.openrouter_auto_alias ~provider ~model
+        | Some provider, Some model -> Model_catalog.openrouter_auto_alias ~provider ~model
         | _ -> false
       in
       if not router_alias then
@@ -885,12 +885,7 @@ let providers_command ~(opts : opts) rest =
                  [
                    Jsonu.field "id" (`String def.id);
                    Jsonu.field "display_name" (`String def.display_name);
-                   Jsonu.field "kind"
-                     (`String
-                        (match def.kind with
-                        | Config.Openai -> "openai"
-                        | Anthropic -> "anthropic"
-                        | Mock -> "mock"));
+                   Jsonu.field "kind" (`String (Provider.kind_name def.kind));
                    Jsonu.field "available" (`Bool (Config.available cfg def));
                    Jsonu.f_string "reason" (Config.unavailable_reason cfg def);
                    Jsonu.f_string "default_model" def.default_model;
@@ -983,7 +978,7 @@ let argv0_hint =
         | Some suffix -> Filename.chop_suffix name suffix
         | None -> name
       in
-      if Provider.model_tokens hint = [] then None else Some hint
+      if Model_catalog.model_tokens hint = [] then None else Some hint
 
 (* Consult the bounded run journals, not conversation contents. A stale socket
    must not hold up a prompt, and looking for hints must never start a daemon. *)
@@ -1010,8 +1005,10 @@ let hinted_selection ~env ~cwd ~cfg ~(opts : opts) hint =
   let named =
     List.find_map
       (fun (d : Config.provider_def) ->
-        if Provider.hint_score hint d.id = 3 || Provider.hint_score hint d.display_name = 3
-        then Some d.id else None)
+        if Model_catalog.hint_score hint d.id = 3
+           || Model_catalog.hint_score hint d.display_name = 3
+        then Some d.id
+        else None)
       defs
   in
   let provider = match opts.provider with Some _ as id -> id | None -> named in
@@ -1030,9 +1027,9 @@ let hinted_selection ~env ~cwd ~cfg ~(opts : opts) hint =
   let consider (rank, _ as best) (id, model) =
     if (provider <> None && provider <> Some id)
        || not (List.exists (fun (d : Config.provider_def) -> d.id = id) defs)
-       || not (Provider.chat_candidate model) then best
+       || not (Model_catalog.chat_candidate model) then best
     else
-      let score = Provider.hint_score hint model in
+      let score = Model_catalog.hint_score hint model in
       let score = if named = Some id then max 1 score else score in
       if score > rank then (score, Some (id, model)) else best
   in

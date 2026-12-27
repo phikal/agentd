@@ -2,7 +2,27 @@
 
 (* Anthropic Messages API adapter. *)
 
-type error_info = Wire.error_info
+let kind = Config.Anthropic
+let kind_name = "anthropic"
+
+let discovery_headers ~(cfg : Config.t) (def : Config.provider_def) =
+  (match Config.api_key cfg def with Some key -> [ ("x-api-key", key) ] | None -> [])
+  @ [ ("anthropic-version", "2023-06-01") ]
+
+let list_models ~env ~cfg ~def ~cancel =
+  Adapter.fetch_model_ids ~env ~cancel def
+    ~headers:(discovery_headers ~cfg def @ def.Config.headers)
+
+let family_score tokens =
+  if List.mem "sonnet" tokens then 3
+  else if List.mem "opus" tokens then 2
+  else if List.mem "haiku" tokens then 1
+  else 0
+
+let resolve_model ?hint ~preflight ~env ~cfg ~def ~cancel model =
+  Adapter.resolve_with_catalog ~list_models ~family_score ?hint ~preflight ~env ~cfg ~def ~cancel
+    model
+
 let error = Wire.error
 type attempt = Wire.attempt
 let is_retryable_status = Wire.is_retryable_status

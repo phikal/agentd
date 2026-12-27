@@ -2,6 +2,22 @@
 
 (* OpenAI Chat Completions adapter, shared by OpenAI and every OpenAI-compatible endpoint. *)
 
+let kind = Config.Openai
+let kind_name = "openai"
+
+let discovery_headers ~(cfg : Config.t) (def : Config.provider_def) =
+  Adapter.bearer_header ~cfg def
+
+let list_models ~env ~cfg ~def ~cancel =
+  Adapter.fetch_model_ids ~env ~cancel def
+    ~headers:(discovery_headers ~cfg def @ def.Config.headers)
+
+let family_score _tokens = 0
+
+let resolve_model ?hint ~preflight ~env ~cfg ~def ~cancel model =
+  Adapter.resolve_with_catalog ~list_models ~family_score ?hint ~preflight ~env ~cfg ~def ~cancel
+    model
+
 let substitute_session session_id s =
   Text.replace_all ~needle:"{session_id}" ~replacement:session_id s
 

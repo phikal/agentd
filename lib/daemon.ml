@@ -500,8 +500,7 @@ let handle_providers (st : state) conn ~id =
              [
                Jsonu.field "id" (`String def.id);
                Jsonu.field "display_name" (`String def.display_name);
-               Jsonu.field "kind"
-                 (`String (match def.kind with Config.Openai -> "openai" | Anthropic -> "anthropic" | Mock -> "mock"));
+               Jsonu.field "kind" (`String (Provider.kind_name def.kind));
                Jsonu.field "available" (`Bool (Config.available cfg def));
                Jsonu.f_string "reason" (Config.unavailable_reason cfg def);
                Jsonu.f_string "default_model" def.default_model;

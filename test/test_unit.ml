@@ -1565,7 +1565,11 @@ let test_provider_json () =
   check bool "anthropic tools" true (Jsonu.get_list "tools" anthropic_json <> None)
 
 let test_model_inference () =
-  let choose kind ids = Option.value (Provider.choose_model ~kind ids) ~default:"(none)" in
+  let family_score = Provider.family_score in
+  let choose kind ids =
+    Option.value (Model_catalog.choose_model ~family_score:(family_score kind) ids)
+      ~default:"(none)"
+  in
   let openai_catalog =
     [ "text-embedding-3-small"; "whisper-1"; "dall-e-3"; "gpt-4o-mini"; "gpt-4.1"; "o3" ]
   in
@@ -1586,7 +1590,8 @@ let test_model_inference () =
   check string "deepseek chat over reasoner" "deepseek-chat"
     (choose Config.Openai [ "deepseek-reasoner"; "deepseek-chat" ]);
   let hinted hint preferred =
-    Provider.select_catalog_model ~kind:Config.Openai ~hint ~requested:preferred
+    Model_catalog.select_catalog_model ~family_score:(family_score Config.Openai) ~hint
+      ~requested:preferred
       [ "gpt-9"; "deepseek/embed"; "deepseek/v4-flash"; "deepseek/v4-pro" ]
     |> Result.get_ok
   in
@@ -1601,11 +1606,13 @@ let test_model_inference () =
   check string "stale context falls back to listed chat models" "deepseek/v4-pro"
     (hinted "deepseek" (Some "deepseek/obsolete"));
   check bool "unlisted model" true
-    (Result.is_error (Provider.select_catalog_model ~kind:Config.Openai
-       ~requested:(Some "missing") openai_catalog));
+    (Result.is_error
+       (Model_catalog.select_catalog_model ~family_score:(family_score Config.Openai)
+          ~requested:(Some "missing") openai_catalog));
   check string "non-chat catalog" "(none)"
     (choose Config.Openai [ "only-embedding-1" ]);
-  check (option string) "empty catalog" None (Provider.choose_model ~kind:Config.Openai []);
+  check (option string) "empty catalog" None
+    (Model_catalog.choose_model ~family_score:(family_score Config.Openai) []);
   let def =
     {
       Config.id = "test";
@@ -1622,20 +1629,20 @@ let test_model_inference () =
       internal = false;
     }
   in
-  check string "models url trims slash" "https://api.example/v1/models" (Provider.models_url def);
+  check string "models url trims slash" "https://api.example/v1/models" (Adapter.models_url def);
   let cfg = { Config.env = [ ("AGENTD_TEST_API_KEY", "k") ] } in
-  let headers = Provider.discovery_headers ~cfg def in
+  let headers = Provider_anthropic.discovery_headers ~cfg def in
   check (option string) "anthropic discovery key header" (Some "k")
     (List.assoc_opt "x-api-key" headers);
   check bool "anthropic discovery version header" true
     (List.assoc_opt "anthropic-version" headers <> None);
   let openai_def = { def with kind = Config.Openai; base_url = "https://api.example/v1" } in
   check (option string) "openai discovery bearer header" (Some "Bearer k")
-    (List.assoc_opt "authorization" (Provider.discovery_headers ~cfg openai_def));
+    (List.assoc_opt "authorization" (Provider_openai.discovery_headers ~cfg openai_def));
   check bool "OpenRouter auto is a router alias" true
-    (Provider.openrouter_auto_alias ~provider:"openrouter" ~model:"openrouter/auto");
+    (Model_catalog.openrouter_auto_alias ~provider:"openrouter" ~model:"openrouter/auto");
   check bool "the alias is provider-specific" false
-    (Provider.openrouter_auto_alias ~provider:"other" ~model:"openrouter/auto");
+    (Model_catalog.openrouter_auto_alias ~provider:"other" ~model:"openrouter/auto");
   Eio_main.run @@ fun env ->
   let openrouter_def = { openai_def with Config.id = "openrouter"; base_url = "http://127.0.0.1:1/v1" } in
   check string "OpenRouter auto passes preflight without a catalog lookup" "openrouter/auto"
@@ -1644,7 +1651,7 @@ let test_model_inference () =
           ~cancel:(Cancel.create ()) (Some "openrouter/auto")));
   check bool "the alias is absent from an ordinary catalog" true
     (Result.is_error
-       (Provider.select_catalog_model ~kind:Config.Openai
+       (Model_catalog.select_catalog_model ~family_score:(family_score Config.Openai)
           ~requested:(Some "openrouter/auto") [ "test-model" ]))
 
 

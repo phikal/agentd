@@ -21,7 +21,21 @@
 
    Without a script, or in interactive mode, the mock streams [mock response]. *)
 
-type error_info = Wire.error_info
+let kind = Config.Mock
+let kind_name = "mock"
+
+let discovery_headers ~(cfg : Config.t) (def : Config.provider_def) =
+  Adapter.bearer_header ~cfg def
+
+(* The mock has no catalog: it lists its default model, and any requested model is served. *)
+let list_models ~env:_ ~cfg:_ ~def ~cancel:_ =
+  Ok [ Option.value def.Config.default_model ~default:"mock" ]
+
+let family_score _tokens = 0
+
+let resolve_model ?hint:_ ~preflight:_ ~env:_ ~cfg:_ ~def ~cancel:_ model =
+  Ok (Option.value (Adapter.requested_model def model) ~default:"mock")
+
 let error = Wire.error
 type attempt = Wire.attempt
 
