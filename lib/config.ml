@@ -97,10 +97,18 @@ let settings : setting list =
       description = "Shell for the bash tool (default: bash, else sh)" };
     { key = "sandbox"; env = "AGENTD_SANDBOX"; default = "auto"; value_kind = `String;
       description =
-        "Confine tool reads and writes to the session directory with bwrap (auto uses bwrap when \
-         available; on requires it; off disables)" };
+        "Confine tool reads and writes to the session directory with a sandbox mechanism (auto \
+         uses the first available; on requires one; off disables)" };
+    { key = "sandbox.mechanism"; env = "AGENTD_SANDBOX_MECHANISM"; default = "auto";
+      value_kind = `String;
+      description =
+        "Sandbox mechanism: bwrap (bubblewrap on Linux), seatbelt (sandbox-exec on macOS), or \
+         auto (the first available)" };
     { key = "sandbox.bwrap"; env = "AGENTD_SANDBOX_BWRAP"; default = ""; value_kind = `String;
       description = "Path to the bubblewrap binary (default: bwrap on PATH)" };
+    { key = "sandbox.seatbelt"; env = "AGENTD_SANDBOX_SEATBELT"; default = "";
+      value_kind = `String;
+      description = "Path to the macOS sandbox-exec binary (default: sandbox-exec on PATH)" };
     { key = "sandbox.writable"; env = "AGENTD_SANDBOX_WRITABLE"; default = "/tmp";
       value_kind = `String;
       description =

@@ -567,22 +567,33 @@ let test_sandbox () =
       let cwd = Filename.concat root "proj" in
       let outside = Filename.concat root "outside" in
       let bin = Filename.concat root "bin" in
-      List.iter (fun d -> Unix.mkdir d 0o755) [ cwd; outside; bin ];
+      let seatbelt_bin = Filename.concat root "seatbelt-bin" in
+      List.iter (fun d -> Unix.mkdir d 0o755) [ cwd; outside; bin; seatbelt_bin ];
       Fun.protect
         ~finally:(fun () -> rm_rf root)
         (fun () ->
           let fake_bwrap = Filename.concat bin "bwrap" in
           write_exec fake_bwrap "#!/bin/sh\nexec \"$@\"\n";
+          let fake_sandbox_exec = Filename.concat bin "sandbox-exec" in
+          write_exec fake_sandbox_exec "#!/bin/sh\nexec \"$@\"\n";
+          let only_sandbox_exec = Filename.concat seatbelt_bin "sandbox-exec" in
+          write_exec only_sandbox_exec "#!/bin/sh\nexec \"$@\"\n";
           let cfg_of value =
             let env = match value with Some v -> [ ("AGENTD_SANDBOX", v) ] | None -> [] in
             { Config.env }
           in
           let shell = "/bin/sh" in
           let argv = [ shell; "-c"; "echo hi" ] in
-          (* With bwrap on PATH the sandbox is enabled by default. *)
+          (* With bwrap on PATH the sandbox is enabled by default, and auto prefers it over
+             sandbox-exec when both are installed. *)
           with_env_var "PATH" bin (fun () ->
               let cfg = cfg_of None in
               check bool "auto enabled when bwrap found" true (Sandbox.enabled cfg);
+              (match Sandbox.resolve cfg with
+              | Some (mechanism, program) ->
+                  check string "auto chooses bwrap" "bwrap" (Sandbox.mechanism_name mechanism);
+                  check string "auto resolves bwrap" fake_bwrap program
+              | None -> fail "expected a resolved mechanism");
               (match Sandbox.command cfg ~cwd ~shell ~argv with
               | Ok (executable, args) ->
                   let joined = String.concat " " args in
@@ -606,23 +617,24 @@ let test_sandbox () =
                   check (list string) "off keeps argv" argv args
               | Error e -> fail ("unexpected off error: " ^ e));
               let on = cfg_of (Some "on") in
-              check bool "on requires bwrap" true (Sandbox.enabled on));
-          (* Without bwrap on PATH auto falls back and [on] reports an error. *)
+              check bool "on requires a mechanism" true (Sandbox.enabled on));
+          (* Without a mechanism on PATH auto falls back and [on] reports an error. *)
           with_env_var "PATH" outside (fun () ->
               let auto = cfg_of None in
-              check bool "auto disabled without bwrap" false (Sandbox.enabled auto);
+              check bool "auto disabled without a mechanism" false (Sandbox.enabled auto);
               (match Sandbox.command auto ~cwd ~shell ~argv with
               | Ok (executable, args) ->
                   check string "auto keeps shell" shell executable;
                   check (list string) "auto unwrapped" argv args
               | Error e -> fail ("unexpected auto error: " ^ e));
               let on = cfg_of (Some "on") in
-              check bool "on stays enabled without bwrap" true (Sandbox.enabled on);
+              check bool "on stays enabled without a mechanism" true (Sandbox.enabled on);
               (match Sandbox.command on ~cwd ~shell ~argv with
-              | Ok _ -> fail "expected missing bwrap error"
+              | Ok _ -> fail "expected missing sandbox error"
               | Error message ->
-                  check bool "explains missing bwrap" true
-                    (contains_substring ~sub:"bwrap" message)));
+                  check bool "explains missing mechanisms" true
+                    (contains_substring ~sub:"bwrap" message
+                    && contains_substring ~sub:"sandbox-exec" message)));
           (* An explicit sandbox.bwrap path is used without a PATH lookup. *)
           let explicit =
             {
@@ -701,6 +713,130 @@ let test_sandbox () =
               check bool "worktree common git directory writable" true
                 (contains_substring ~sub:("--bind " ^ Paths.canonical common) joined)
           | Error e -> fail ("unexpected worktree sandbox error: " ^ e));
+          (* The seatbelt mechanism wraps commands in sandbox-exec with an inline profile. It is
+             selected automatically when it is the only mechanism installed. *)
+          with_env_var "PATH" seatbelt_bin (fun () ->
+              let auto = cfg_of None in
+              check bool "auto enabled with sandbox-exec" true (Sandbox.enabled auto);
+              match Sandbox.resolve auto with
+              | Some (mechanism, program) ->
+                  check string "auto chooses seatbelt" "seatbelt" (Sandbox.mechanism_name mechanism);
+                  check string "auto resolves sandbox-exec" only_sandbox_exec program
+              | None -> fail "expected a resolved mechanism");
+          let seatbelt env =
+            {
+              Config.env =
+                ("AGENTD_SANDBOX", "on") :: ("AGENTD_SANDBOX_MECHANISM", "seatbelt") :: env;
+            }
+          in
+          with_env_var "PATH" bin (fun () ->
+              let cfg = seatbelt [] in
+              match Sandbox.command cfg ~cwd ~shell ~argv with
+              | Ok (executable, args) -> (
+                  check string "runs sandbox-exec" fake_sandbox_exec executable;
+                  match args with
+                  | _ :: "-p" :: profile :: rest ->
+                      check bool "command follows the profile" true
+                        (match rest with
+                        | s :: "-c" :: _ -> s = shell
+                        | _ -> false);
+                      check bool "profile denies file reads" true
+                        (contains_substring ~sub:"(deny file-read*)" profile);
+                      check bool "profile denies file writes" true
+                        (contains_substring ~sub:"(deny file-write*)" profile);
+                      check bool "profile allows metadata checks" true
+                        (contains_substring ~sub:"(allow file-read-metadata)" profile);
+                      check bool "system directories readable" true
+                        (contains_substring ~sub:"(subpath \"/usr\")" profile);
+                      check bool "cwd readable" true
+                        (contains_substring
+                           ~sub:("(allow file-read*\n  (subpath "
+                                 ^ Sandbox.sbpl_literal (Paths.canonical cwd))
+                           profile);
+                      check bool "cwd writable" true
+                        (contains_substring
+                           ~sub:("(allow file-write*\n  (subpath "
+                                 ^ Sandbox.sbpl_literal (Paths.canonical cwd))
+                           profile);
+                      check bool "device writes allowed" true
+                        (contains_substring ~sub:"(literal \"/dev/null\")" profile)
+                  | _ -> fail "expected sandbox-exec -p PROFILE COMMAND")
+              | Error e -> fail ("unexpected seatbelt sandbox error: " ^ e));
+          (* sandbox.seatbelt names the binary without a PATH lookup. *)
+          with_env_var "PATH" outside (fun () ->
+              let configured = seatbelt [ ("AGENTD_SANDBOX_SEATBELT", fake_sandbox_exec) ] in
+              check bool "explicit seatbelt path" true (Sandbox.enabled configured);
+              match Sandbox.command configured ~cwd ~shell ~argv with
+              | Ok (executable, _) ->
+                  check string "explicit seatbelt binary" fake_sandbox_exec executable
+              | Error e -> fail ("unexpected explicit seatbelt error: " ^ e));
+          (* Forcing a mechanism that is not installed reports an error. *)
+          let forced_bwrap =
+            {
+              Config.env =
+                [ ("AGENTD_SANDBOX", "on"); ("AGENTD_SANDBOX_MECHANISM", "bwrap") ];
+            }
+          in
+          with_env_var "PATH" seatbelt_bin (fun () ->
+              match Sandbox.command forced_bwrap ~cwd ~shell ~argv with
+              | Ok _ -> fail "expected missing bwrap error"
+              | Error message ->
+                  check bool "forced bwrap reports the missing binary" true
+                    (contains_substring ~sub:"bwrap was not found" message));
+          let forced_seatbelt =
+            {
+              Config.env =
+                [ ("AGENTD_SANDBOX", "on"); ("AGENTD_SANDBOX_MECHANISM", "seatbelt") ];
+            }
+          in
+          with_env_var "PATH" outside (fun () ->
+              match Sandbox.command forced_seatbelt ~cwd ~shell ~argv with
+              | Ok _ -> fail "expected missing sandbox-exec error"
+              | Error message ->
+                  check bool "forced seatbelt reports the missing binary" true
+                    (contains_substring ~sub:"sandbox-exec was not found" message));
+          (* The seatbelt profile keeps the configured writable, unveiled, worktree, and TMPDIR
+             directories accessible and escapes paths in its string literals. *)
+          let tmpdir = Filename.concat outside "tmpdir" in
+          let weird = Filename.concat outside "weird\"dir" in
+          Unix.mkdir tmpdir 0o755;
+          Unix.mkdir weird 0o755;
+          let full =
+            seatbelt
+              [
+                ("AGENTD_SANDBOX_WRITABLE", cache);
+                ("AGENTD_SANDBOX_UNVEIL", data ^ ":" ^ weird);
+              ]
+          in
+          with_env_var "TMPDIR" tmpdir (fun () ->
+              with_env_var "PATH" bin (fun () ->
+                  match Sandbox.command full ~cwd:wt ~shell ~argv with
+                  | Ok (_, args) -> (
+                      match args with
+                      | _ :: "-p" :: profile :: _ ->
+                          check bool "configured directory writable" true
+                            (contains_substring
+                               ~sub:("(subpath " ^ Sandbox.sbpl_literal (Paths.canonical cache) ^ ")")
+                               profile);
+                          check bool "unveiled directory readable" true
+                            (contains_substring
+                               ~sub:("(subpath " ^ Sandbox.sbpl_literal (Paths.canonical data) ^ ")")
+                               profile);
+                          check bool "quoted directory escaped" true
+                            (contains_substring
+                               ~sub:("(subpath "
+                                     ^ Sandbox.sbpl_literal (Paths.canonical weird) ^ ")")
+                               profile);
+                          check bool "TMPDIR writable under seatbelt" true
+                            (contains_substring
+                               ~sub:("(subpath " ^ Sandbox.sbpl_literal (Paths.canonical tmpdir) ^ ")")
+                               profile);
+                          check bool "worktree git directory writable under seatbelt" true
+                            (contains_substring
+                               ~sub:("(subpath " ^ Sandbox.sbpl_literal (Paths.canonical gitdir) ^ ")")
+                               profile)
+                      | _ -> fail "expected sandbox-exec -p PROFILE COMMAND")
+                  | Error e -> fail ("unexpected full seatbelt error: " ^ e)));
           (* Native file tools may only write inside the session directory. *)
           let on = cfg_of (Some "on") in
           check bool "inside cwd allowed" true

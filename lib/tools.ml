@@ -637,8 +637,8 @@ let bash_description ?(sandbox = false) ~tasks () =
     body
     ^ "\n- The filesystem sandbox keeps the session working directory, /tmp, and any directories \
        listed in `sandbox.writable` (plus the Git metadata of a linked worktree) writable; only \
-       system directories and any listed in `sandbox.unveil` are visible read-only, so commands \
-       that read or write elsewhere fail."
+       system directories and any listed in `sandbox.unveil` are readable, so commands that \
+       read or write elsewhere fail."
   else body
 
 let bash_params ~tasks =

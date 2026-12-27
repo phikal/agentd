@@ -19,6 +19,16 @@
 - Text and messages now say that a daemon "inhabits" a directory tree instead of "owning" it, so
   that "own" refers only to file-system ownership.
 
+- The filesystem sandbox now works on macOS as well as Linux. The new `sandbox.mechanism`
+  setting (`AGENTD_SANDBOX_MECHANISM`: `auto`, `bwrap`, or `seatbelt`) selects the mechanism,
+  with `auto` picking the first available: bubblewrap (`bwrap`) on Linux or Seatbelt
+  (`sandbox-exec`) on macOS. The seatbelt mechanism wraps `bash` commands and background tasks
+  in a Seatbelt profile that denies file reads and writes outside the same session, writable,
+  unveiled, and system directories, keeps `$TMPDIR` writable, and leaves the native `write` and
+  `edit` checks unchanged. `sandbox.seatbelt` (`AGENTD_SANDBOX_SEATBELT`) names an explicit
+  `sandbox-exec` binary, and the environment section from the prompt tells the model which
+  mechanism is active.
+
 - The bubblewrap sandbox now confines reads as well as writes: `bash` commands and background
   tasks see only the session working directory, the writable directories, a small default set of
   system directories (`/usr`, `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc`), the agentd runtime and

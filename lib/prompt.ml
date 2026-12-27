@@ -126,9 +126,12 @@ let environment_section ~cwd ~model ~shell ~cfg =
   line "Current time" (current_time ());
   (if Sandbox.enabled cfg then
      line "Filesystem sandbox"
-       (Printf.sprintf
-          "writes confined to %s; reads limited to it, system directories, and sandbox.unveil"
-          (Paths.display_path cwd)));
+       (Printf.sprintf "writes confined to %s%s; reads limited to it, system directories, and \
+                        sandbox.unveil"
+          (Paths.display_path cwd)
+          (match Sandbox.resolve cfg with
+          | Some (mechanism, _) -> " with " ^ Sandbox.mechanism_name mechanism
+          | None -> "")));
   (match model with Some m -> line "Model" m | None -> ());
   (match git_root cwd with
    | Some root ->
