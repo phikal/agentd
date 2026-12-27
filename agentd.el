@@ -792,18 +792,17 @@ KIND is `run' or `attach'.  Return the process."
 (defun agentd--queue-move (conversation id delta)
   "Move queue entry ID by DELTA positions in CONVERSATION."
   (let* ((pending (agentd--conversation-pending conversation))
-         (entry (assoc id pending))
-         (position (cl-position entry pending :test #'equal))
-         (rest (seq-remove (lambda (candidate) (eq candidate entry)) pending))
-         (new-position (+ position delta)))
+         (entry (assoc id pending)))
     (unless entry
       (error "No such queue entry: %s" id))
-    (when (and (>= new-position 0)
-               (<= new-position (length rest)))
-      (setf (agentd--conversation-pending conversation)
-            (append (seq-take rest new-position)
-                    (list entry)
-                    (nthcdr new-position rest))))))
+    (let* ((position (cl-position entry pending :test #'equal))
+           (rest (seq-remove (lambda (candidate) (eq candidate entry)) pending))
+           (new-position (+ position delta)))
+      (when (<= 0 new-position (length rest))
+        (setf (agentd--conversation-pending conversation)
+              (append (seq-take rest new-position)
+                      (list entry)
+                      (nthcdr new-position rest)))))))
 
 (defun agentd--queue-move-current (delta)
   "Move the queue entry at point by DELTA positions."
