@@ -30,7 +30,7 @@
 
 <p>
 A <code>bash</code> command that outlives its timeout is not killed. It detaches into a
-background task owned by the daemon, the tool returns immediately with the task id, and the
+background task kept by the daemon, the tool returns immediately with the task id, and the
 output is collected later with <code>wait</code>.
 </p>
 
@@ -78,7 +78,7 @@ The default timeout is <code>bash.timeout</code> (2 minutes); the model can pass
 <code>timeout_seconds</code> up to <code>bash.timeout_max</code> (30 minutes), or ask for
 <code>background</code> directly to start a task without waiting at all. Tasks are bound to the
 session that started them, and they keep running across client invocations because the daemon
-owns them, not the client. <code>wait</code> takes a timeout (<code>task.wait_timeout</code>,
+keeps them alive, not the client. <code>wait</code> takes a timeout (<code>task.wait_timeout</code>,
 10 minutes by default) and a <code>kill</code> flag to stop the task; the
 <code>[task]</code> report also names its exit status or signal. <code>no_tasks</code>
 (<code>AGENTD_NO_TASKS=1</code>) removes the whole mechanism, including the <code>wait</code>
@@ -88,7 +88,7 @@ tool.
 <p>
 The same model-facing tools are <code>read</code>, <code>edit</code>, <code>write</code>,
 <code>bash</code>, and <code>wait</code>. File tools resolve relative paths against the
-session directory and are forwarded to the daemon that owns the target path when it is not
+session directory and are forwarded to the daemon inhabiting the target path when it is not
 this one.
 </p>
 
