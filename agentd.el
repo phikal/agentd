@@ -258,9 +258,8 @@ contents are never changed: it is made read-only and marked with an overlay."
                 (modified (buffer-modified-p))
                 (overlay (make-overlay (point-min) (point-min))))
             (overlay-put overlay 'agentd-lock t)
-            (overlay-put overlay 'before-string
-                         (propertize "agentd: locked while the agent edits this file\n"
-                                     'face 'warning))
+            (overlay-put overlay 'help-echo "locked by agentd")
+            (overlay-put overlay 'face 'shadow)
             (setq buffer-read-only t
                   agentd--locked t)
             (push (list buffer read-only modified overlay)
