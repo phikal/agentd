@@ -1,0 +1,5 @@
+*.elc
+*~
+\#*\#
+/agentd-pkg.el
+/agentd-autoloads.el
