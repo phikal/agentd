@@ -71,10 +71,10 @@ Assume it is on PATH alongside `agentd-do-program'."
   "Temporarily make visited file buffers read-only while the agent edits them."
   :type 'boolean)
 
-(defcustom agentd-keymap-prefix "C-c C-a"
+(defcustom agentd-keymap-prefix (kbd "C-c C-a")
   "Prefix key for `agentd-command-map' in `agentd-mode'.
 The value is a key sequence string as accepted by `kbd'."
-  :type 'string)
+  :type 'key-sequence)
 
 (defconst agentd--prompt-history-limit 100
   "Maximum number of submitted prompts retained for completion.")
