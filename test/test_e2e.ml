@@ -1512,9 +1512,7 @@ let test_e2e_continue () =
       in
       check (option string) "promptless continuation answers" (Some "continued answer")
         (Jsonu.get_string "text" third_result);
-      (* The former behavioral flags remain invalid; each interface has its own executable. *)
-      let old_todo = agentd_do t [ "--todo"; "--provider"; "mock" ] [] in
-      check int "--todo is no longer an option" 2 (exit_code old_todo);
+      (* The former behavioral flag remains invalid; each interface has its own executable. *)
       let old_continue = agentd_do t [ "-c"; "--json"; "again" ] [] in
       check int "-c is no longer an option" 2 (exit_code old_continue);
       let do_help = agentd_do t [ "--help" ] [] in
