@@ -1155,27 +1155,22 @@ With a prefix argument, prompt for a project."
 
 ;;;; Keymap
 
-(defvar-keymap agentd-command-map
-  :doc "Commands available under the `agentd-mode' prefix."
-  "n" #'agentd-new
-  "d" #'agentd-do
-  "q" #'agentd-queue
-  "a" #'agentd-attach
-  "p" #'agentd-select-provider
-  "m" #'agentd-select-model
-  "e" #'agentd-select-effort
-  "i" #'agentd-interrupt
-  "s" #'agentd-shutdown)
-
 (defvar-keymap agentd-mode-map
   :doc "Keymap for `agentd-mode'."
-  "C-c C-a" agentd-command-map)
+  "C-c C-a C-n" #'agentd-new
+  "C-c C-a C-d" #'agentd-do
+  "C-c C-a C-q" #'agentd-queue
+  "C-c C-a C-a" #'agentd-attach
+  "C-c C-a C-p" #'agentd-select-provider
+  "C-c C-a C-m" #'agentd-select-model
+  "C-c C-a C-e" #'agentd-select-effort
+  "C-c C-a C-i" #'agentd-interrupt
+  "C-c C-a C-s" #'agentd-shutdown)
 
 ;;;###autoload
 (define-minor-mode agentd-mode
-  "Bind agentd commands globally under `C-c C-a'."
+  "Minor mode to bind agentd commands."
   :global t
-  :lighter nil
   :keymap agentd-mode-map)
 
 (provide 'agentd)
