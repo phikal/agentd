@@ -151,13 +151,39 @@ _agentd_shell_completion() { _agentd_client shell; }
 _agentd_daemon_completion()
 {
     local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
+    local provider options='-e -m -p --effort --help --model --provider --version'
     COMPREPLY=()
     case $previous in
+        -p|--provider) _agentd_providers "$current"; return ;;
+        -m|--model)
+            provider=$(_agentd_selected_provider)
+            _agentd_models "$provider" "$current"
+            return
+            ;;
+        -e|--effort) _agentd_words 'none minimal low medium high' "$current"; return ;;
         --help) _agentd_help_format "$current"; return ;;
     esac
     case $current in
+        --provider=*)
+            local id rest values=
+            while read -r id rest; do
+                [[ -n $id ]] && values+="$id"$'\n'
+            done < <(command agentctl providers 2>/dev/null)
+            _agentd_prefixed_words "$values" "$current" '--provider='
+            return
+            ;;
+        --model=*)
+            provider=$(_agentd_selected_provider)
+            local values=$'auto\n' id
+            while IFS= read -r id; do
+                [[ -n $id ]] && values+="$id"$'\n'
+            done < <(command agentctl models ${provider:+"$provider"} 2>/dev/null)
+            _agentd_prefixed_words "$values" "$current" '--model='
+            return
+            ;;
+        --effort=*) _agentd_prefixed_words 'none minimal low medium high' "$current" '--effort='; return ;;
         --help=*) _agentd_help_format "$current" ;;
-        -*) _agentd_words '--help --version' "$current" ;;
+        -*) _agentd_words "$options" "$current" ;;
         *) _agentd_directories "$current" ;;
     esac
 }

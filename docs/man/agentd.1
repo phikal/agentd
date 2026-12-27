@@ -6,6 +6,9 @@
 .Nd per-directory daemon for the agentd coding assistant
 .Sh SYNOPSIS
 .Nm
+.Op Fl p , Fl -provider Ar name
+.Op Fl m , Fl -model Ar id
+.Op Fl e , Fl -effort Ar level
 .Op Ar directory
 .Sh DESCRIPTION
 .Nm
@@ -27,6 +30,16 @@ newline-delimited JSON.
 .Pp
 A daemon normally starts automatically when a user interface runs in a
 directory no daemon inhabits.
+It can also be started by hand, optionally with a provider, model, and reasoning
+effort selection; those flags become the daemon's configuration for every run it
+serves and take precedence over
+.Ev AGENTD_PROVIDER ,
+.Ev AGENTD_MODEL ,
+.Ev AGENTD_EFFORT ,
+and the configuration script.
+Prompt clients consult the selection of the daemon that already inhabits their
+directory when their own environment leaves provider, model, or effort unset, so
+a manually started daemon can serve clients that were not given its selection.
 Directories that contain another daemon's root belong to that nested daemon; a
 daemon forwards requests and file-tool calls for a directory inhabited by a peer.
 Duplicate live daemons for the same root are refused, and stale registry entries
@@ -54,6 +67,30 @@ after removing its registry entry, and on its own once it has been idle for
 .Ev AGENTD_DAEMON_IDLE_TIMEOUT
 (default 30 minutes), so a daemon does not outlive the work it was started
 for.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl p , Fl -provider Ar name
+Select the provider for runs served by this daemon.
+.It Fl m , Fl -model Ar id
+Select the model for runs served by this daemon.
+An explicit request from a prompt client still overrides it.
+When set to
+.Cm auto ,
+a model is inferred from the provider's
+.Pa /models
+listing as usual.
+.It Fl e , Fl -effort Ar level
+Select the reasoning effort for runs served by this daemon.
+.It Fl -help
+Show command help.
+.It Fl -version
+Show the version.
+.El
+.Pp
+The selection flags apply to this daemon for its lifetime; restart it to change
+them, or set the selection in its environment or
+.Pa config.sh
+before starting it.
 .Sh CONFIGURATION
 Configuration is optional.
 Settings are
@@ -69,9 +106,12 @@ CLI and REPL selection flags override both.
 .Pp
 Provider, model, and effort selection resolves field by field, from highest
 first: the explicit request
-.Pq Fl -provider , Fl -model , Fl -effort ,
-the resumed session's recorded selection, then environment and script
-settings.
+.Pq Fl -provider , Fl -model , Fl -effort
+of a prompt client,
+the resumed session's recorded selection, then the daemon's configuration: the
+selection options given to
+.Nm ,
+then environment and script settings.
 .Pp
 Provider overlays use
 .Ev AGENTD_PROVIDERS_ Ns Ar ID Ns _ Ns Ar FIELD

@@ -5,6 +5,26 @@ open Cmdliner
 
 let () = Child.handle_helper_mode ()
 
+let provider_term =
+  let doc =
+    "Select the provider for runs this daemon serves, overriding AGENTD_PROVIDER and the \
+     configuration script."
+  in
+  Arg.(value & opt (some string) None & info [ "p"; "provider" ] ~docv:"NAME" ~doc)
+
+let model_term =
+  let doc =
+    "Select the model for runs this daemon serves, overriding AGENTD_MODEL. Use 'auto' to infer \
+     one from the provider's /models listing."
+  in
+  Arg.(value & opt (some string) None & info [ "m"; "model" ] ~docv:"ID" ~doc)
+
+let effort_term =
+  let doc =
+    "Select reasoning effort for runs this daemon serves, overriding AGENTD_EFFORT."
+  in
+  Arg.(value & opt (some string) None & info [ "e"; "effort" ] ~docv:"LEVEL" ~doc)
+
 let root_term =
   let doc =
     "Directory this daemon inhabits, including subdirectories without a daemon of their own. \
@@ -52,12 +72,13 @@ let daemonize () =
   with Unix.Unix_error (error, operation, path) ->
     fail error_fd (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
 
-let run root =
+let run provider model effort root =
   if Sys.getenv_opt "AGENTD_DAEMONIZE" = Some "1" then daemonize ();
   let root = if root = "" then Sys.getcwd () else root in
+  let selection = Selection.normalize { Selection.provider; model; effort } in
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
-  match Daemon.run ~env ~root with
+  match Daemon.run ~env ~root ~selection with
   | Ok () -> 0
   | Error message ->
       prerr_endline ("agentd: " ^ message);
@@ -66,6 +87,6 @@ let run root =
 let cmd =
   let doc = "line-oriented multi-agent coding assistant server" in
   let info = Cmd.info "agentd" ~version:Version.version ~doc in
-  Cmd.v info Term.(const run $ root_term)
+  Cmd.v info Term.(const run $ provider_term $ model_term $ effort_term $ root_term)
 
 let () = exit (Cmd.eval' cmd)

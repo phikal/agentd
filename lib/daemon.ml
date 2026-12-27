@@ -10,6 +10,7 @@ type state = {
   env : Eio_unix.Stdenv.base;
   sw : Switch.t;
   daemon : Registry.daemon;
+  selection : Selection.t;
   tasks : Task.registry;
   runs : Runs.registry;
   jobs : (string, unit -> Agent.result) Hashtbl.t;
@@ -42,8 +43,15 @@ let with_request_credentials ~cfg params =
       { Config.env = (name, key) :: cfg.Config.env }
   | _ -> cfg
 
-let config_of_params params =
-  with_request_credentials ~cfg:(Config.load ()) params
+(* A selection given to the daemon on startup overrides the provider, model, and effort in its
+   environment and configuration script for every request it serves. *)
+let cfg_with_selection selection : Config.t =
+  { Config.env = Selection.env_entries selection @ (Config.load ()).Config.env }
+
+let daemon_cfg st = cfg_with_selection st.selection
+
+let config_of_params st params =
+  with_request_credentials ~cfg:(daemon_cfg st) params
 
 let daemon_json (d : Registry.daemon) =
   Jsonu.obj
@@ -227,7 +235,7 @@ let follow_run conn ~id (run : Runs.run) ~after =
    worker fiber for that directory when none is running. Events are appended to the run
    journal; attached clients render them. *)
 let start_run (st : state) (run : Runs.run) ~cwd ~params =
-  let cfg = config_of_params params in
+  let cfg = config_of_params st params in
   let on_event event =
     (match event with
     | Agent.Started { session_id; provider; model; _ } ->
@@ -313,7 +321,7 @@ let handle_resolve (st : state) conn ~id ~params =
   | Some owner when owner.id <> st.daemon.id ->
       forward_request st conn ~id ~method_name:"resolve" ~params ~target_socket:owner.socket
   | _ ->
-      let cfg = config_of_params params in
+      let cfg = config_of_params st params in
       let requested = selection_of_params params in
       let resume_id = Jsonu.get_string "resume_id" params in
       let continue_session =
@@ -408,7 +416,7 @@ let handle_compact (st : state) conn ~id ~params =
   | Some owner when owner.id <> st.daemon.id ->
       forward_request st conn ~id ~method_name:"compact" ~params ~target_socket:owner.socket
   | _ -> (
-      let cfg = Config.load () in
+      let cfg = daemon_cfg st in
       let session_id =
         match Jsonu.get_string "session_id" params with
         | Some id -> id
@@ -431,7 +439,7 @@ let handle_compact (st : state) conn ~id ~params =
 let handle_tool (st : state) conn ~id ~params =
   match (Jsonu.get_string "tool" params, Jsonu.get_string "args" params) with
   | Some tool, Some args ->
-      let cfg = Config.load () in
+      let cfg = daemon_cfg st in
       let tool_ctx : Tools.ctx =
         {
           env = st.env;
@@ -484,7 +492,7 @@ let handle_status (st : state) conn ~id =
        ])
 
 let handle_providers (st : state) conn ~id =
-  let cfg = Config.load () in
+  let cfg = daemon_cfg st in
   let providers =
     Config.all_providers cfg
     |> List.map (fun (def : Config.provider_def) ->
@@ -572,7 +580,7 @@ let handle_task_kill (st : state) conn ~id ~params =
   | None -> Protocol.send conn (Protocol.error ~id ("no such task: " ^ target))
 
 let handle_config (st : state) conn ~id ~params =
-  let cfg = Config.load () in
+  let cfg = daemon_cfg st in
   match Jsonu.get_string "key" params with
   | Some key ->
       let value =
@@ -716,7 +724,7 @@ let handle_connection (st : state) flow =
       in
       loop ()))
 
-let run ~(env : Eio_unix.Stdenv.base) ~root =
+let run ~(env : Eio_unix.Stdenv.base) ~root ~selection =
   let exception Shutdown in
   let root = Paths.canonical root in
   if not (Sys.file_exists root && Sys.is_directory root) then
@@ -767,7 +775,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
             | Error message -> (Error message : (unit, string) result)
             | Ok (listener, daemon) ->
                 daemon_ref := Some daemon;
-                let cfg = Config.load () in
+                let cfg = cfg_with_selection selection in
                 let tasks =
                   Task.create_registry ~max_running:(max 1 (Config.int cfg "task.max_running"))
                 in
@@ -776,6 +784,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
                     env;
                     sw;
                     daemon;
+                    selection;
                     tasks;
                     runs = Runs.create_registry ~keep:16;
                     jobs = Hashtbl.create 8;

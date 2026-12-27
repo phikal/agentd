@@ -404,6 +404,14 @@ let test_selection () =
         roundtrip.Selection.provider;
       check (option string) "json roundtrip model" top.Selection.model roundtrip.Selection.model;
       check (option string) "json roundtrip effort" top.Selection.effort roundtrip.Selection.effort;
+      check (list (pair string string)) "selection env entries"
+        [ ("AGENTD_MODEL", "M"); ("AGENTD_EFFORT", "e") ]
+        (Selection.env_entries top);
+      let overridden = { Config.env = Selection.env_entries top @ cfg.Config.env } in
+      check (option string) "prepended env entries override the config script" (Some "M")
+        (Config.string_opt overridden "model");
+      check (option string) "unset selection fields keep the config script" (Some "cfgprov")
+        (Config.string_opt overridden "provider");
       (* Provider resolution: explicit id, default model, unknown id, missing credential. *)
       (match Selection.resolve_provider ~cfg (sel (Some "cfgprov") None None) with
       | Error e -> fail ("expected the custom provider to resolve: " ^ e)

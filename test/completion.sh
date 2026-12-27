@@ -45,6 +45,11 @@ check()
 }
 
 check --new _agentd_do_completion agentd-do --n
+check --provider _agentd_daemon_completion agentd --p
+check mock _agentd_daemon_completion agentd --provider m
+check --effort=medium _agentd_daemon_completion agentd --effort=m
+check mock-chat _agentd_daemon_completion agentd -p mock --model m
+check --model=mock-chat _agentd_daemon_completion agentd --provider=mock --model=m
 check --resume _agentd_shell_completion agentd-shell --r
 check status _agentctl_completion agentctl st
 check --verbose _agentctl_completion agentctl attach --v

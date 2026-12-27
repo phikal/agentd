@@ -31,6 +31,20 @@ let of_config cfg =
   let provider, model, effort = Config.resolved_selection cfg in
   normalize { provider; model; effort }
 
+(* Environment-style entries for the fields of [t] that are set. Callers layer them over a
+   [Config.t]: prepended entries override environment and script settings (daemon startup
+   flags), appended entries fill fields the configuration leaves unset (client defaults). *)
+let env_entries (selection : t) : (string * string) list =
+  List.filter_map
+    (fun (key, value) ->
+      match nonempty value with
+      | None -> None
+      | Some value -> (
+          match Config.env_binding key with
+          | name :: _ -> Some (name, value)
+          | [] -> None))
+    [ ("provider", selection.provider); ("model", selection.model); ("effort", selection.effort) ]
+
 let to_json t : Jsonu.t =
   Jsonu.obj
     [

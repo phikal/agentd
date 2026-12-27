@@ -1048,6 +1048,44 @@ let hinted_selection ~env ~cwd ~cfg ~(opts : opts) hint =
   in
   (provider, match opts.model with Some _ as model -> model | None -> preferred)
 
+(* A daemon started by hand can carry a selection (--provider, --model, --effort) that this
+   process's environment does not. Read it from the daemon that would serve [cwd] so the local
+   preflight and model choice agree with the daemon; never starts or replaces a daemon. *)
+let daemon_selection ~env ~cwd ~new_daemon =
+  let cwd = Paths.canonical cwd in
+  let daemon = if new_daemon then Registry.find_by_root cwd else Registry.owner_of cwd in
+  match daemon with
+  | None -> Selection.empty
+  | Some daemon -> (
+      match Client.call_daemon ~env ~timeout:0.5 daemon ~method_name:"config" with
+      | None -> Selection.empty
+      | Some result ->
+          let settings = Option.value (Jsonu.get_list "settings" result) ~default:[] in
+          let value key =
+            List.find_map
+              (fun entry ->
+                if Jsonu.get_string "key" entry = Some key then Jsonu.get_string "value" entry
+                else None)
+              settings
+          in
+          Selection.normalize
+            { provider = value "provider"; model = value "model"; effort = value "effort" })
+
+let with_daemon_selection ~env ~cwd ~new_daemon (cfg : Config.t) : Config.t =
+  let daemon = daemon_selection ~env ~cwd ~new_daemon in
+  let fill key field =
+    if Config.string_opt cfg key = None then field daemon else None
+  in
+  let fallback =
+    Selection.normalize
+      {
+        provider = fill "provider" (fun s -> s.Selection.provider);
+        model = fill "model" (fun s -> s.Selection.model);
+        effort = fill "effort" (fun s -> s.Selection.effort);
+      }
+  in
+  { Config.env = Selection.env_entries fallback @ cfg.Config.env }
+
 let selection_from_opts ~env ~cwd ~cfg ~(opts : opts) ~resuming =
   let hint = if resuming then None else argv0_hint in
   let provider, model =
@@ -1121,6 +1159,7 @@ let do_main ~continue opts rest =
   Eio_main.run @@ fun env ->
   let cfg = Config.load () in
   let cwd = Paths.canonical (Sys.getcwd ()) in
+  let cfg = with_daemon_selection ~env ~cwd ~new_daemon:opts.new_daemon cfg in
   let args_text = String.concat " " rest in
   let resume_opt = normalize_resume_id opts.resume in
   let resuming = resume_opt <> None || continue in
@@ -1216,6 +1255,7 @@ let shell_main opts =
   Eio_main.run @@ fun env ->
   let cfg = Config.load () in
   let cwd = Paths.canonical (Sys.getcwd ()) in
+  let cfg = with_daemon_selection ~env ~cwd ~new_daemon:opts.new_daemon cfg in
   let selection, model_hint =
     selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:(opts.resume <> None)
   in

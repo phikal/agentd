@@ -15,6 +15,7 @@ type integration = {
   runtime : string;
   script : string;
   agentctl : string;
+  agentd : string;
   agentd_do : string;
   agentd_shell : string;
 }
@@ -29,7 +30,7 @@ let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n")
   let script = Filename.concat root "script.txt" in
   List.iter (fun d -> Unix.mkdir d 0o755) [ proj; home; config; state; runtime ];
   write_file script script_text;
-  let agentctl, _agentd, agentd_do, agentd_shell = find_binaries () in
+  let agentctl, agentd, agentd_do, agentd_shell = find_binaries () in
   {
     root;
     proj;
@@ -39,6 +40,7 @@ let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n")
     runtime;
     script;
     agentctl;
+    agentd;
     agentd_do;
     agentd_shell;
   }
@@ -1010,6 +1012,62 @@ let wait_for_file path timeout =
     end
   in
   go ()
+
+(* A daemon started by hand can be given its provider, model, and effort on the command
+   line. The flags override the daemon's environment, and clients use them without setting the
+   corresponding environment variables while their own options still win. *)
+let test_e2e_daemon_selection_flags () =
+  with_integration
+    ~script_text:"text daemon flags\nend-turn\ntext client model\nend-turn\n" "daemon-flags"
+    (fun t ->
+      let started =
+        run_proc ~prog:t.agentd
+          ~args:
+            [
+              "--provider";
+              "mock";
+              "--model";
+              "flagmodel";
+              "--effort";
+              "high";
+              Paths.canonical t.proj;
+            ]
+          ~env:
+            (env_of t
+               [
+                 ("AGENTD_DAEMONIZE", "1");
+                 ("AGENTD_PROVIDER", "openai");
+                 ("AGENTD_MODEL", "envmodel");
+                 ("AGENTD_EFFORT", "low");
+               ])
+          ~cwd:t.proj ()
+      in
+      check int "daemon starts" 0 (exit_code started);
+      with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+          let socket = Registry.socket_for_root (Paths.canonical t.proj) in
+          check bool "daemon registers" true (wait_for_file socket 10.));
+      let session_field result key =
+        let session =
+          List.find
+            (fun j -> Jsonu.get_string "type" j = Some "session")
+            (json_lines result.stdout)
+        in
+        Jsonu.get_string key session
+      in
+      let first = agentd_do t [ "--json"; "hello" ] [] in
+      check int "first run exits 0" 0 (exit_code first);
+      check (option string) "daemon provider flag applies" (Some "mock")
+        (session_field first "provider");
+      check (option string) "daemon model flag applies" (Some "flagmodel")
+        (session_field first "model");
+      check (option string) "daemon effort flag applies" (Some "high")
+        (session_field first "effort");
+      let second = agentd_do t [ "--json"; "--model"; "clientmodel"; "override" ] [] in
+      check int "second run exits 0" 0 (exit_code second);
+      check (option string) "client model overrides the daemon flag" (Some "clientmodel")
+        (session_field second "model");
+      check (option string) "daemon provider flag still applies" (Some "mock")
+        (session_field second "provider"))
 
 (* A client must not fail with "unknown method" when the daemon inhabiting its directory predates
    binary: it stops that daemon and starts one of its own. *)
@@ -2077,6 +2135,7 @@ let tests =
     test_case "providers and models" `Quick test_e2e_providers_models;
     test_case "daemon idle timeout" `Quick test_e2e_daemon_idle_timeout;
     test_case "parent daemon" `Quick test_e2e_parent_daemon;
+    test_case "daemon selection flags" `Quick test_e2e_daemon_selection_flags;
     test_case "cross daemon" `Quick test_e2e_cross_daemon;
     test_case "stale daemon" `Quick test_e2e_stale_daemon;
     test_case "newer daemon" `Quick test_e2e_newer_daemon;

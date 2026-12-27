@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- `agentd` now accepts `-p`/`--provider`, `-m`/`--model`, and `-e`/`--effort` when started by
+  hand. The selection is that daemon's configuration for every run it serves, overriding its
+  environment and `config.sh`; prompt clients consult the daemon's selection when their own
+  environment leaves a field unset, while explicit client flags still take precedence. Bash
+  completion for `agentd` completes the new options and their provider, model, and effort
+  values.
+
 - Plain `agentctl list` and `agentctl status` output is terser: `list` prints each daemon's root
   and process id, and `status` prints its root, process id, protocol generation, version,
   children, and tasks, without the daemon id or socket. The re-attach hints shown with
