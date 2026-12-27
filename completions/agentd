@@ -101,7 +101,7 @@ _agentd_client()
             return
             ;;
         -r|--resume)
-            [[ $kind == todo ]] || _agentd_sessions "$current"
+            _agentd_sessions "$current"
             return
             ;;
         -e|--effort) _agentd_words 'none minimal low medium high' "$current"; return ;;
@@ -127,13 +127,11 @@ _agentd_client()
             return
             ;;
         --resume=*)
-            if [[ $kind != todo ]]; then
-                local values=$'latest\n' id rest
-                while read -r id rest; do
-                    [[ -n $id && $id != no ]] && values+="$id"$'\n'
-                done < <(command agentctl sessions 2>/dev/null)
-                _agentd_prefixed_words "$values" "$current" '--resume='
-            fi
+            local values=$'latest\n' id rest
+            while read -r id rest; do
+                [[ -n $id && $id != no ]] && values+="$id"$'\n'
+            done < <(command agentctl sessions 2>/dev/null)
+            _agentd_prefixed_words "$values" "$current" '--resume='
             return
             ;;
         --effort=*) _agentd_prefixed_words 'none minimal low medium high' "$current" '--effort='; return ;;
@@ -143,14 +141,12 @@ _agentd_client()
     case $kind in
         do) options='-e -h -m -p -r -v --effort --help --json --model --new --provider --resume --verbose --version' ;;
         shell) options='-e -h -m -p -r -v --effort --help --model --new --provider --resume --verbose --version' ;;
-        todo) options='-e -h -m -p -v --effort --help --json --model --new --provider --verbose --version' ;;
     esac
     [[ $current == -* ]] && _agentd_words "$options" "$current"
 }
 
 _agentd_do_completion() { _agentd_client 'do'; }
 _agentd_shell_completion() { _agentd_client shell; }
-_agentd_todo_completion() { _agentd_client todo; }
 
 _agentd_daemon_completion()
 {
@@ -225,5 +221,4 @@ _agentctl_completion()
 complete -F _agentd_daemon_completion agentd
 complete -F _agentd_do_completion agentd-do
 complete -F _agentd_shell_completion agentd-shell
-complete -F _agentd_todo_completion agentd-todo
 complete -F _agentctl_completion agentctl

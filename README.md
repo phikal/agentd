@@ -4,14 +4,14 @@ clients:
 - `agentd` owns a sub-tree of the file system and does the actual work on your
   system. If possible, it is isolated to only write files in the directory it
   manages.
-- `agentd-do` runs one prompt to completion, `agentd-shell` provides an
-  interactive line-oriented REPL, and `agentd-todo` works through TODO notes and
-  watches for more. These user interfaces communicate with the closest daemon.
+- `agentd-do` runs one prompt to completion and `agentd-shell` provides an
+  interactive line-oriented REPL. These user interfaces communicate with the
+  closest daemon.
 - `agentctl` administers daemons, recorded sessions, and runs: inspect status,
   attach to a run, or stop a daemon tree.
 
 See https://phikal.github.io/agentd/ or the man pages agentd-do(1),
-agentd-shell(1), agentd-todo(1), agentctl(1), and agentd(1) for more information.
+agentd-shell(1), agentctl(1), and agentd(1) for more information.
 
 Quick start
 ===========
@@ -22,7 +22,6 @@ Export the API key for your provider (for example `OPENAI_API_KEY` or
 ```sh
 agentd-do "fix the failing test"   # one prompt, then exit
 agentd-shell                       # interactive REPL; !cmd runs a shell command
-agentd-todo                        # work through TODO notes and watch for more
 ```
 
 The user interfaces start the daemon that owns the directory on demand.
@@ -43,7 +42,7 @@ Dependencies: [OCaml], [dune], and [opam]. Just type
 > if `make` cannot write to `/usr/local/bin`. You can overwrite this by
 > setting the `PREFIX` environment variable.
 
-Both `make install` and opam install Bash completion for all five executables
+Both `make install` and opam install Bash completion for all four executables
 under `share/bash-completion/completions/`. Restart Bash after installing to
 load it through your distribution's bash-completion package.
 

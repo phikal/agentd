@@ -14,7 +14,6 @@ let program_name =
   | "" -> "agentctl"
   | "agentd_do" -> "agentd-do"
   | "agentd_shell" -> "agentd-shell"
-  | "agentd_todo" -> "agentd-todo"
   | name -> name
 
 let error_prefix = program_name ^ ": "
@@ -364,16 +363,16 @@ let emit_event_record ~mode ~cwd event =
     true
   end
 
-let run_once ~on_interrupt ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opts ~selection
-    ~credentials ~prompt =
+let run_once ~continue ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials
+    ~prompt =
   let mode = output_mode opts in
   let run_id = Ids.uuid () in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id:!session ~continue ~credentials
   in
-  (* Plain output streams the same annotations as the REPL and 'todo', so tool calls and
-     background task reports are visible as they happen; structured record modes stream
-     records instead. *)
+  (* Plain output streams the same annotations as the REPL, so tool calls and background
+     task reports are visible as they happen; structured record modes stream records
+     instead. *)
   let render, flush_line =
     if mode = Plain then
       let render, flush_line = stream_renderer ~verbose:opts.verbose () in
@@ -396,7 +395,7 @@ let run_once ~on_interrupt ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opt
   in
   let result, was_interrupted =
     Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
-        Client.follow_run ~auto_spawn:(not todo) ~env ~cwd ~run_id ~on_event
+        Client.follow_run ~auto_spawn:true ~env ~cwd ~run_id ~on_event
           ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
@@ -407,13 +406,8 @@ let run_once ~on_interrupt ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opt
       1
   | Ok result ->
       session := Jsonu.get_string "session_id" result;
-      let outcome = Jsonu.get_string "outcome" result in
-      let code =
-        report_run_result ~mode ~verbose:opts.verbose
-          ~streamed:(mode = Plain) ~was_interrupted ~run_id result
-      in
-      if was_interrupted && outcome = Some "interrupted" then on_interrupt ();
-      code
+      report_run_result ~mode ~verbose:opts.verbose ~streamed:(mode = Plain) ~was_interrupted
+        ~run_id result
 
 (* ---- Attaching to a run in the daemon ---- *)
 
@@ -987,9 +981,9 @@ let models_command ~(opts : opts) rest =
 let argv0_hint =
   let name = String.lowercase_ascii program_name in
   match name with
-  | "agentd-do" | "agentd-shell" | "agentd-todo" -> None
+  | "agentd-do" | "agentd-shell" -> None
   | _ ->
-      let suffixes = [ "-do"; "-shell"; "-todo" ] in
+      let suffixes = [ "-do"; "-shell" ] in
       let hint =
         match List.find_opt (fun suffix -> String.ends_with ~suffix name) suffixes with
         | Some suffix -> Filename.chop_suffix name suffix
@@ -1126,9 +1120,9 @@ let resolved_resume_id ~cwd ~resume_id =
       | None -> Error "no session to resume for this directory; run 'agentctl sessions'")
   | other -> Ok other
 
-(* Run prompts in the daemon. [todo] processes TODO notes and waits for changes instead of
-   taking a prompt; [continue] is retained for the daemon protocol's session resolution. *)
-let do_main ~todo ~continue opts rest =
+(* Run prompts in the daemon. [continue] is retained for the daemon protocol's session
+   resolution. *)
+let do_main ~continue opts rest =
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
   let cfg = Config.load () in
@@ -1137,16 +1131,14 @@ let do_main ~todo ~continue opts rest =
   let resume_opt = normalize_resume_id opts.resume in
   let resuming = resume_opt <> None || continue in
   let stdin_text =
-    if todo then ""
-    else if Unix.isatty Unix.stdin then ""
-    else read_all_stdin ()
+    if Unix.isatty Unix.stdin then "" else read_all_stdin ()
   in
   let implicit_resume =
-    if not todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then
+    if String.trim args_text = "" && String.trim stdin_text = "" && not resuming then
       Option.map (fun (loaded : Session.loaded) -> loaded.header.id) (Session.newest ~cwd)
     else None
   in
-  if implicit_resume = None && not todo && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
+  if implicit_resume = None && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
     prerr_endline
       (Printf.sprintf
          "%sno prompt provided; try '%s \"your prompt\"', pipe text to %s, or run agentd-shell"
@@ -1200,63 +1192,29 @@ let do_main ~todo ~continue opts rest =
           | _ -> selection
         in
         let session = ref resume_id in
-        let run_prompt ?on_interrupt prompt =
+        let submit prompt =
           match
-            Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:(not todo) ~env ~cwd
+            Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd
               (fun conn daemon ->
-                run_once ~on_interrupt:(Option.value on_interrupt ~default:(fun () -> ()))
-                  ~continue ~todo ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials
-                  ~prompt)
+                run_once ~continue ~session ~env ~conn ~daemon ~cwd ~opts ~selection
+                  ~credentials ~prompt)
           with
           | Ok code -> code
           | Error e ->
               prerr_plain_line (error_prefix ^ e);
               1
         in
-        let submit prompt = run_prompt prompt in
-        let rec submit_todo prompt =
-          let interrupted = ref false in
-          let code =
-            run_prompt ~on_interrupt:(fun () -> interrupted := true) prompt
-          in
-          if not !interrupted then code
-          else begin
+        match (String.trim args_text, String.trim stdin_text) with
+        | "", "" when not resuming && implicit_resume = None ->
             prerr_endline
-              (error_prefix
-               ^ "interrupted; enter a correction, press Enter to retry the TODO prompt, or \
-                  Ctrl-C again to stop.");
-            prerr_string "> ";
-            flush stderr;
-            Sys.catch_break true;
-            let line =
-              Fun.protect ~finally:(fun () -> Sys.catch_break false) (fun () ->
-                  try Some (input_line stdin) with End_of_file | Sys.Break -> None)
-            in
-            match line with
-            | Some line when String.trim line <> "" -> submit_todo (String.trim line)
-            | Some _ -> submit_todo prompt
-            | None -> 130
-          end
-        in
-        if todo then
-          Todo.with_watcher ~env ~cwd (fun wait ->
-              Todo.run ~program_name
-                ~on_idle:(fun () ->
-                  prerr_plain_line
-                    (Printf.sprintf "%sno pending notes; watching %s" error_prefix cwd))
-                ~idle:wait ~cwd ~submit:submit_todo ())
-        else
-          match (String.trim args_text, String.trim stdin_text) with
-          | "", "" when not resuming && implicit_resume = None ->
-              prerr_endline
-                (Printf.sprintf
-                   "%sno prompt provided; try '%s \"your prompt\"', pipe text to %s, or run \
-                    agentd-shell"
-                   error_prefix program_name program_name);
-              2
-          | a, "" -> submit a
-          | "", s -> submit s
-          | a, s -> submit (a ^ "\n\n" ^ s)))
+              (Printf.sprintf
+                 "%sno prompt provided; try '%s \"your prompt\"', pipe text to %s, or run \
+                  agentd-shell"
+                 error_prefix program_name program_name);
+            2
+        | a, "" -> submit a
+        | "", s -> submit s
+        | a, s -> submit (a ^ "\n\n" ^ s)))
 
 (* Interactive line-oriented REPL. *)
 let shell_main opts =

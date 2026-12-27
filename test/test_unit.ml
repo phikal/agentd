@@ -1224,50 +1224,6 @@ let test_git_author_env () =
                 [ ("GIT_AUTHOR_NAME", "bot"); ("GIT_AUTHOR_EMAIL", "bot@example.com") ]
                 (Tools.git_author_env ~model:"deepseek-flash" cfg))))
 
-(* The default prompt tells the model to commit often and name both the model and the user,
-   and the Environment section carries the identities it needs to do so. *)
-let test_todo () =
-  let cwd = temp_dir "agentd-todo" in
-  Fun.protect ~finally:(fun () -> rm_rf cwd) (fun () ->
-      let write path = write_file (Filename.concat cwd path) in
-      write "todo.ml" "let todo = 1";
-      write "binary" "\000# TODO: binary";
-      write "source" "code // TODO: initial";
-      let calls = ref 0 in
-      let submit prompt =
-        incr calls;
-        match !calls with
-        | 1 ->
-            check bool "initial note" true (contains_substring ~sub:"source" prompt);
-            check bool "ignore binary" false (contains_substring ~sub:"binary" prompt);
-            check bool "ignore module name" false (contains_substring ~sub:"todo.ml" prompt);
-            write "source" "\ncode // TODO: initial";
-            write "TODO.md" "new work";
-            0
-        | 2 ->
-            check bool "new file" true (contains_substring ~sub:"TODO.md" prompt);
-            check bool "moved note" false (contains_substring ~sub:"source" prompt);
-            write "source" "\ncode // TODO: initial\ncode // TODO: initial";
-            0
-        | 3 ->
-            check bool "additional copy" true (contains_substring ~sub:"\"source\":3" prompt);
-            check bool "original not repeated" false (contains_substring ~sub:"\"source\":2" prompt);
-            0
-        | _ -> fail "repeated work"
-      in
-      let idle_calls = ref 0 in
-      let idle () =
-        incr idle_calls;
-        if !idle_calls = 1 then raise Sys.Break;
-        false
-      in
-      let idle_notices = ref 0 in
-      check int "idle interrupt finishes TODO mode" 0
-        (Todo.run ~on_idle:(fun () -> incr idle_notices) ~idle ~cwd ~submit ());
-      check int "three batches" 3 !calls;
-      check int "idle interrupt stops rescanning" 1 !idle_calls;
-      check int "the idle notice is announced once" 1 !idle_notices)
-
 let test_task_environment () =
   let cfg = { Config.env = [ ("AGENTD_PROVIDERS_CUSTOM_API_KEY_ENV", "CUSTOM_KEY") ] } in
   List.iter (fun name ->
@@ -1286,6 +1242,8 @@ let test_child_wrap () =
     [ self; Child.helper_argument; "/opt/tool"; "/opt/tool"; "--flag" ]
     argv
 
+(* The default prompt tells the model to commit often and name both the model and the user,
+   and the Environment section carries the identities it needs to do so. *)
 let test_prompt_commit_guidance () =
   with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
       let cwd = temp_dir "agentd-prompt-proj" in
@@ -1746,7 +1704,6 @@ let tests =
     test_case "record rendering" `Quick test_render;
     test_case "run journals" `Quick test_runs;
     test_case "git author env" `Quick test_git_author_env;
-    test_case "todo files" `Quick test_todo;
     test_case "task environment" `Quick test_task_environment;
     test_case "child helper" `Quick test_child_wrap;
     test_case "prompt commit guidance" `Quick test_prompt_commit_guidance;

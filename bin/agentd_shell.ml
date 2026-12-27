@@ -70,7 +70,7 @@ let cmd =
              by line when standard input is not a terminal. The session can be resumed with \
              --resume=ID or --resume=latest.";
           `S Manpage.s_see_also;
-          `P "agentd-do(1), agentd-todo(1), agentctl(1), agentd(1)";
+          `P "agentd-do(1), agentctl(1), agentd(1)";
         ]
   in
   let opts_term =

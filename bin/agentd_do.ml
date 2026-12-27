@@ -25,7 +25,7 @@ let cmd =
              Use --resume=latest to continue the newest session, and agentctl attach ID to \
              replay a run.";
           `S Manpage.s_see_also;
-          `P "agentd-shell(1), agentd-todo(1), agentctl(1), agentd(1)";
+          `P "agentd-shell(1), agentctl(1), agentd(1)";
         ]
   in
   let term =
@@ -33,7 +33,7 @@ let cmd =
       const
         (fun opts ->
           Client_options.protect (fun () ->
-              Client_ui.do_main ~todo:false ~continue:false opts opts.Client_ui.prompt_args))
+              Client_ui.do_main ~continue:false opts opts.Client_ui.prompt_args))
       $ Client_options.opts_term prompt_args_term)
   in
   Cmd.v info term

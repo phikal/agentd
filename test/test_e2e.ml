@@ -17,7 +17,6 @@ type integration = {
   agentctl : string;
   agentd_do : string;
   agentd_shell : string;
-  agentd_todo : string;
 }
 
 let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n") name =
@@ -30,7 +29,7 @@ let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n")
   let script = Filename.concat root "script.txt" in
   List.iter (fun d -> Unix.mkdir d 0o755) [ proj; home; config; state; runtime ];
   write_file script script_text;
-  let agentctl, _agentd, agentd_do, agentd_shell, agentd_todo = find_binaries () in
+  let agentctl, _agentd, agentd_do, agentd_shell = find_binaries () in
   {
     root;
     proj;
@@ -42,7 +41,6 @@ let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n")
     agentctl;
     agentd_do;
     agentd_shell;
-    agentd_todo;
   }
 
 let env_of t extra =
@@ -57,9 +55,6 @@ let agentd_do ?stdin_path ?closed_stdout t args extra =
 
 let agentd_shell ?stdin_path ?closed_stdout t args extra =
   run_proc ?stdin_path ?closed_stdout ~prog:t.agentd_shell ~args ~env:(env_of t extra) ~cwd:t.proj ()
-
-let agentd_todo ?stdin_path ?closed_stdout t args extra =
-  run_proc ?stdin_path ?closed_stdout ~prog:t.agentd_todo ~args ~env:(env_of t extra) ~cwd:t.proj ()
 
 let agent_continue ?stdin_path ?closed_stdout t args extra =
   agentd_do ?stdin_path ?closed_stdout t ("--resume=latest" :: args) extra
@@ -265,132 +260,6 @@ print("dropped-notice=%s" % ("dropped:" in text))
           in
           check int "three prompts resumed one session" 3 (count {|"kind":"user"|} 0 0))
   | _ -> ()
-
-let wait_for_todo_output path text timeout =
-  let deadline = Unix.gettimeofday () +. timeout in
-  let rec wait () =
-    let contents = Option.value (Paths.read_file_opt path) ~default:"" in
-    if contains_substring ~sub:text contents then true
-    else if Unix.gettimeofday () >= deadline then false
-    else begin
-      Unix.sleepf 0.05;
-      wait ()
-    end
-  in
-  wait ()
-
-let test_e2e_todo () =
-  let script =
-    {|text first
-end-turn
-text second
-end-turn
-text third
-end-turn
-|}
-  in
-  with_integration ~script_text:script "todo" (fun t ->
-      write_file (Filename.concat t.proj "todo") "first task";
-      let io_dir = temp_dir "agentd-todo-io" in
-      let out_path = Filename.concat io_dir "stdout" in
-      let err_path = Filename.concat io_dir "stderr" in
-      let pid =
-        spawn_proc ~prog:(alias t "mock-todo" t.agentd_todo) ~args:[]
-          ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
-      in
-      Fun.protect
-        ~finally:(fun () ->
-            (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
-            (try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ()))
-        (fun () ->
-            check bool "first run finishes" true (wait_for_todo_output out_path "first\n" 10.);
-            check bool "client stays alive while idle" true
-              (match Unix.waitpid [ Unix.WNOHANG ] pid with 0, _ -> true | _ -> false);
-            write_file (Filename.concat t.proj "later.ml") "(* TODO: follow up *)";
-            check bool "a later file change starts another run" true
-              (wait_for_todo_output out_path "second\n" 10.);
-            write_file (Filename.concat t.proj "todo") "another task";
-            check bool "a changed TODO file is processed" true
-              (wait_for_todo_output out_path "third\n" 10.);
-            Unix.sleepf 0.2;
-            Unix.kill pid Sys.sigint;
-            let result = read_proc_result io_dir pid 10. in
-            check int "idle Ctrl-C stops TODO mode" 0 (exit_code result);
-            check bool "unchanged notes are not retried" false
-              (contains_substring ~sub:"first\nfirst" result.stdout)))
-
-let test_e2e_todo_does_not_restart_daemon () =
-  let script = "text first\nend-turn\ntext second\nend-turn\n" in
-  with_integration ~script_text:script "todo-no-restart" (fun t ->
-      write_file (Filename.concat t.proj "todo") "first task";
-      let io_dir = temp_dir "agentd-todo-no-restart-io" in
-      let out_path = Filename.concat io_dir "stdout" in
-      let err_path = Filename.concat io_dir "stderr" in
-      let pid =
-        spawn_proc ~prog:t.agentd_todo ~args:[ "--provider"; "mock" ]
-          ~env:(env_of t [ ("AGENTD_DAEMON_IDLE_TIMEOUT", "300ms") ]) ~cwd:t.proj
-          ~out_path ~err_path ()
-      in
-      Fun.protect
-        ~finally:(fun () ->
-            (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
-            (try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ()))
-        (fun () ->
-            check bool "first run finishes" true (wait_for_todo_output out_path "first\n" 10.);
-            Unix.sleepf 1.0;
-            check string "the idle daemon exited" "no daemons running\n"
-              (agentctl t [ "list" ] []).stdout;
-            write_file (Filename.concat t.proj "later.ml") "(* TODO: follow up *)";
-            let result = read_proc_result io_dir pid 10. in
-            check int "TODO stops when its daemon is gone" 1 (exit_code result);
-            check bool "the missing daemon is reported" true
-              (contains_substring ~sub:"no agentd running" result.stderr);
-            check string "TODO does not start a replacement" "no daemons running\n"
-              (agentctl t [ "list" ] []).stdout))
-
-let test_e2e_todo_interrupt () =
-  let script =
-    "text partial work\ndelay 8000\nend-turn\n\
-     tool write {\"path\":\"corrected.txt\",\"content\":\"corrected\"}\nend-turn\n\
-     text corrected answer\nend-turn\n"
-  in
-  with_integration ~script_text:script "todo-interrupt" (fun t ->
-      write_file (Filename.concat t.proj "todo") "first task";
-      let correction = Filename.concat t.root "correction.txt" in
-      write_file correction "write corrected.txt instead\n";
-      let io_dir = temp_dir "agentd-todo-int-io" in
-      let out_path = Filename.concat io_dir "stdout" in
-      let err_path = Filename.concat io_dir "stderr" in
-      let pid =
-        spawn_proc ~prog:t.agentd_todo ~stdin_path:correction
-          ~args:[ "--provider"; "mock" ]
-          ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
-      in
-      Unix.sleepf 0.8;
-      Unix.kill pid Sys.sigint;
-      check bool "correction finishes" true
-        (wait_for_todo_output out_path "corrected answer\n" 10.);
-      Unix.sleepf 0.2;
-      Unix.kill pid Sys.sigint;
-      let result = read_proc_result io_dir pid 10. in
-      check int "correction finishes TODO mode" 0 (exit_code result);
-      check bool "interrupted output remains visible" true
-        (contains_substring ~sub:"partial work" result.stdout);
-      check bool "correction output remains visible" true
-        (contains_substring ~sub:"corrected answer" result.stdout);
-      check bool "asks for a correction" true
-        (contains_substring ~sub:"enter a correction" result.stderr);
-      check bool "writes the corrected file" true
-        (Sys.file_exists (Filename.concat t.proj "corrected.txt"));
-      with_env_var "XDG_STATE_HOME" t.state (fun () ->
-          let loaded = Option.get (Session.newest ~cwd:t.proj) in
-          let user_texts =
-            List.filter_map
-              (function Types.User { text; origin = None } -> Some text | _ -> None)
-              loaded.items
-          in
-          check bool "correction is saved in the same session" true
-            (List.exists (fun text -> text = "write corrected.txt instead") user_texts)))
 
 (* A tool command runs with the default SIGPIPE disposition, so a pipeline whose consumer exits
    early behaves as it does in a terminal: the producer dies quietly instead of reporting a
@@ -781,7 +650,7 @@ let test_e2e_sandbox () =
   match Paths.which "bwrap" with
   | None -> ()
   | Some _ ->
-      let agentctl_path, _, _, _, _ = find_binaries () in
+      let agentctl_path, _, _, _ = find_binaries () in
       (* The probe writes outside both the session directory and the writable /tmp, which the
          sandbox always keeps writable. *)
       let outside = "/agentd-sandbox-outside.txt" in
@@ -945,7 +814,7 @@ let test_e2e_cross_daemon () =
      end-turn\n\
      text parent ok\n\
      end-turn\n";
-  let agentctl, _, agentd_do, _, _ = find_binaries () in
+  let agentctl, _, agentd_do, _ = find_binaries () in
   let base_env extra =
     integration_env ~home ~config ~state ~runtime extra
   in
@@ -1648,10 +1517,6 @@ let test_e2e_continue () =
       check int "--todo is no longer an option" 2 (exit_code old_todo);
       let old_continue = agentd_do t [ "-c"; "--json"; "again" ] [] in
       check int "-c is no longer an option" 2 (exit_code old_continue);
-      let todo_help = agentd_todo t [ "--help" ] [] in
-      check int "agentd-todo help exits 0" 0 (exit_code todo_help);
-      check bool "agentd-todo help names the executable" true
-        (contains_substring ~sub:"agentd-todo - " todo_help.stdout);
       let do_help = agentd_do t [ "--help" ] [] in
       check int "agentd-do help exits 0" 0 (exit_code do_help);
       check bool "agentd-do help documents latest resume" true
@@ -2047,13 +1912,12 @@ let test_e2e_cli_usage () =
         [
           ("shell", "agentd-shell");
           ("do", "agentd-do");
-          ("todo", "agentd-todo");
           ("continue", "agentd-do --resume=latest");
         ])
 
 let test_e2e_unsafe_runtime_dir () =
   with_integration "unsafe-runtime" (fun t ->
-      let _, agentd, _, _, _ = find_binaries () in
+      let _, agentd, _, _ = find_binaries () in
       let runtime = Filename.concat t.runtime "agentd" in
       Unix.mkdir runtime 0o755;
       Unix.chmod runtime 0o755;
@@ -2175,9 +2039,6 @@ let test_e2e_daemon_idle_timeout () =
 
 let tests =
   [
-    test_case "todo rescans" `Quick test_e2e_todo;
-    test_case "todo does not restart daemon" `Quick test_e2e_todo_does_not_restart_daemon;
-    test_case "todo interrupt correction" `Slow test_e2e_todo_interrupt;
     test_case "model aliases" `Quick test_e2e_model_alias;
     test_case "one-shot output" `Quick test_e2e_oneshot;
     test_case "tui front end" `Quick test_e2e_tui_front_end;

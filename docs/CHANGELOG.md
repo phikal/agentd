@@ -2,7 +2,12 @@
 
 ## [Unreleased]
 
-- Bash completion is installed for all five executables. It completes command options,
+- `agentd-todo` left the core: the unattended TODO workflow is now the standalone
+  `agentd-todo` script on the `examples/todo` branch, built on `agentd-do --json`.
+  `agentd-do` and `agentd-shell` remain the prompt clients, and the `-todo`
+  symlink hint suffix is gone with it.
+
+- Bash completion is installed for all four executables. It completes command options,
   `agentctl` subcommands, directories, providers, models, sessions, and run IDs through both
   `make install` and opam.
 
@@ -28,8 +33,8 @@
 
 - Tool commands now run with the default SIGPIPE disposition, so a pipeline whose downstream
   consumer exits early (for example `yes | head -1`) ends quietly instead of reporting `Broken
-  pipe` or a traceback. This covers the `bash` tool and background tasks, the REPL `!` shell
-  escape, and the `agentd-todo` watcher.
+  pipe` or a traceback. This covers the `bash` tool and background tasks and the REPL `!` shell
+  escape.
 
 - A new `etc/emacs/agentd.el` client provides an outline transcript and an editable prompt queue
   per project, with provider, model, and effort selection and run attachment. `agentd-mode` is a
@@ -49,7 +54,7 @@
   results now include provider and model attribution, including `served_model` when it differs
   from the requested model; verbose one-shot output reports that served model on standard error.
 
-- Symlinks such as `deepseek-do`, `flash-shell`, and `sonnet-todo` hint at a provider
+- Symlinks such as `deepseek-do` and `flash-shell` hint at a provider
   or model for new sessions. The clients consider recent runs on live daemons,
   configured defaults, and partial matches in the selected provider's chat catalog.
 

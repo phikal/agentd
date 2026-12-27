@@ -10,10 +10,9 @@
 .Sh DESCRIPTION
 .Nm
 is the server behind
-.Xr agentd-do 1 ,
-.Xr agentd-shell 1 ,
+.Xr agentd-do 1
 and
-.Xr agentd-todo 1 ,
+.Xr agentd-shell 1 ,
 with
 .Xr agentctl 1
 provided for administration.
@@ -362,14 +361,11 @@ or model.
 For example, link
 .Pa deepseek-do
 to
-.Xr agentd-do 1 ,
+.Xr agentd-do 1
+or
 .Pa flash-shell
 to
-.Xr agentd-shell 1 ,
-or
-.Pa sonnet-todo
-to
-.Xr agentd-todo 1 .
+.Xr agentd-shell 1 .
 The clients strip the command suffix and compare the remaining name without
 regard to case against available provider names and model identifiers.
 A hint can match part of a model name, such as a family or variant.
@@ -484,10 +480,8 @@ percent of
 .Ev AGENTD_CONTEXT_LIMIT .
 The same records appear in the
 .Xr agentd-do 1
-and
-.Xr agentd-todo 1
 .Fl -json
-streams and in output replayed by
+stream and in output replayed by
 .Xr agentctl 1 .
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
@@ -573,7 +567,6 @@ domain sockets, is documented at the top of
 .Sh SEE ALSO
 .Xr agentd-do 1 ,
 .Xr agentd-shell 1 ,
-.Xr agentd-todo 1 ,
 .Xr agentctl 1 ,
 .Xr bwrap 1
 .Pp

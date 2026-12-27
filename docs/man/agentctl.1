@@ -53,15 +53,12 @@ daemon and its recorded state.
 It does not submit prompts.
 Use
 .Xr agentd-do 1
-for one-shot prompts,
+for one-shot prompts and
 .Xr agentd-shell 1
-for an interactive REPL, and
-.Xr agentd-todo 1
-for TODO processing.
+for an interactive REPL.
 The old
 .Cm agentctl do ,
 .Cm agentctl shell ,
-.Cm agentctl todo ,
 and
 .Cm agentctl continue
 spellings are rejected with the name of their replacement.
@@ -257,10 +254,9 @@ Print the version.
 .El
 .Sh RUNS AND RE-ATTACHMENT
 Prompts submitted through
-.Xr agentd-do 1 ,
-.Xr agentd-shell 1 ,
+.Xr agentd-do 1
 or
-.Xr agentd-todo 1
+.Xr agentd-shell 1
 become runs owned by the daemon.
 A run continues even if its client disconnects, and its events and final result
 are kept in a daemon-side journal.
@@ -330,5 +326,4 @@ agentctl models deepseek
 .Sh SEE ALSO
 .Xr agentd-do 1 ,
 .Xr agentd-shell 1 ,
-.Xr agentd-todo 1 ,
 .Xr agentd 1

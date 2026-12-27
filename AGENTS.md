@@ -13,15 +13,15 @@ make install PREFIX=~/.local             # dune install
 dune exec -- agentd-do --help             # run from the build tree
 ```
 
-The build-tree binaries are `_build/default/bin/agentd.exe`, `agentctl.exe`, `agentd_do.exe`,
-`agentd_shell.exe`, and `agentd_todo.exe`; the last three install as `agentd-do`, `agentd-shell`, and
-`agentd-todo`. The prompt clients start the sibling `agentd` automatically. OCaml 5 and the
+The build-tree binaries are `_build/default/bin/agentd.exe`, `agentctl.exe`, `agentd_do.exe`, and
+`agentd_shell.exe`; the last two install as `agentd-do` and `agentd-shell`. The prompt clients
+start the sibling `agentd` automatically. OCaml 5 and the
 libraries pinned in `agentd.opam` are the whole dependency set; do not add C code or a second
 language.
 
 ## Architecture
 
-`agentd` is a per-directory daemon; `agentd-do`, `agentd-shell`, and `agentd-todo` are the prompt
+`agentd` is a per-directory daemon; `agentd-do` and `agentd-shell` are the prompt
 clients, while `agentctl` administers daemons, sessions, and runs. A daemon owns
 one directory tree and every session, provider stream, tool execution, and background task for
 that tree. Clients talk to the closest owning daemon over a Unix socket using newline-delimited
