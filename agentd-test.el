@@ -57,17 +57,6 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
                                                #'ignore))))
       (should (string-match-p "agentctl list: no daemon" (error-message-string err))))))
 
-(ert-deftest agentd-recent-models-deduplicates-and-falls-back-to-provider ()
-  (cl-letf (((symbol-function 'agentd--agentctl)
-             (lambda (_arguments _directory function)
-               (dolist (record '(((model . "m1") (provider . "p1"))
-                                 ((provider . "p2"))
-                                 ((model . "m1") (provider . "p1"))
-                                 ((model . ""))))
-                 (funcall function record)))))
-    (should (equal '("m1" "p2")
-                   (agentd--recent-models temporary-file-directory)))))
-
 (ert-deftest agentd-record-renders-records-and-tracks-selection ()
   (agentd-test--with-conversation
     (agentd--record conversation '((type . "session") (id . "s1")
@@ -375,35 +364,6 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (should (equal "openai" (agentd--conversation-selected-provider conversation)))
     (should (null (agentd--conversation-selected-model conversation)))))
 
-(ert-deftest agentd-lighter-shows-owner-models-and-lock ()
-  (let* ((root (agentd--canonical temporary-file-directory))
-         (agentd-mode t)
-         (agentd--locked nil)
-         (agentd--daemons (let ((table (make-hash-table :test #'equal)))
-                            (puthash root '("model-a" "model-b" "model-c") table)
-                            table))
-         (buffer (generate-new-buffer " *agentd-test-lighter*")))
-    (unwind-protect
-        (with-current-buffer buffer
-          (setq default-directory root)
-          (should (equal " agentd:model-a,model-b+1" (agentd--lighter)))
-          (setq agentd--locked t)
-          (should (equal " agentd:model-a,model-b+1:locked" (agentd--lighter))))
-      (kill-buffer buffer)))
-  (let ((agentd-mode nil))
-    (should (null (agentd--lighter)))))
-
-(ert-deftest agentd-daemon-root-finds-owning-parent ()
-  (let* ((root (agentd--canonical temporary-file-directory))
-         (nested (expand-file-name "agentd-test-nested/" root))
-         (agentd--daemons (let ((table (make-hash-table :test #'equal)))
-                            (puthash root nil table)
-                            table)))
-    (make-directory nested t)
-    (unwind-protect
-        (should (equal root (agentd--daemon-root nested)))
-      (delete-directory nested t))))
-
 (ert-deftest agentd-do-resolves-a-project-root ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (nested (expand-file-name "agentd-test-nested/" root)))
@@ -411,10 +371,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (unwind-protect
         (progn
           (cl-letf (((symbol-function 'agentd--project-root)
-                     (lambda (&optional _directory) root))
-                    ((symbol-function 'agentd--daemon-root)
-                     (lambda (&optional _directory) nil))
-                    ((symbol-function 'agentd--refresh) #'ignore))
+                     (lambda (&optional _directory) root)))
             (should (equal root (agentd--default-root nested))))
           (cl-letf (((symbol-function 'agentd--read-project)
                      (lambda (&optional _directory) root)))

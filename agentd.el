@@ -28,16 +28,11 @@
 ;; `agentd-new' opens a conversation for the current project, `agentd-do'
 ;; submits or queues a prompt, `agentd-queue' edits pending prompts, and
 ;; `agentd-attach' opens a transcript attached to a daemon run.
-;; `agentd-mode' is a global minor mode whose mode-line lighter shows when
-;; a running daemon owns the current directory and which models it has
-;; recently run.  It also binds `agentd-command-map' under
-;; `agentd-keymap-prefix' (default `C-c C-a').
+;; `agentd-mode' binds the commands under `C-c C-a'.
 ;;
 ;; Without a prefix argument, `agentd-new', `agentd-do', and `agentd-queue'
-;; use the running daemon owning `default-directory', else the current
-;; project's root, else `default-directory'.  With a prefix argument,
-;; `agentd-do' prompts for the exact daemon, while the other commands prompt
-;; for a project.
+;; use the current project's root, else `default-directory'; with a prefix
+;; argument they prompt for a project.
 ;;
 ;; The client is local: it talks to daemons running on the same machine and
 ;; does not support Tramp directories.
@@ -71,26 +66,14 @@ Assume it is on PATH alongside `agentd-do-program'."
   "Temporarily make visited file buffers read-only while the agent edits them."
   :type 'boolean)
 
-(defcustom agentd-keymap-prefix (kbd "C-c C-a")
-  "Prefix key for `agentd-command-map' in `agentd-mode'.
-The value is a key sequence string as accepted by `kbd'."
-  :type 'key-sequence)
-
 (defconst agentd--prompt-history-limit 100
   "Maximum number of submitted prompts retained for completion.")
-
-(defvar agentd-mode)
 
 (defvar agentd--conversations (make-hash-table :test #'equal)
   "Map canonical project roots to their `agentd--conversation' structs.")
 
 (defvar agentd--attachments nil
   "List of conversations created by `agentd-attach' for daemon runs.")
-
-(defvar agentd--daemons (make-hash-table :test #'equal)
-  "Map canonical daemon roots to recently run model names.
-Each value is a list of model or provider strings, newest first.  The
-table is rebuilt by `agentd--refresh'.")
 
 (defvar agentd--history nil
   "Prompt history for `agentd-do', newest first.")
@@ -103,9 +86,6 @@ conversations that are not in `agentd--conversations'.")
 
 (defvar-local agentd--locked nil
   "Non-nil while this buffer is temporarily locked read-only by agentd.")
-
-(defvar agentd--bound-prefix nil
-  "Prefix key currently installed in `agentd-mode-map', or nil.")
 
 (cl-defstruct (agentd--conversation (:constructor agentd--make-conversation))
   "An agentd conversation rooted at ROOT.
@@ -188,45 +168,6 @@ diagnostics when it exits unsuccessfully."
       (when (buffer-live-p output) (kill-buffer output))
       (when (file-exists-p errors) (delete-file errors)))))
 
-(defun agentd--running-daemons ()
-  "Return the canonical roots of the running agentd daemons."
-  (let (roots)
-    (agentd--agentctl '("list") default-directory
-      (lambda (record)
-        (let ((root (alist-get 'root record)))
-          (when root (push (agentd--canonical root) roots)))))
-    (nreverse roots)))
-
-(defun agentd--recent-models (root)
-  "Return the models recently run by the agentd daemon rooted at ROOT."
-  (let (models)
-    (agentd--agentctl '("queue") root
-      (lambda (record)
-        (let ((name (or (alist-get 'model record)
-                        (alist-get 'provider record))))
-          (when (and name (not (string-empty-p name)))
-            (push name models)))))
-    (cl-remove-duplicates (nreverse models) :test #'equal :from-end t)))
-
-(defun agentd--refresh ()
-  "Refresh `agentd--daemons' from agentctl and redraw mode lines."
-  (clrhash agentd--daemons)
-  (dolist (root (ignore-errors (agentd--running-daemons)))
-    (puthash root (ignore-errors (agentd--recent-models root)) agentd--daemons))
-  (force-mode-line-update t))
-
-(defun agentd--daemon-root (&optional directory)
-  "Return the canonical root of the closest cached daemon owning DIRECTORY.
-Refresh `agentd--daemons' with `agentd--refresh' before relying on this."
-  (let* ((directory (agentd--canonical (or directory default-directory)))
-         (found (locate-dominating-file
-                 directory
-                 (lambda (dir)
-                   (not (eq 'missing
-                            (gethash (agentd--canonical dir)
-                                     agentd--daemons 'missing)))))))
-    (and found (agentd--canonical found))))
-
 (defun agentd--project-root (&optional directory)
   "Return the root of the project containing DIRECTORY, or nil."
   (let* ((directory (agentd--canonical (or directory default-directory)))
@@ -239,62 +180,20 @@ Refresh `agentd--daemons' with `agentd--refresh' before relying on this."
     (let ((project (ignore-errors (project-current nil directory))))
       (agentd--canonical (or (and project (project-root project)) directory)))))
 
-(defun agentd--read-daemon (&optional directory)
-  "Prompt for the agentd daemon directory to use.
-DIRECTORY is the default when no daemon choices are available."
-  (let* ((default (or directory (agentd--default-root)))
-         (roots (ignore-errors (agentd--running-daemons)))
-         (choices (mapcar #'abbreviate-file-name roots))
-         (abbrev (abbreviate-file-name default)))
-    (if choices
-        (agentd--canonical
-         (completing-read (format-prompt "Agentd daemon" abbrev)
-                          choices nil nil nil nil abbrev))
-      (read-directory-name "Agentd daemon: " default default t))))
-
-(defun agentd--default-root (&optional directory prefix prompt)
+(defun agentd--default-root (&optional directory prefix)
   "Return the directory for an agentd command in DIRECTORY.
-With PREFIX non-nil, call PROMPT (default `agentd--read-project') instead of
-resolving a daemon or project root.  Otherwise prefer the cached daemon
-owning DIRECTORY, then the current project's root, then DIRECTORY itself."
+With PREFIX non-nil, prompt for a project instead of resolving one.
+Otherwise prefer the current project's root, then DIRECTORY itself."
   (if prefix
-      (funcall (or prompt #'agentd--read-project) directory)
+      (agentd--read-project)
     (let ((directory (agentd--canonical (or directory default-directory))))
-      (ignore-errors (agentd--refresh))
-      (or (agentd--daemon-root directory)
-          (agentd--project-root directory)
+      (or (agentd--project-root directory)
           directory))))
 
-;;;; mode line and global command map
-
-(defun agentd--lighter ()
-  "Return the mode-line lighter for `agentd-mode'."
-  (when agentd-mode
-    (let* ((root (agentd--daemon-root))
-           (models (and root (gethash root agentd--daemons))))
-      (when (or root agentd--locked)
-        (let ((text (concat " agentd"
-                            (when models
-                              (format ":%s%s"
-                                      (mapconcat #'identity
-                                                 (seq-take models 2) ",")
-                                      (if (> (length models) 2)
-                                          (format "+%d" (- (length models) 2))
-                                        "")))
-                            (when agentd--locked ":locked"))))
-          (propertize text
-                      'help-echo
-                      (concat (if root
-                                  (format "agentd daemon %s" root)
-                                "agentd")
-                              (when models
-                                (concat "\nmodels: "
-                                        (string-join models ", "))))
-                      'face (and agentd--locked 'warning)))))))
+;;;; global command map
 
 (defvar-keymap agentd-command-map
-  :doc "Global agentd command map, bound under `agentd-keymap-prefix'."
-  :prefix 'agentd-command-map
+  :doc "Global agentd command map, bound under `C-c C-a'."
   "n" #'agentd-new
   "d" #'agentd-do
   "q" #'agentd-queue
@@ -303,32 +202,17 @@ owning DIRECTORY, then the current project's root, then DIRECTORY itself."
   "m" #'agentd-select-model
   "e" #'agentd-select-effort
   "i" #'agentd-interrupt
-  "r" #'agentd-refresh
   "s" #'agentd-shutdown)
 
 (defvar agentd-mode-map (make-sparse-keymap)
   "Keymap for `agentd-mode'.")
+(keymap-set agentd-mode-map "C-c C-a" 'agentd-command-map)
 
 ;;;###autoload
 (define-minor-mode agentd-mode
-  "Track agentd daemons for the directories Emacs visits.
-The mode line indicates the owning daemon and its recently run models, and
-`agentd-command-map' is bound under `agentd-keymap-prefix'.  No polling is
-performed; the cache is refreshed when the mode is enabled and after runs
-or commands complete."
+  "Bind agentd commands globally under `C-c C-a'."
   :global t
-  :keymap agentd-mode-map
-  :lighter (:eval (agentd--lighter))
-  (if agentd-mode
-      (progn
-        (unless (equal agentd--bound-prefix agentd-keymap-prefix)
-          (when agentd--bound-prefix
-            (define-key agentd-mode-map (kbd agentd--bound-prefix) nil))
-          (keymap-set agentd-mode-map (kbd agentd-keymap-prefix)
-                      'agentd-command-map)
-          (setq agentd--bound-prefix agentd-keymap-prefix))
-        (agentd--refresh))
-    (clrhash agentd--daemons)))
+  :keymap agentd-mode-map)
 
 ;;;; conversations and transcripts
 
@@ -642,8 +526,6 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
             (agentd--release-file-locks conversation)
             (agentd--update-mode-lines conversation)
             (message "agentd: %s" (string-trim event))
-            (when (default-value 'agentd-mode)
-              (agentd--refresh))
             (agentd--start-next conversation))
         (agentd--update-mode-lines conversation)
         (message "agentd attach: %s" (string-trim event))))))
@@ -1032,9 +914,8 @@ and reorder them with `agentd-queue-move-up' and `agentd-queue-move-down'.
 ;;;###autoload
 (defun agentd-new (&optional directory)
   "Open an agentd conversation for DIRECTORY.
-Interactively, use the running daemon owning `default-directory', else the
-current project's root, else `default-directory'.  With a prefix argument,
-prompt for a project."
+Interactively, use the current project's root, else `default-directory'.
+With a prefix argument, prompt for a project."
   (interactive
    (list (agentd--default-root nil current-prefix-arg)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
@@ -1046,15 +927,13 @@ prompt for a project."
 (defun agentd-do (prompt &optional directory)
   "Submit PROMPT to the agentd daemon for DIRECTORY, or queue it when busy.
 Interactively, submit the active region when nonempty, otherwise read PROMPT
-from the minibuffer.  Without a prefix argument use the running daemon owning
-`default-directory', else the current project's root, else
-`default-directory'.  With a prefix argument, prompt for the exact daemon."
+from the minibuffer.  Without a prefix argument use the current project's
+root, else `default-directory'.  With a prefix argument, prompt for a project."
   (interactive
    (let* ((region (and (use-region-p)
                        (buffer-substring-no-properties
                         (region-beginning) (region-end))))
-          (directory (agentd--default-root nil current-prefix-arg
-                                           #'agentd--read-daemon))
+          (directory (agentd--default-root nil current-prefix-arg))
           (prompt (if (and region
                            (not (string-empty-p (string-trim region))))
                       region
@@ -1070,9 +949,8 @@ from the minibuffer.  Without a prefix argument use the running daemon owning
 ;;;###autoload
 (defun agentd-queue (&optional directory)
   "Edit the pending prompt queue for DIRECTORY.
-Interactively, use the running daemon owning `default-directory', else the
-current project's root, else `default-directory'.  With a prefix argument,
-prompt for a project."
+Interactively, use the current project's root, else `default-directory'.
+With a prefix argument, prompt for a project."
   (interactive
    (list (agentd--default-root nil current-prefix-arg)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
@@ -1163,10 +1041,11 @@ prompt for a project."
 
 (defun agentd-attach (&optional directory)
   "Open a new transcript buffer attached to a daemon run.
-The run is selected from the daemon owning DIRECTORY (by default the current
-daemon or project root).  With a prefix argument, prompt for a daemon."
+The run is selected from the runs known to the daemon for DIRECTORY (by
+default the current project root).  With a prefix argument, prompt for a
+project."
   (interactive
-   (list (agentd--default-root nil current-prefix-arg #'agentd--read-daemon)))
+   (list (agentd--default-root nil current-prefix-arg)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
          (run-id (agentd--select-run root))
          (conversation (agentd--make-conversation :root root))
@@ -1202,11 +1081,6 @@ daemon or project root).  With a prefix argument, prompt for a daemon."
           (interrupt-process process)
           (message "agentd: interruption requested"))
       (user-error "No agentd prompt is running"))))
-
-(defun agentd-refresh ()
-  "Refresh daemon and run information used by `agentd-mode'."
-  (interactive)
-  (agentd--refresh))
 
 (defun agentd--shutdown-conversation (conversation)
   "Release locks and interrupt CONVERSATION's process."
