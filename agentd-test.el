@@ -382,6 +382,23 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
       (should-not (get-text-property agentd--prompt-marker 'face))
       (should-not (get-text-property agentd--prompt-marker 'read-only)))))
 
+(ert-deftest agentd-transcript-mode-ignores-text-mode-hooks ()
+  (let (ran)
+    (let ((text-mode-hook
+           (list (lambda ()
+                   (setq ran t)
+                   (auto-fill-mode 1)
+                   (font-lock-mode 1)))))
+      (agentd-test--with-conversation
+        (should-not ran)
+        (with-current-buffer transcript
+          (should-not (derived-mode-p 'text-mode))
+          (should-not auto-fill-function)
+          (should-not font-lock-mode)
+          (agentd--record conversation '((kind . "assistant") (text . "hi")))
+          (goto-char (point-min))
+          (should (eq 'agentd-assistant (get-text-property (point) 'face))))))))
+
 (ert-deftest agentd-transcript-send-focuses-prompt-from-log ()
   (agentd-test--with-conversation
     (agentd--record conversation '((kind . "user") (text . "hello")))

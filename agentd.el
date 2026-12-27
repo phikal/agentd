@@ -933,7 +933,7 @@ self-insert while a prompt is being composed."
   "p" '(menu-item "" outline-previous-visible-heading :filter agentd--prompt-filter)
   "u" '(menu-item "" outline-up-heading :filter agentd--prompt-filter))
 
-(define-derived-mode agentd-transcript-mode text-mode "Agentd"
+(define-derived-mode agentd-transcript-mode fundamental-mode "Agentd"
   "Editable transcript of an agentd conversation.
 The log can be edited in place, and the prompt composed after the read-only
 `agentd-prompt' indicator is submitted with \\[agentd-transcript-send].
@@ -941,6 +941,11 @@ Tool calls are highlighted and their tab-indented output can be folded with
 outline-minor-mode (\\[outline-cycle] on a tool call line).  Tool calls,
 bracketed notices, user prompts, and single-line status messages are
 outline headings; model prose and tool output are body.
+
+The mode deliberately does not derive from `text-mode' so that prose modes
+installed in `text-mode-hook' (for example `auto-fill-mode',
+`flyspell-mode', or font-locking modes) do not wrap the prompt or clear the
+faces applied to transcript lines.
 \\{agentd-transcript-mode-map}"
   :interactive nil
   (unless (and (markerp agentd--prompt-marker)
