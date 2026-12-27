@@ -27,6 +27,11 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (error "No queue entry containing %S" prompt))
   (beginning-of-line))
 
+(defun agentd-test--log-string ()
+  "Return the transcript log text, excluding the read-only input prompt."
+  (buffer-substring-no-properties
+   (point-min) (or (marker-position agentd--prompt-start-marker) (point-max))))
+
 (ert-deftest agentd-canonical-directory-has-trailing-slash ()
   (let ((root (agentd--canonical temporary-file-directory)))
     (should (string-suffix-p "/" root))
@@ -75,11 +80,11 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (should (equal "anthropic" (agentd--conversation-provider conversation)))
     (should (equal "claude" (agentd--conversation-model conversation)))
     (with-current-buffer transcript
-      (should (equal "" (buffer-string))))
+      (should (equal "" (agentd-test--log-string))))
     (agentd--record conversation '((type . "result") (outcome . "error")
                                    (error . "boom")))
     (with-current-buffer transcript
-      (should (equal "error: boom\n" (buffer-string))))))
+      (should (equal "error: boom\n" (agentd-test--log-string))))))
 
 (ert-deftest agentd-record-renders-items-like-agentd-shell ()
   (agentd-test--with-conversation
@@ -106,7 +111,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
                              "hi there\n"
                              "[bash] ls -la\n"
                              "\tfile.txt\n")
-                     (buffer-string)))
+                     (agentd-test--log-string)))
       (goto-char (point-min))
       (should (eq 'agentd-user (get-text-property (point) 'face)))
       (search-forward "hi there")
@@ -127,13 +132,13 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
             (process-put process 'agentd-buffer work)
             (agentd--process-filter process "{\"kind\":\"assistant\",\"te")
             (with-current-buffer transcript
-              (should (equal "" (buffer-string))))
+              (should (equal "" (agentd-test--log-string))))
             (agentd--process-filter process "xt\":\"hello\"}\n\n{\"kind\":\"assistant\"")
             (with-current-buffer transcript
-              (should (equal "hello\n" (buffer-string))))
+              (should (equal "hello\n" (agentd-test--log-string))))
             (agentd--process-filter process ",\"text\":\"again\"}\n")
             (with-current-buffer transcript
-              (should (equal "hello\nagain\n" (buffer-string)))))
+              (should (equal "hello\nagain\n" (agentd-test--log-string)))))
         (delete-process process)
         (when (buffer-live-p work) (kill-buffer work))))))
 
@@ -148,7 +153,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
             (agentd--process-filter process "{\"kind\":\"assistant\"")
             (agentd--flush-partial process)
             (with-current-buffer transcript
-              (should (string-match-p "^protocol error: " (buffer-string)))))
+              (should (string-match-p "^protocol error: " (agentd-test--log-string)))))
         (delete-process process)
         (when (buffer-live-p work) (kill-buffer work))))))
 
@@ -260,6 +265,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (agentd--record conversation '((kind . "tool_result") (call_id . "c1")
                                    (output . "a\n")))
     (with-current-buffer transcript
+      (goto-char (point-min))
       (should (eq (key-binding (kbd "n")) #'outline-next-visible-heading))
       (should (eq (key-binding (kbd "p")) #'outline-previous-visible-heading))
       (should (eq (key-binding (kbd "u")) #'outline-up-heading))
@@ -306,10 +312,38 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
       (insert "pending prompt"))
     (agentd--record conversation '((kind . "assistant") (text . "new log")))
     (with-current-buffer transcript
-      (should (equal "new log\npending prompt" (buffer-string)))
+      (should (equal "new log\n> pending prompt" (buffer-string)))
       (should (equal "pending prompt"
                      (buffer-substring-no-properties
                       agentd--prompt-marker (point-max)))))))
+
+(ert-deftest agentd-transcript-prompt-is-read-only-and-faced ()
+  (agentd-test--with-conversation
+    (agentd--record conversation '((kind . "assistant") (text . "hi")))
+    (with-current-buffer transcript
+      ;; The read-only "> " prompt sits between the two prompt markers and
+      ;; carries its own face and field so text typed after it is unadorned.
+      (should (equal "> " (buffer-substring-no-properties
+                           agentd--prompt-start-marker agentd--prompt-marker)))
+      (should (eq 'agentd-prompt
+                  (get-text-property agentd--prompt-start-marker 'face)))
+      (should (eq 'agentd-prompt
+                  (get-text-property agentd--prompt-start-marker 'field)))
+      (should (get-text-property agentd--prompt-start-marker 'read-only))
+      (should (get-text-property agentd--prompt-start-marker 'rear-nonsticky)))))
+
+(ert-deftest agentd-transcript-typed-prompt-inherits-no-face ()
+  (agentd-test--with-conversation
+    (agentd--record conversation '((kind . "assistant") (text . "hi")))
+    (with-current-buffer transcript
+      (goto-char (point-max))
+      (insert "typed")
+      ;; The prompt is read-only, but text typed after it is editable and
+      ;; does not inherit the prompt's face or the preceding log's face.
+      (should (equal "typed" (buffer-substring-no-properties
+                              agentd--prompt-marker (point-max))))
+      (should-not (get-text-property agentd--prompt-marker 'face))
+      (should-not (get-text-property agentd--prompt-marker 'read-only)))))
 
 (ert-deftest agentd-transcript-send-focuses-prompt-from-log ()
   (agentd-test--with-conversation
@@ -350,7 +384,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
         (should (not (process-live-p process)))
         (should (null (agentd--conversation-process conversation)))
         (with-current-buffer transcript
-          (should (equal "diag\n" (buffer-string))))))))
+          (should (equal "diag\n" (agentd-test--log-string))))))))
 
 (ert-deftest agentd-enqueue-assigns-increasing-ids ()
   (agentd-test--with-conversation

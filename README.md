@@ -57,9 +57,10 @@ changes once the run finishes.
 
 `agentd-new`, `agentd-do`, and `agentd-queue` use the current project's root, else
 `default-directory`; with a prefix argument they prompt for a project. A transcript buffer is
-editable: the log can be changed in place, and `RET` submits the prompt composed at the end of
-the buffer (`agentd-transcript-send`). `TAB` folds or unfolds the tool output
-beneath the call line using `outline-minor-mode`. Tool calls, bracketed notices, user prompts,
+editable: the log can be changed in place, and `RET` submits the prompt composed after the
+read-only `> ` input prompt at the end of the buffer (`agentd-transcript-send`). `TAB` folds
+or unfolds the tool output beneath the call line using `outline-minor-mode`. Tool calls,
+bracketed notices, user prompts,
 and single-line status messages are the outline headings, so model prose is never folded or
 treated as a heading. In a queue buffer, `q` returns to a transcript.
 
