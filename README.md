@@ -49,7 +49,6 @@ the run finishes.
 | `agentd-select-effort` | `e` | choose the reasoning effort for the next prompt |
 | `agentd-interrupt` | `i` | interrupt the running prompt |
 | `agentd-refresh` | `r` | refresh daemon and run information |
-| `agentd-fold-toggle` | `TAB` in transcript | fold or unfold tool output at point |
 | `agentd-shutdown` | `s` | interrupt client processes and restore locked buffers |
 | `agentd-queue-edit` | `e` / `RET` in queue | edit the queued prompt at point |
 | `agentd-queue-start` | `s` in queue | start the queued prompt at point now |
@@ -60,9 +59,9 @@ the run finishes.
 `agentd-new`, `agentd-do`, and `agentd-queue` use the running daemon owning
 `default-directory`, else the current project's root, else `default-directory`; with a prefix
 argument `agentd-do` prompts for the daemon and the others prompt for the project. In a
-transcript buffer, `RET` starts `agentd-do` and `TAB` folds or unfolds the tool output at
-point, either on the call line or inside the output. In a queue buffer, `q` returns to a
-transcript.
+transcript buffer, `RET` starts `agentd-do`; `TAB` folds or unfolds the tool output beneath
+the call line using `outline-minor-mode`, where every line not indented with a tab is a
+heading. In a queue buffer, `q` returns to a transcript.
 
 ## Queueing
 

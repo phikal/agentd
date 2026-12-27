@@ -47,6 +47,7 @@
 (require 'cl-lib)
 (require 'compat)
 (require 'json)
+(require 'outline)
 (require 'project)
 (require 'seq)
 (require 'subr-x)
@@ -394,9 +395,6 @@ or commands complete."
   "Face for status notices in agentd transcripts."
   :group 'agentd)
 
-(defvar-local agentd--transcript-calls nil
-  "Map tool call ids to markers at their summary lines in this transcript.")
-
 (defun agentd--one-line (text)
   "Return TEXT with its line breaks replaced by spaces."
   (replace-regexp-in-string "[\n\r]" " " text))
@@ -457,75 +455,6 @@ and the id of wait, falling back to the raw JSON text on one line."
                       ((or "read" "write" "edit") (gethash "path" arguments))
                       ("wait" (gethash "id" arguments))))))
     (agentd--one-line (if (stringp value) value arguments-json))))
-
-(defun agentd--insert-tool-call (conversation line call-id)
-  "Append tool call LINE to CONVERSATION and remember CALL-ID's position.
-The call line is remembered so its output can be linked to the foldable
-region when the tool result arrives."
-  (let ((bounds (agentd--insert conversation (concat line "\n")
-                                 'agentd-tool-call)))
-    (when (and bounds call-id (not (string-empty-p call-id)))
-      (with-current-buffer (agentd--conversation-buffer conversation)
-        (unless (hash-table-p agentd--transcript-calls)
-          (setq-local agentd--transcript-calls (make-hash-table :test #'equal)))
-        (puthash call-id (copy-marker (car bounds))
-                 agentd--transcript-calls)))
-    bounds))
-
-(defun agentd--insert-tool-output (conversation call-id output)
-  "Append tool OUTPUT for CALL-ID to CONVERSATION as foldable text.
-The output is tab-indented like agentd-shell and starts unfolded; the
-overlay covering it is linked from the call line when CALL-ID is known."
-  (let ((buffer (agentd--conversation-buffer conversation)))
-    (when (buffer-live-p buffer)
-      (let ((bounds (agentd--insert conversation
-                                    (concat (agentd--gutter-lines output) "\n")
-                                    'agentd-tool-output)))
-        (when bounds
-          (with-current-buffer buffer
-            (let ((overlay (make-overlay (car bounds) (cadr bounds))))
-              (overlay-put overlay 'agentd-fold t)
-              (overlay-put overlay 'help-echo "TAB folds or unfolds this output")
-              (when (and call-id (not (string-empty-p call-id))
-                         (hash-table-p agentd--transcript-calls))
-                (let ((marker (gethash call-id agentd--transcript-calls)))
-                  (when (and (markerp marker)
-                             (eq (marker-buffer marker) buffer))
-                    (let ((inhibit-read-only t))
-                      (save-excursion
-                        (goto-char marker)
-                        (add-text-properties
-                         (line-beginning-position) (line-end-position)
-                         (list 'agentd-fold overlay
-                               'help-echo "TAB folds or unfolds this output"))))))))))))))
-
-(defun agentd--fold-overlay-at-point ()
-  "Return the tool output fold overlay at point, or nil."
-  (or (cl-some (lambda (overlay)
-                 (and (overlay-get overlay 'agentd-fold) overlay))
-               (overlays-at (point)))
-      (get-text-property (point) 'agentd-fold)
-      (and (> (point) (point-min))
-           (get-text-property (1- (point)) 'agentd-fold))))
-
-(defun agentd-fold-toggle ()
-  "Fold or unfold the tool output at point."
-  (declare (modes agentd-transcript-mode))
-  (interactive)
-  (let ((overlay (agentd--fold-overlay-at-point)))
-    (unless (overlayp overlay)
-      (user-error "No tool output to fold here"))
-    (if (overlay-get overlay 'invisible)
-        (progn
-          (overlay-put overlay 'invisible nil)
-          (overlay-put overlay 'after-string nil))
-      (let* ((lines (count-lines (overlay-start overlay)
-                                 (overlay-end overlay)))
-             (label (if (= lines 1) "line" "lines")))
-        (overlay-put overlay 'invisible t)
-        (overlay-put overlay 'after-string
-                     (propertize (format "\t... %d %s folded\n" lines label)
-                                 'face 'agentd-tool-output))))))
 
 (defun agentd--record (conversation record)
   "Render one agentd JSON RECORD in CONVERSATION.
@@ -618,9 +547,8 @@ tool output is tab-indented and foldable."
                (arguments-json (or (alist-get 'arguments record) ""))
                (arguments (agentd--tool-arguments arguments-json))
                (detail (agentd--tool-detail name arguments arguments-json)))
-          (agentd--insert-tool-call conversation
-                                    (format "[%s] %s" name detail)
-                                    (alist-get 'call_id record))
+          (agentd--line conversation (format "[%s] %s" name detail)
+                         'agentd-tool-call)
           (when (and agentd-lock-file-buffers
                      (member name '("write" "edit"))
                      arguments)
@@ -630,9 +558,8 @@ tool output is tab-indented and foldable."
        ("tool_result"
         (let ((output (or (alist-get 'output record) "")))
           (unless (string-empty-p output)
-            (agentd--insert-tool-output conversation
-                                        (alist-get 'call_id record)
-                                        output))))
+            (agentd--line conversation (agentd--gutter-lines output)
+                           'agentd-tool-output))))
        (_ nil)))))
 
 ;;;; processes and JSONL streaming
@@ -1022,8 +949,7 @@ common choices and completion accepts any string."
 
 (defvar-keymap agentd-transcript-mode-map
   :doc "Keymap for `agentd-transcript-mode'."
-  "RET" #'agentd-do
-  "TAB" #'agentd-fold-toggle)
+  "RET" #'agentd-do)
 
 (defvar-keymap agentd-queue-mode-map
   :doc "Keymap for `agentd-queue-mode'."
@@ -1038,11 +964,16 @@ common choices and completion accepts any string."
 (define-derived-mode agentd-transcript-mode special-mode "Agentd"
   "Read-only plain transcript of an agentd conversation.
 The text looks like an agentd-shell session: tool calls are highlighted
-and their tab-indented output can be folded with \\[agentd-fold-toggle].
+and their tab-indented output can be folded with outline-minor-mode
+(\\[outline-cycle] on a tool call line).  Every line not indented with a
+tab starts an outline heading, so only the indented output is hidden.
 \\{agentd-transcript-mode-map}"
   :interactive nil
   (setq buffer-read-only t)
-  (setq-local agentd--transcript-calls (make-hash-table :test #'equal))
+  (setq-local outline-regexp "^[^\t]")
+  (setq-local outline-minor-mode-cycle t)
+  (setq-local outline-minor-mode-highlight nil)
+  (outline-minor-mode 1)
   (setq-local mode-line-process
               '(:eval (agentd--conversation-status
                        agentd--buffer-conversation))))
