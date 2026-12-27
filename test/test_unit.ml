@@ -1330,6 +1330,23 @@ let test_prompt_commit_guidance () =
                       check bool "co-author trailer names the user" true
                         (contains_substring
                            ~sub:"Co-authored-by: Repo User <repo@example.com>" prompt);
+                      (* Without user.name, the trailer uses the name Git itself would give
+                         the committer instead of repeating the email. *)
+                      write_file (Filename.concat cwd ".git/config")
+                        "[user]\n\temail = only@example.com\n";
+                      with_env_var "GIT_COMMITTER_NAME" "Account Name" (fun () ->
+                          let prompt =
+                            Option.value
+                              (Prompt.build ~cfg ~cwd ~model:"deepseek-flash" ())
+                              ~default:""
+                          in
+                          check bool "co-author trailer keeps the Git committer name" true
+                            (contains_substring
+                               ~sub:"Co-authored-by: Account Name <only@example.com>" prompt);
+                          check bool "co-author trailer doesn't repeat the email" false
+                            (contains_substring
+                               ~sub:"Co-authored-by: only@example.com <only@example.com>"
+                               prompt));
                       (* The Environment section stamps the local time as HH:MM. *)
                       let tm = Unix.localtime (Unix.time ()) in
                       let hhmm = Printf.sprintf "%02d:%02d" tm.Unix.tm_hour tm.Unix.tm_min in

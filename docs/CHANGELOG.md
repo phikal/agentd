@@ -299,7 +299,9 @@
 
 - The agent now commits aggressively by default: the system prompt asks for many small, focused
   commits with good messages, each authored by the model and crediting the user as
-  `Co-authored-by:` from Git configuration. The Environment section names both identities.
+  `Co-authored-by:` from Git configuration. The Environment section names both identities; the
+  trailer resolves the committer identity through Git, so when `user.name` is unset it uses the
+  name Git would give the committer instead of repeating the email.
 
 - The `--bare`, `--preset`, `--raw`, `--no-session`, and `--review` flags are gone, along with
   presets (`AGENTD_PRESET`, `AGENTD_PRESETS_<NAME>_<FIELD>`), the `no_session` setting, and the

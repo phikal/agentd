@@ -88,35 +88,26 @@ let append_section buf heading body =
 
 (* The user's own Git identity from Git configuration, shown to the model so commits the agent
    makes credit the user as co-author. [git -C] reads the repository's configuration first and
-   the user's global configuration after it, which works outside a repository too. *)
+   the user's global configuration after it, which works outside a repository too. Git itself
+   resolves the identity, so when [user.name] is unset the trailer uses the name Git would give
+   the committer (from the account database, for example) rather than repeating the email. *)
 let git_user_identity ~cwd =
   try
     let ic =
-      Unix.open_process_args_in "git"
-        [| "git"; "-C"; cwd; "config"; "--get-regexp"; "^user\\.(name|email)$" |]
+      Unix.open_process_args_in "git" [| "git"; "-C"; cwd; "var"; "GIT_COMMITTER_IDENT" |]
     in
-    let name = ref None in
-    let email = ref None in
-    (try
-       while true do
-         let line = input_line ic in
-         match String.index_opt line ' ' with
-         | None -> ()
-         | Some i ->
-             let key = String.sub line 0 i in
-             let value = String.trim (String.sub line (i + 1) (String.length line - i - 1)) in
-             if value <> "" then
-               match key with
-               | "user.name" -> name := Some value
-               | "user.email" -> email := Some value
-               | _ -> ()
-       done
-     with End_of_file -> ());
-    ignore (Unix.close_process_in ic);
-    match (!name, !email) with
-    | Some n, Some e -> Some (Printf.sprintf "%s <%s>" n e)
-    | None, Some e -> Some (Printf.sprintf "%s <%s>" e e)
-    | _, None -> None
+    let line = try input_line ic with End_of_file -> "" in
+    let exited =
+      match Unix.close_process_in ic with Unix.WEXITED 0 -> true | _ -> false
+    in
+    let line = String.trim line in
+    match (exited, String.index_opt line '<', String.index_opt line '>') with
+    | true, Some open_i, Some close_i when close_i > open_i ->
+        let name = String.trim (String.sub line 0 open_i) in
+        let email = String.trim (String.sub line (open_i + 1) (close_i - open_i - 1)) in
+        if name = "" || email = "" then None
+        else Some (Printf.sprintf "%s <%s>" name email)
+    | _ -> None
   with _ -> None
 
 (* The local wall-clock time as HH:MM, so the model knows the time of day when it runs commands
