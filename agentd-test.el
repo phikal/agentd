@@ -51,7 +51,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
 (ert-deftest agentd-agentctl-signals-on-failure ()
   (cl-letf (((symbol-function 'process-file)
              (lambda (_program _infile destination _display &rest _arguments)
-               (with-temp-file (nth 1 destination) (insert "no daemon\n"))
+               (with-current-buffer (nth 1 destination) (insert "no daemon\n"))
                1)))
     (let ((err (should-error (agentd--agentctl '("list") temporary-file-directory
                                                #'ignore))))
