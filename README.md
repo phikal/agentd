@@ -51,4 +51,6 @@ The prose pages are hand-written HTML5 with no build step. Every page loads `www
 use `style.css` at the site root and `../style.css` in `www/examples/` and generated `www/man/`.
 Add prose to the manual pages in `docs/man/` rather than duplicating their content in `www/`; the pages
 under `www/examples/` are illustrative sessions (produce new ones with the mock provider so they
-stay reproducible).
+stay reproducible). Less important detail on the example pages -- such as end-to-end test
+output -- is collapsed into `<details>` with a `<summary>`; configuration examples show
+commented lines in `<pre>` blocks, as a commented `config.sh` would explain itself.

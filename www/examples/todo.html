@@ -108,7 +108,8 @@ Run it in the directory the agent should work on. <code>-p</code>/<code>--provid
 <code>-m</code>/<code>--model</code>, <code>-e</code>/<code>--effort</code>,
 <code>--new</code>, and <code>-v</code>/<code>--verbose</code> are passed to
 <code>agentd-do</code>; provider selection, credentials, <code>AGENTD_MOCK_SCRIPT</code>, and
-<code>config.sh</code> are read by <code>agentd-do</code> as usual.
+<code>config.sh</code> are read by <code>agentd-do</code> as usual; see
+<a href="index.html#configuring-agentd">Configuring agentd</a>.
 <code>AGENTD_TODO_AGENTD_DO</code> overrides the prompt executable (default
 <code>agentd-do</code> on <code>PATH</code>) and <code>AGENTD_TODO_AGENTCTL</code> the
 administration executable used to check for the daemon. The script and its full description are
@@ -146,9 +147,11 @@ without confirmation. The daemon's usual sandbox and turn-bound settings still a
 <code>python3 etc/todo/test_todo.py</code> drives the real <code>agentd-do</code> and
 <code>agentctl</code> with the scripted mock provider and checks that the script rescans after
 file changes, keeps one session, reports a vanished daemon without starting a replacement, and
-takes a correction on an interrupted run. It prints:
+takes a correction on an interrupted run. It prints one <code>ok:</code> line per check:
 </p>
 
+<details>
+<summary>End-to-end test output</summary>
 <pre>
 ok: the first batch answers
 ok: the script stays alive while idle
@@ -176,6 +179,7 @@ ok: the record stream starts with a session record
 ok: the prompt names the scanned locations
 all todo example checks passed
 </pre>
+</details>
 
 </main>
 

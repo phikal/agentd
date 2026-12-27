@@ -57,6 +57,39 @@ offline. Paths and session ids are shortened for reading.
     <code>agentd-do --json</code>, and watches for more.</li>
 </ul>
 
+<h2 id="configuring-agentd">Configuring agentd</h2>
+
+<p>
+All the examples use the same configuration as the core clients. Settings are
+<code>AGENTD_</code>-prefixed environment variables, optionally set in
+<code>~/.config/agentd/config.sh</code> (or <code>$XDG_CONFIG_HOME/agentd/config.sh</code>):
+a shell snippet sourced on each run. An explicit environment variable overrides the
+script, and the client options <code>--provider</code>, <code>--model</code>, and
+<code>--effort</code> override both. The script below is a commented starting point; every
+setting has a default, so uncomment only what you need:
+</p>
+
+<pre>
+# ~/.config/agentd/config.sh -- defaults for agentd-do, agentd-shell, and the examples
+# chmod 600 this file if you put credentials below
+# export AGENTD_PROVIDER=openai        # openai, anthropic, openrouter, deepseek, ollama, ...
+# export AGENTD_MODEL=auto             # or a model id; "auto" picks one from /models
+# export OPENAI_API_KEY=sk-...         # or ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ...
+# export AGENTD_MAX_TURNS=20           # cap round-trips for unattended runs
+# export AGENTD_SANDBOX=auto           # confine tool reads and writes with bwrap(1)
+# export AGENTD_SANDBOX_UNVEIL="$HOME/shared"   # extra read-only directories
+# export AGENTD_SANDBOX_WRITABLE="$HOME/cache"  # extra writable directories
+</pre>
+
+<p>
+The front ends add their own prefix (<code>AGENTD_IRC_</code>,
+<code>AGENTD_TODO_</code>, <code>AGENTD_WEB_</code>) for settings that are theirs
+alone. Provider credentials can come from the environment or the script, but are never
+written to sessions, run journals, or provider traces. See the
+<a href="../man/agentd.1.html">agentd(1)</a> manual page for the full configuration,
+provider overlay, and environment tables.
+</p>
+
 </main>
 
 </body>

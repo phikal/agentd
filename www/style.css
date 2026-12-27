@@ -15,3 +15,9 @@ dt, kbd {
 p, li, dd, details {
     text-align: justify; hyphens: auto; text-wrap: pretty;
 }
+summary {
+    cursor: pointer;
+}
+details pre {
+    margin-left: 1ch;
+}

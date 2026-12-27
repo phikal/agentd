@@ -94,7 +94,8 @@ the rest have defaults. Provider credentials are read from the poller's environm
 to the daemon over the local RPC, so export them where the poller runs. The script is Python 3
 with the standard library only
 (<code>imaplib</code>, <code>smtplib</code>, <code>email</code>); agentd itself and its dependencies are
-unchanged.
+unchanged. See <a href="index.html#configuring-agentd">Configuring agentd</a> for the
+settings and <code>config.sh</code> shared by every example.
 </p>
 
 <h2>A dry run against a fake mail server</h2>
@@ -153,9 +154,12 @@ the earlier exchange, and the reply extends the <code>References</code> chain.</
 <p>
 <code>python3 etc/mail/test_mail.py</code> runs the poller against a fake IMAP and SMTP server
 with the real <code>agentd-do</code> and the scripted mock provider, and checks threading,
-session reuse, the filters, and <code>--dry-run</code>. It prints:
+session reuse, the filters, and <code>--dry-run</code>. It prints one <code>ok:</code> line
+per check:
 </p>
 
+<details>
+<summary>End-to-end test output</summary>
 <pre>
 ok: one reply sent for the first message
 ok: reply is from the agent address
@@ -184,6 +188,7 @@ ok: dry run does not record the message as answered
 ok: each poll logs in once (got 4)
 all mail example checks passed
 </pre>
+</details>
 
 <h2>Security and limits</h2>
 

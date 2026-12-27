@@ -87,7 +87,8 @@ Run it in the directory the agent should work on, then open
 another port, the listen address is always loopback, and <code>AGENTD_WEB_AGENTD_DO</code>
 overrides the <code>agentd-do</code> executable. Provider selection, credentials,
 <code>AGENTD_MOCK_SCRIPT</code>, and <code>config.sh</code> are read by <code>agentd-do</code>
-as usual.
+as usual; <a href="index.html#configuring-agentd">Configuring agentd</a> shows the shared
+settings.
 </p>
 
 <h2>How it is put together</h2>
@@ -129,9 +130,11 @@ and it gives whoever can reach the port the agent's tools and permissions. It li
 <code>python3 etc/web/test_web.py</code> drives the real <code>agentd-do</code> with the
 scripted mock provider through the HTTP API and checks queueing, dropping a queued prompt,
 answers arriving in order, interruption, resuming after an interrupt, and the single shared
-session. It prints:
+session. It prints one <code>ok:</code> line per check:
 </p>
 
+<details>
+<summary>End-to-end test output</summary>
 <pre>
 ok: the page serves the chat interface
 ok: the server starts idle
@@ -155,6 +158,7 @@ ok: the session has one user item per executed prompt
 ok: status reports provider, model, and session
 all web example checks passed
 </pre>
+</details>
 
 </main>
 

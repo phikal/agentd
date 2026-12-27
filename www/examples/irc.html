@@ -73,7 +73,7 @@ client and join a channel, for example in irssi:
 selection are agentd's usual configuration: <code>AGENTD_PROVIDER</code>,
 <code>AGENTD_MODEL</code>, the provider credential variables, and
 <code>$XDG_CONFIG_HOME/agentd/config.sh</code> are inherited by each <code>agentd-do</code>
-run. Nothing in the core is IRC-aware: the server drives
+run (<a href="index.html#configuring-agentd">Configuring agentd</a>). Nothing in the core is IRC-aware: the server drives
 <code>agentd-do --json</code> and <code>--resume</code>.
 </p>
 
@@ -116,9 +116,12 @@ sandbox setting still applies when <code>bwrap</code> is available; set
 <code>python3 etc/irc/test_irc.py</code> runs the server against the real
 <code>agentd-do</code> and the scripted mock provider with an isolated XDG environment and
 checks channel and private-message routing, separate sessions, resume behavior, sender
-filtering, automatic channel sessions, and basic IRC client commands. It prints:
+filtering, automatic channel sessions, and basic IRC client commands. It prints one
+<code>ok:</code> line per check:
 </p>
 
+<details>
+<summary>End-to-end test output</summary>
 <pre>
 ok: a new private session starts at the first scripted turn
 ok: a resumed session advances to the second scripted turn
@@ -128,6 +131,7 @@ ok: disallowed sender gets no answer
 ok: a newly joined channel gets its own session
 all IRC server checks passed
 </pre>
+</details>
 
 </main>
 
