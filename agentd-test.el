@@ -529,6 +529,64 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
         (when (buffer-live-p buffer) (kill-buffer buffer))
         (when (file-exists-p file) (delete-file file))))))
 
+(ert-deftest agentd-read-tool-call-opens-the-file ()
+  (agentd-test--with-conversation
+    (let ((agentd-open-files t)
+          (file (expand-file-name "opened.txt" root)))
+      (unwind-protect
+          (progn
+            (write-region "contents\n" nil file nil 'silent)
+            (should-not (find-buffer-visiting file))
+            (agentd--record conversation
+                            (list (cons 'kind "tool_call")
+                                  (cons 'tool_name "read")
+                                  (cons 'arguments "{\"path\":\"opened.txt\"}")))
+            (let ((buffer (find-buffer-visiting file)))
+              (should buffer)
+              (should (buffer-live-p buffer))
+              (with-current-buffer buffer
+                (should (equal "contents\n" (buffer-string))))))
+        (let ((buffer (find-buffer-visiting file)))
+          (when (buffer-live-p buffer) (kill-buffer buffer)))
+        (when (file-exists-p file) (delete-file file))))))
+
+(ert-deftest agentd-write-tool-call-opens-and-locks-unvisited-file ()
+  (agentd-test--with-conversation
+    (let ((agentd-open-files t)
+          (file (expand-file-name "created.txt" root)))
+      (unwind-protect
+          (progn
+            (should-not (find-buffer-visiting file))
+            (agentd--record conversation
+                            (list (cons 'kind "tool_call")
+                                  (cons 'tool_name "write")
+                                  (cons 'arguments "{\"path\":\"created.txt\"}")))
+            (let ((buffer (find-buffer-visiting file)))
+              (should buffer)
+              (with-current-buffer buffer
+                (should agentd--locked)
+                (should buffer-read-only))
+              (should (agentd--find-lock conversation buffer))))
+        (let ((buffer (find-buffer-visiting file)))
+          (when (buffer-live-p buffer) (kill-buffer buffer)))
+        (when (file-exists-p file) (delete-file file))))))
+
+(ert-deftest agentd-open-files-disabled-leaves-file-unvisited ()
+  (agentd-test--with-conversation
+    (let ((agentd-open-files nil)
+          (file (expand-file-name "unvisited.txt" root)))
+      (unwind-protect
+          (progn
+            (write-region "contents\n" nil file nil 'silent)
+            (agentd--record conversation
+                            (list (cons 'kind "tool_call")
+                                  (cons 'tool_name "read")
+                                  (cons 'arguments "{\"path\":\"unvisited.txt\"}")))
+            (should-not (find-buffer-visiting file)))
+        (let ((buffer (find-buffer-visiting file)))
+          (when (buffer-live-p buffer) (kill-buffer buffer)))
+        (when (file-exists-p file) (delete-file file))))))
+
 (ert-deftest agentd-commands-declare-their-modes ()
   (should (equal '(agentd-queue-mode)
                  (command-modes #'agentd-kill-entry)))

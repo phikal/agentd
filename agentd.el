@@ -68,6 +68,13 @@ Assume it is on PATH alongside `agentd-do-program'."
   "Temporarily make visited file buffers read-only while the agent edits them."
   :type 'boolean)
 
+(defcustom agentd-open-files t
+  "Open files in Emacs when the agent reads or edits them.
+When non-nil, `read', `write', and `edit' tool calls open their target file
+in a window, reusing a buffer that already visits it and reverting it when
+clean so the agent's view is shown."
+  :type 'boolean)
+
 (defcustom agentd-fold-tool-output t
   "Fold tool output in transcripts as it arrives.
 When non-nil, the output of each tool call is hidden behind the tool call
@@ -202,6 +209,25 @@ at the end of the buffer.")
 (defun agentd--find-lock (conversation buffer)
   "Return CONVERSATION's lock record for BUFFER, or nil."
   (assoc buffer (agentd--conversation-locks conversation)))
+
+(defun agentd--open-file (conversation path)
+  "Open the file named PATH in CONVERSATION, showing its fresh contents.
+PATH is relative to the conversation root unless absolute.  A buffer that
+already visits the file is reused; when clean it is reverted so external
+changes are visible.  Directories and files that cannot be visited are
+ignored.  Return the buffer, or nil when nothing was opened."
+  (let* ((root (agentd--conversation-root conversation))
+         (file (expand-file-name path root))
+         (buffer (or (find-buffer-visiting file)
+                     (and (not (file-directory-p file))
+                          (ignore-errors (find-file-noselect file t))))))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (when (and (not (buffer-modified-p))
+                   (not (verify-visited-file-modtime buffer)))
+          (revert-buffer :ignore-auto :no-confirm t)))
+      (display-buffer buffer))
+    buffer))
 
 (defun agentd--lock-file (conversation path)
   "Temporarily lock the buffer visiting PATH for CONVERSATION.
@@ -466,12 +492,15 @@ tool output is tab-indented and foldable."
                (detail (agentd--tool-detail name arguments arguments-json)))
           (agentd--line conversation (format "[%s] %s" name detail)
                          'agentd-tool-call)
-          (when (and agentd-lock-file-buffers
-                     (member name '("write" "edit"))
-                     arguments)
+          (when arguments
             (let ((path (gethash "path" arguments)))
               (when (and (stringp path) (not (string-empty-p path)))
-                (agentd--lock-file conversation path))))))
+                (when (and agentd-open-files
+                           (member name '("read" "write" "edit")))
+                  (agentd--open-file conversation path))
+                (when (and agentd-lock-file-buffers
+                           (member name '("write" "edit")))
+                  (agentd--lock-file conversation path)))))))
        ("tool_result"
         (let ((output (or (alist-get 'output record) "")))
           (unless (string-empty-p output)

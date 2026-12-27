@@ -26,13 +26,15 @@ and daemon state are the user's usual XDG directories, so the daemon it starts i
 the other clients for that directory. The client is local: it talks to daemons on the same
 machine and does not support Tramp directories.
 
-## Mode line and file locking
+## Mode line and file handling
 
 Transcript and queue buffers show the conversation status in the mode line: running or idle,
 the current model, the number of queued prompts, and the run id.
-`agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
-`write` or `edit` tool call targets that file, and reverts clean external changes once the run
-finishes.
+`agentd-open-files` (on by default) opens the file a `read`, `write`, or `edit` tool call
+targets, reusing a buffer that already visits it and reverting it when clean so the agent's
+view is shown. `agentd-lock-file-buffers` (on by default) then makes a visited file buffer
+read-only while a `write` or `edit` tool call targets that file, and reverts clean external
+changes once the run finishes.
 
 ## Commands
 
