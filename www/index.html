@@ -57,29 +57,38 @@ questions, <a href="https://sdf.org/~pkal/#contact">send me a
 message</a> and I would be glad to talk human to human.
 </fieldset>
 
-<h2>What it does</h2>
+<h2>Noteworthy Features</h2>
 
-<ul>
-<li>
-Conversations: an interactive line-oriented REPL (<code>agentd-shell</code>), one-shot runs
-(<code>agentd-do</code>) whose final answer goes to stdout, and unattended TODO processing
-(<code>agentd-todo</code>).</li>
-<li>A per-directory daemon that keeps sessions, provider streams, tools, and background
-tasks alive across client invocations. Prompts for a directory queue one at a time. Unless
-<code>--resume</code> is explicit, a queued prompt inherits the session of the nearest
-predecessor that produced one, so overlapping prompts share one conversation.</li>
-<li>
-Providers: OpenAI and Anthropic compatible endpoints, hosted services, and local
-servers such as <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a> and <a href="https://ollama.com/">Ollama</a>.</li>
-<li>
-Tools: <code>read</code>, <code>write</code>, <code>edit</code>, <code>bash</code>, and background
-tasks that keep running when a command outlives its timeout.</li>
-<li>
-Plain-text JSONL sessions that resume later, with manual and automatic context
-compaction.</li>
-<li>
-An optional <a href="https://github.com/containers/bubblewrap">bubblewrap sandbox</a> that confines tool writes to the session directory.</li>
-</ul>
+<dl>
+
+<dt>Client-server architecture
+<dd>
+Client-server architecture: A daemon is responsible (<q>inhabits</q>)
+for a sub-tree of your file system, and you can connect to it via
+different tools.
+
+<dt>Support for multiple inference providers
+<dd>
+The daemon can connect to both mainstream services
+(<a href="https://openai.com/api/">OpenAI</a>,
+<a href="https://platform.claude.com/docs/en/api/overview">Anthropic</a>),
+inference providers (<i>e.g.</i> <a href="https://openrouter.ai/">OpenRouter</a>)
+and local models (<i>e.g.</i> <a href="https://ollama.com/">Ollama</a>).
+
+<dt>Sandboxing
+<dd>
+An agent is isolated from the rest of the system
+using <a href="https://github.com/containers/bubblewrap">bwrap</a>, if
+the tool is installed, preventing accidental access outside of the
+intended directory, and allowing to hide parts of your file system.
+
+<dt>Multiple front-ends
+<dd>
+Next to the core utilities, the compositional design allows it for
+agentd to integrate into an existing Unix system.  You can find some
+demo applications that build on the CLI interface <a href="./examples/">here</a>.
+
+</dl>
 
 <h2>Workflows and tools</h2>
 
