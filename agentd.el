@@ -178,7 +178,6 @@ at the end of the buffer.")
       (concat (if (process-live-p (agentd--conversation-process conversation))
                   ":running"
                 ":idle")
-              (if (agentd--conversation-session conversation) " resumed" "")
               (if model (concat " " model) "")
               (if (> pending 0) (format " queued:%d" pending) "")
               (if run-id
