@@ -1491,13 +1491,13 @@ With a prefix argument, prompt for a project."
     (when (process-live-p process)
       (interrupt-process process))))
 
-(defun agentd-shutdown ()
+(defun agentd-cleanup ()
   "Interrupt client processes and restore all file buffers locked by agentd."
   (interactive)
   (dolist (conversation agentd--transcripts)
     (agentd--shutdown-conversation conversation)))
 
-(defun agentd-stop-daemon (&optional directory)
+(defun agentd-stop (&optional directory)
   "Stop the agentd daemon owning DIRECTORY and its sub-daemons.
 The daemon is asked to stop gracefully, so in-flight runs finish first.
 Interactively, prompt for a running daemon, defaulting to the one owning
@@ -1528,8 +1528,8 @@ the current project's root.  With a prefix argument, prompt for a project."
   "C-c C-a C-m" #'agentd-select-model
   "C-c C-a C-e" #'agentd-select-effort
   "C-c C-a C-i" #'agentd-interrupt
-  "C-c C-a C-s" #'agentd-shutdown
-  "C-c C-a C-k" #'agentd-stop-daemon)
+  "C-c C-a C-s" #'agentd-cleanup
+  "C-c C-a C-k" #'agentd-stop)
 
 ;;;###autoload
 (define-minor-mode agentd-mode

@@ -80,7 +80,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
       (should (equal (list root child) (car prompted)))
       (should (equal child (cadr prompted))))))
 
-(ert-deftest agentd-stop-daemon-stops-the-selected-daemon ()
+(ert-deftest agentd-stop-stops-the-selected-daemon ()
   (let* ((root (directory-file-name (agentd--canonical temporary-file-directory)))
          (requested nil)
          (messages nil))
@@ -93,7 +93,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
                  (setq requested (list arguments directory))
                  (funcall function `((action . "stop") (root . ,root)
                                      (stopped . t))))))
-      (agentd-stop-daemon root))
+      (agentd-stop root))
     (should (equal (list (list "stop" (concat root "/")) (concat root "/"))
                    requested))
     (should (equal (list (format "agentd: stopped daemon in %s" root))
