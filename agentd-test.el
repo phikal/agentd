@@ -88,27 +88,45 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (with-current-buffer transcript
       (should (equal "" (buffer-string))))
     (agentd--record conversation '((type . "result") (outcome . "error")
-                                   (outcome . "error") (error . "boom")))
+                                   (error . "boom")))
     (with-current-buffer transcript
-      (should (string-match-p "^\\*\\* error\nboom\n" (buffer-string))))))
+      (should (equal "error: boom\n" (buffer-string))))))
 
-(ert-deftest agentd-record-renders-items ()
+(ert-deftest agentd-record-renders-items-like-agentd-shell ()
   (agentd-test--with-conversation
-    (agentd--record conversation '((kind . "user") (origin . "replay") (text . "hello")))
+    (agentd--record conversation '((kind . "user") (text . "hello")))
+    (agentd--record conversation '((kind . "user") (origin . "task_note")
+                                   (text . "t1: exited 0\nline one\nline two")))
+    (agentd--record conversation '((kind . "user") (origin . "compact_seed")
+                                   (text . "summary")))
+    (agentd--record conversation '((kind . "user") (origin . "continuation")
+                                   (text . "ignored")))
     (agentd--record conversation '((kind . "assistant") (text . "hi there")))
-    (agentd--record conversation '((kind . "tool_call") (tool_name . "bash")
+    (agentd--record conversation '((kind . "tool_call") (call_id . "c1")
+                                   (tool_name . "bash")
                                    (arguments . "{\"command\":\"ls -la\"}")))
-    (agentd--record conversation '((kind . "tool_result") (output . "file.txt")))
+    (agentd--record conversation '((kind . "tool_result") (call_id . "c1")
+                                   (output . "file.txt\n")))
     (agentd--record conversation '((kind . "reasoning") (reasoning_text . "thinking")))
     (agentd--record conversation '((kind . "turn_boundary")))
     (with-current-buffer transcript
-      (let ((text (buffer-string)))
-        (should (string-match-p "^\\*\\* replay\nhello\n" text))
-        (should (string-match-p "^\\*\\* assistant\nhi there\n" text))
-        (should (string-match-p "^\\*\\* bash\nls -la\n" text))
-        (should (string-match-p "^\\*\\* tool_result\nfile.txt\n" text))
-        (should (string-match-p "^\\*\\*\\* reasoning\nthinking\n" text))
-        (should-not (string-match-p "turn_boundary" text))))))
+      (should (equal (concat "> hello\n"
+                             "[task] t1: exited 0\n"
+                             "\tline one\n\tline two\n"
+                             "[compacted]\n"
+                             "hi there\n"
+                             "[bash] ls -la\n"
+                             "\tfile.txt\n")
+                     (buffer-string)))
+      (goto-char (point-min))
+      (should (eq 'agentd-user (get-text-property (point) 'face)))
+      (search-forward "hi there")
+      (should (eq 'agentd-assistant (get-text-property (match-beginning 0) 'face)))
+      (search-forward "[bash]")
+      (should (eq 'agentd-tool-call (get-text-property (match-beginning 0) 'face)))
+      (search-forward "\tfile.txt")
+      (should (eq 'agentd-tool-output (get-text-property (match-beginning 0) 'face)))
+      (should-not (string-match-p "thinking" (buffer-string))))))
 
 (ert-deftest agentd-process-filter-renders-partial-lines ()
   (agentd-test--with-conversation
@@ -123,10 +141,10 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
               (should (equal "" (buffer-string))))
             (agentd--process-filter process "xt\":\"hello\"}\n\n{\"kind\":\"assistant\"")
             (with-current-buffer transcript
-              (should (string-match-p "assistant\nhello\n" (buffer-string))))
+              (should (equal "hello\n" (buffer-string))))
             (agentd--process-filter process ",\"text\":\"again\"}\n")
             (with-current-buffer transcript
-              (should (string-match-p "assistant\nagain\n" (buffer-string)))))
+              (should (equal "hello\nagain\n" (buffer-string)))))
         (delete-process process)
         (when (buffer-live-p work) (kill-buffer work))))))
 
@@ -141,9 +159,41 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
             (agentd--process-filter process "{\"kind\":\"assistant\"")
             (agentd--flush-partial process)
             (with-current-buffer transcript
-              (should (string-match-p "\\*\\* protocol error\n" (buffer-string)))))
+              (should (string-match-p "^protocol error: " (buffer-string)))))
         (delete-process process)
         (when (buffer-live-p work) (kill-buffer work))))))
+
+(ert-deftest agentd-transcript-folds-tool-output ()
+  (agentd-test--with-conversation
+    (agentd--record conversation '((kind . "user") (text . "hello")))
+    (agentd--record conversation '((kind . "tool_call") (call_id . "c1")
+                                   (tool_name . "bash")
+                                   (arguments . "{\"command\":\"ls\"}")))
+    (agentd--record conversation '((kind . "tool_result") (call_id . "c1")
+                                   (output . "a\nb\n")))
+    (agentd--record conversation '((kind . "assistant") (text . "after")))
+    (with-current-buffer transcript
+      (let ((overlay (cl-find-if (lambda (o) (overlay-get o 'agentd-fold))
+                                 (overlays-in (point-min) (point-max)))))
+        (should overlay)
+        (should-not (overlay-get overlay 'invisible))
+        (goto-char (point-min))
+        (search-forward "[bash]")
+        (call-interactively #'agentd-fold-toggle)
+        (should (overlay-get overlay 'invisible))
+        (should (string-match-p "2 lines folded"
+                                (overlay-get overlay 'after-string)))
+        (goto-char (overlay-start overlay))
+        (call-interactively #'agentd-fold-toggle)
+        (should-not (overlay-get overlay 'invisible))
+        (should-not (overlay-get overlay 'after-string))
+        (goto-char (overlay-start overlay))
+        (call-interactively #'agentd-fold-toggle)
+        (should (overlay-get overlay 'invisible))
+        (goto-char (point-min))
+        (search-forward "> hello")
+        (beginning-of-line)
+        (should-error (call-interactively #'agentd-fold-toggle) :type 'user-error)))))
 
 (ert-deftest agentd-run-arguments-build-the-command-line ()
   (let ((conversation (agentd--make-conversation
@@ -176,7 +226,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
         (should (not (process-live-p process)))
         (should (null (agentd--conversation-process conversation)))
         (with-current-buffer transcript
-          (should (string-match-p "^\\*\\* diagnostics\ndiag\n" (buffer-string))))))))
+          (should (equal "diag\n" (buffer-string))))))))
 
 (ert-deftest agentd-enqueue-assigns-increasing-ids ()
   (agentd-test--with-conversation

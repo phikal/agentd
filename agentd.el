@@ -47,7 +47,6 @@
 (require 'cl-lib)
 (require 'compat)
 (require 'json)
-(require 'outline)
 (require 'project)
 (require 'seq)
 (require 'subr-x)
@@ -370,35 +369,169 @@ or commands complete."
       (with-current-buffer buffer
         (force-mode-line-update)))))
 
-(defun agentd--insert-block (conversation level title body &optional face)
-  "Append an outline block to CONVERSATION's transcript and return its bounds.
-TITLE is written as an outline heading at LEVEL.  BODY is inserted below it
-when nonempty.  FACE is applied to the heading."
+(defface agentd-user
+  '((t :weight bold))
+  "Face for user prompts in agentd transcripts."
+  :group 'agentd)
+
+(defface agentd-assistant
+  '((t :weight bold :foreground "cyan"))
+  "Face for assistant text in agentd transcripts."
+  :group 'agentd)
+
+(defface agentd-tool-call
+  '((t :inherit font-lock-function-name-face))
+  "Face for tool call summaries in agentd transcripts."
+  :group 'agentd)
+
+(defface agentd-tool-output
+  '((t :inherit shadow))
+  "Face for tool output in agentd transcripts."
+  :group 'agentd)
+
+(defface agentd-notice
+  '((t :inherit shadow))
+  "Face for status notices in agentd transcripts."
+  :group 'agentd)
+
+(defvar-local agentd--transcript-calls nil
+  "Map tool call ids to markers at their summary lines in this transcript.")
+
+(defun agentd--one-line (text)
+  "Return TEXT with its line breaks replaced by spaces."
+  (replace-regexp-in-string "[\n\r]" " " text))
+
+(defun agentd--gutter-lines (output)
+  "Return OUTPUT with a tab prefixed to every line, like agentd-shell.
+A single trailing newline in OUTPUT is not turned into an empty row."
+  (let ((lines (split-string output "\n")))
+    (when (and lines (string-empty-p (car (last lines))))
+      (setq lines (butlast lines)))
+    (mapconcat (lambda (line) (concat "\t" line)) lines "\n")))
+
+(defun agentd--insert (conversation text &optional face)
+  "Append TEXT to CONVERSATION's transcript with FACE and return its bounds.
+Return (START END) when TEXT was inserted, otherwise nil.  When FACE is
+non-nil it is applied to all of TEXT."
   (let ((buffer (agentd--conversation-buffer conversation))
         bounds)
-    (when (buffer-live-p buffer)
+    (when (and (buffer-live-p buffer) (not (string-empty-p text)))
       (with-current-buffer buffer
         (let ((inhibit-read-only t)
               (window (get-buffer-window buffer)))
-          (setq bounds
-                (save-excursion
-                  (goto-char (point-max))
-                  (let ((start (point)))
-                    (insert (make-string level ?*) " " title "\n")
-                    (add-text-properties start (point)
-                                         (list 'face (or face 'bold)))
-                    (when (and body (not (string-empty-p body)))
-                      (insert body)
-                      (unless (string-suffix-p "\n" body)
-                        (insert "\n")))
-                    (insert "\n")
-                    (list start (point)))))
+          (save-excursion
+            (goto-char (point-max))
+            (let ((start (point)))
+              (insert text)
+              (when face
+                (put-text-property start (point) 'face face))
+              (setq bounds (list start (point)))))
           (when window
-            (set-window-point window (point-max))))
-        bounds))))
+            (set-window-point window (point-max)))))
+      bounds)))
+
+(defun agentd--line (conversation text &optional face)
+  "Append TEXT to CONVERSATION's transcript as a complete line with FACE."
+  (agentd--insert conversation
+                   (if (string-suffix-p "\n" text) text (concat text "\n"))
+                   face))
+
+(defun agentd--tool-arguments (json)
+  "Parse tool call arguments JSON into a hash table, or nil if it is not an object."
+  (condition-case nil
+      (let ((arguments (json-parse-string json
+                                          :object-type 'hash-table
+                                          :array-type 'list
+                                          :null-object nil
+                                          :false-object nil)))
+        (and (hash-table-p arguments) arguments))
+    (json-parse-error nil)))
+
+(defun agentd--tool-detail (name arguments arguments-json)
+  "Summarize ARGUMENTS or ARGUMENTS-JSON for a tool called NAME.
+Like agentd-shell, prefer the command of bash, the path of the file tools,
+and the id of wait, falling back to the raw JSON text on one line."
+  (let ((value (and arguments
+                    (pcase name
+                      ("bash" (gethash "command" arguments))
+                      ((or "read" "write" "edit") (gethash "path" arguments))
+                      ("wait" (gethash "id" arguments))))))
+    (agentd--one-line (if (stringp value) value arguments-json))))
+
+(defun agentd--insert-tool-call (conversation line call-id)
+  "Append tool call LINE to CONVERSATION and remember CALL-ID's position.
+The call line is remembered so its output can be linked to the foldable
+region when the tool result arrives."
+  (let ((bounds (agentd--insert conversation (concat line "\n")
+                                 'agentd-tool-call)))
+    (when (and bounds call-id (not (string-empty-p call-id)))
+      (with-current-buffer (agentd--conversation-buffer conversation)
+        (unless (hash-table-p agentd--transcript-calls)
+          (setq-local agentd--transcript-calls (make-hash-table :test #'equal)))
+        (puthash call-id (copy-marker (car bounds))
+                 agentd--transcript-calls)))
+    bounds))
+
+(defun agentd--insert-tool-output (conversation call-id output)
+  "Append tool OUTPUT for CALL-ID to CONVERSATION as foldable text.
+The output is tab-indented like agentd-shell and starts unfolded; the
+overlay covering it is linked from the call line when CALL-ID is known."
+  (let ((buffer (agentd--conversation-buffer conversation)))
+    (when (buffer-live-p buffer)
+      (let ((bounds (agentd--insert conversation
+                                    (concat (agentd--gutter-lines output) "\n")
+                                    'agentd-tool-output)))
+        (when bounds
+          (with-current-buffer buffer
+            (let ((overlay (make-overlay (car bounds) (cadr bounds))))
+              (overlay-put overlay 'agentd-fold t)
+              (overlay-put overlay 'help-echo "TAB folds or unfolds this output")
+              (when (and call-id (not (string-empty-p call-id))
+                         (hash-table-p agentd--transcript-calls))
+                (let ((marker (gethash call-id agentd--transcript-calls)))
+                  (when (and (markerp marker)
+                             (eq (marker-buffer marker) buffer))
+                    (let ((inhibit-read-only t))
+                      (save-excursion
+                        (goto-char marker)
+                        (add-text-properties
+                         (line-beginning-position) (line-end-position)
+                         (list 'agentd-fold overlay
+                               'help-echo "TAB folds or unfolds this output"))))))))))))))
+
+(defun agentd--fold-overlay-at-point ()
+  "Return the tool output fold overlay at point, or nil."
+  (or (cl-some (lambda (overlay)
+                 (and (overlay-get overlay 'agentd-fold) overlay))
+               (overlays-at (point)))
+      (get-text-property (point) 'agentd-fold)
+      (and (> (point) (point-min))
+           (get-text-property (1- (point)) 'agentd-fold))))
+
+(defun agentd-fold-toggle ()
+  "Fold or unfold the tool output at point."
+  (declare (modes agentd-transcript-mode))
+  (interactive)
+  (let ((overlay (agentd--fold-overlay-at-point)))
+    (unless (overlayp overlay)
+      (user-error "No tool output to fold here"))
+    (if (overlay-get overlay 'invisible)
+        (progn
+          (overlay-put overlay 'invisible nil)
+          (overlay-put overlay 'after-string nil))
+      (let* ((lines (count-lines (overlay-start overlay)
+                                 (overlay-end overlay)))
+             (label (if (= lines 1) "line" "lines")))
+        (overlay-put overlay 'invisible t)
+        (overlay-put overlay 'after-string
+                     (propertize (format "\t... %d %s folded\n" lines label)
+                                 'face 'agentd-tool-output))))))
 
 (defun agentd--record (conversation record)
-  "Render one agentd JSON RECORD in CONVERSATION."
+  "Render one agentd JSON RECORD in CONVERSATION.
+The transcript mirrors agentd-shell: assistant text is highlighted, user
+prompts start with \"> \", tool calls are shown as \"[name] summary\", and
+tool output is tab-indented and foldable."
   (pcase (alist-get 'type record)
     ("session"
      (let ((id (alist-get 'id record))
@@ -430,68 +563,77 @@ when nonempty.  FACE is applied to the heading."
              (agentd--conversation-model conversation)
              (or (and model (not (string-empty-p model)) model)
                  (agentd--conversation-model conversation)))
-       (unless (member outcome '("complete" "interrupted"))
-         (agentd--insert-block conversation 2 outcome
-                               (or (alist-get 'error record) "Run failed")
-                               'error))
+       (pcase outcome
+         ((or "complete" "running") nil)
+         ("interrupted"
+          (agentd--line conversation "[interrupted]" 'warning))
+         ("max_turns"
+          (agentd--line conversation "[max_turns]" 'warning))
+         (_
+          (agentd--line conversation
+                         (concat "error: "
+                                 (or (alist-get 'error record) "run failed"))
+                         'error)))
        (agentd--update-mode-lines conversation)))
     ("queued"
-     (agentd--insert-block conversation 2 "queued"
-                           (format "%s run(s) ahead"
-                                   (or (alist-get 'ahead record) 1))
-                           'shadow))
+     (let ((ahead (or (alist-get 'ahead record) 1)))
+       (agentd--line conversation
+                      (format "queued (%d %s ahead)" ahead
+                              (if (= ahead 1) "run" "runs"))
+                      'agentd-notice)))
     ("retry"
-     (agentd--insert-block conversation 2 "retry"
-                           (or (alist-get 'message record) "Retrying")
-                           'shadow))
+     (agentd--line conversation
+                    (format "retrying (attempt %s/%s in %sms): %s"
+                            (or (alist-get 'attempt record) 0)
+                            (or (alist-get 'max_attempts record) 0)
+                            (or (alist-get 'delay_ms record) 0)
+                            (or (alist-get 'message record) ""))
+                    'agentd-notice))
     (_
      (pcase (alist-get 'kind record)
        ("user"
         (let ((origin (alist-get 'origin record))
-              (text (alist-get 'text record)))
-          (agentd--insert-block conversation 2 (or origin "user") text
-                                (and origin 'shadow))))
+              (text (or (alist-get 'text record) "")))
+          (pcase origin
+            ("task_note"
+             (let* ((newline (string-match "\n" text))
+                    (head (if newline (substring text 0 newline) text))
+                    (body (if newline (substring text (1+ newline)) "")))
+               (agentd--line conversation (concat "[task] " head) 'warning)
+               (unless (string-empty-p (string-trim body))
+                 (agentd--line conversation (agentd--gutter-lines body)
+                                'warning))))
+            ("compact_seed"
+             (agentd--line conversation "[compacted]" 'warning))
+            ("continuation" nil)
+            (_
+             (unless (string-empty-p text)
+               (agentd--line conversation (concat "> " text) 'agentd-user))))))
        ("assistant"
         (let ((text (or (alist-get 'text record) "")))
           (unless (string-empty-p text)
-            (agentd--insert-block conversation 2 "assistant" text))))
+            (agentd--line conversation text 'agentd-assistant))))
        ("tool_call"
         (let* ((name (or (alist-get 'tool_name record) "tool"))
                (arguments-json (or (alist-get 'arguments record) ""))
-               (arguments (condition-case nil
-                              (json-parse-string arguments-json
-                                                 :object-type 'alist
-                                                 :array-type 'list
-                                                 :null-object nil
-                                                 :false-object nil)
-                            (json-parse-error nil)))
-               (detail (or (alist-get 'command arguments)
-                           (alist-get 'path arguments)
-                           (alist-get 'id arguments)
-                           arguments-json))
-               (path (alist-get 'path arguments)))
-          (agentd--insert-block conversation 2 name (format "%s" detail)
-                                'shadow)
+               (arguments (agentd--tool-arguments arguments-json))
+               (detail (agentd--tool-detail name arguments arguments-json)))
+          (agentd--insert-tool-call conversation
+                                    (format "[%s] %s" name detail)
+                                    (alist-get 'call_id record))
           (when (and agentd-lock-file-buffers
                      (member name '("write" "edit"))
-                     path
-                     (not (string-empty-p path)))
-            (agentd--lock-file conversation path))))
+                     arguments)
+            (let ((path (gethash "path" arguments)))
+              (when (and (stringp path) (not (string-empty-p path)))
+                (agentd--lock-file conversation path))))))
        ("tool_result"
         (let ((output (or (alist-get 'output record) "")))
           (unless (string-empty-p output)
-            (agentd--insert-block conversation 2 "tool_result" output
-                                  'shadow))))
-       ("reasoning"
-        (let ((text (alist-get 'reasoning_text record)))
-          (when (and text (not (string-empty-p text)))
-            (agentd--insert-block conversation 3 "reasoning" text 'shadow))))
-       ((or "turn_boundary" "turn_usage")
-        nil)
-       (kind
-        (when kind
-          (agentd--insert-block conversation 2 kind
-                                (format "%S" record) 'shadow)))))))
+            (agentd--insert-tool-output conversation
+                                        (alist-get 'call_id record)
+                                        output))))
+       (_ nil)))))
 
 ;;;; processes and JSONL streaming
 
@@ -545,8 +687,9 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
                                   :null-object nil
                                   :false-object nil))
             (error
-             (agentd--insert-block conversation 2 "protocol error"
-                                   (error-message-string err) 'error))))))))
+             (agentd--line conversation
+                            (concat "protocol error: " (error-message-string err))
+                            'error))))))))
 
 (defun agentd--process-sentinel (process event)
   "Finish PROCESS after EVENT and update its conversation."
@@ -564,7 +707,7 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
       (let ((stderr (string-trim
                      (agentd--conversation-stderr conversation))))
         (unless (string-empty-p stderr)
-          (agentd--insert-block conversation 2 "diagnostics" stderr 'shadow)))
+          (agentd--line conversation stderr 'agentd-notice)))
       (when (buffer-live-p stderr-buffer)
         (kill-buffer stderr-buffer))
       (if (eq kind 'run)
@@ -663,8 +806,8 @@ KIND is `run' or `attach'.  Return the process."
         (setf (agentd--conversation-process conversation) process)
         (agentd--update-mode-lines conversation))
     (error
-     (agentd--insert-block conversation 2 "error"
-                           (error-message-string err) 'error)
+     (agentd--line conversation
+                    (concat "error: " (error-message-string err)) 'error)
      (agentd--start-next conversation))))
 
 ;;;; the prompt queue
@@ -879,7 +1022,8 @@ common choices and completion accepts any string."
 
 (defvar-keymap agentd-transcript-mode-map
   :doc "Keymap for `agentd-transcript-mode'."
-  "RET" #'agentd-do)
+  "RET" #'agentd-do
+  "TAB" #'agentd-fold-toggle)
 
 (defvar-keymap agentd-queue-mode-map
   :doc "Keymap for `agentd-queue-mode'."
@@ -892,13 +1036,13 @@ common choices and completion accepts any string."
   "M-<down>" #'agentd-queue-move-down)
 
 (define-derived-mode agentd-transcript-mode special-mode "Agentd"
-  "Read-only outline transcript of an agentd conversation.
+  "Read-only plain transcript of an agentd conversation.
+The text looks like an agentd-shell session: tool calls are highlighted
+and their tab-indented output can be folded with \\[agentd-fold-toggle].
 \\{agentd-transcript-mode-map}"
   :interactive nil
   (setq buffer-read-only t)
-  (setq-local outline-regexp "^\\*+")
-  (setq-local outline-minor-mode-cycle t)
-  (outline-minor-mode 1)
+  (setq-local agentd--transcript-calls (make-hash-table :test #'equal))
   (setq-local mode-line-process
               '(:eval (agentd--conversation-status
                        agentd--buffer-conversation))))

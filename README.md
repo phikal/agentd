@@ -2,10 +2,10 @@
 
 `agentd.el` is an Emacs client for agentd, built on the same `agentd-do --json` and
 `agentctl --json` records as the terminal (`examples/tui`) and web (`examples/web`) front
-ends. It keeps one conversation per project: an outline transcript with foldable entries, a
-tabulated prompt queue, and provider, model, and effort selection. Nothing in the core is
-Emacs-aware; each prompt is one `agentd-do` process, and `agentctl` supplies provider and model
-lists, the run queue, and run attachment.
+ends. It keeps one conversation per project: a plain transcript styled like `agentd-shell` with
+highlighted tool calls and foldable tool output, a tabulated prompt queue, and provider, model,
+and effort selection. Nothing in the core is Emacs-aware; each prompt is one `agentd-do`
+process, and `agentctl` supplies provider and model lists, the run queue, and run attachment.
 
 It is a single file that requires only Emacs 28.1 or newer, `compat`, and `project`.
 
@@ -49,6 +49,7 @@ the run finishes.
 | `agentd-select-effort` | `e` | choose the reasoning effort for the next prompt |
 | `agentd-interrupt` | `i` | interrupt the running prompt |
 | `agentd-refresh` | `r` | refresh daemon and run information |
+| `agentd-fold-toggle` | `TAB` in transcript | fold or unfold tool output at point |
 | `agentd-shutdown` | `s` | interrupt client processes and restore locked buffers |
 | `agentd-queue-edit` | `e` / `RET` in queue | edit the queued prompt at point |
 | `agentd-queue-start` | `s` in queue | start the queued prompt at point now |
@@ -59,8 +60,9 @@ the run finishes.
 `agentd-new`, `agentd-do`, and `agentd-queue` use the running daemon owning
 `default-directory`, else the current project's root, else `default-directory`; with a prefix
 argument `agentd-do` prompts for the daemon and the others prompt for the project. In a
-transcript buffer, `RET` starts `agentd-do` and `TAB` folds an entry. In a queue buffer, `q`
-returns to a transcript.
+transcript buffer, `RET` starts `agentd-do` and `TAB` folds or unfolds the tool output at
+point, either on the call line or inside the output. In a queue buffer, `q` returns to a
+transcript.
 
 ## Queueing
 
