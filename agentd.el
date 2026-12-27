@@ -845,7 +845,6 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
   "e" #'agentd-queue-edit
   "s" #'agentd-queue-start
   "k" #'agentd-kill-entry
-  "q" #'agentd-show-transcript
   "M-<up>" #'agentd-queue-move-up
   "M-<down>" #'agentd-queue-move-down)
 
@@ -1016,13 +1015,6 @@ faces applied to transcript lines.
   (setq-local mode-line-process
               '(:eval (agentd--conversation-status
                        agentd--buffer-conversation))))
-
-(defun agentd-show-transcript ()
-  "Show the transcript of this buffer's conversation."
-  (declare (modes agentd-queue-mode))
-  (interactive)
-  (display-buffer
-   (agentd--ensure-transcript-buffer (agentd--current-conversation))))
 
 (defun agentd-transcript-send ()
   "Submit the prompt composed at the end of the transcript buffer.

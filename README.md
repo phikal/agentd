@@ -64,7 +64,8 @@ read-only `> ` input prompt at the end of the buffer (`agentd-transcript-send`).
 or unfolds the tool output beneath the call line using `outline-minor-mode`. Tool calls,
 bracketed notices, user prompts,
 and single-line status messages are the outline headings, so model prose is never folded or
-treated as a heading. In a queue buffer, `q` returns to a transcript.
+treated as a heading. In a queue buffer, `q` closes the queue window, as in
+any `special-mode` buffer.
 
 ## Queueing
 

@@ -446,6 +446,11 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
         (with-current-buffer transcript
           (should (equal "diag\n" (agentd-test--log-string))))))))
 
+(ert-deftest agentd-queue-q-keeps-special-mode-quit ()
+  (agentd-test--with-conversation
+    (with-current-buffer queue
+      (should (eq (key-binding (kbd "q")) #'quit-window)))))
+
 (ert-deftest agentd-enqueue-assigns-increasing-ids ()
   (agentd-test--with-conversation
     (should (= 1 (agentd--enqueue conversation "first")))
