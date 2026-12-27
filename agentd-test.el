@@ -444,7 +444,67 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
         (should (not (process-live-p process)))
         (should (null (agentd--conversation-process conversation)))
         (with-current-buffer transcript
-          (should (equal "diag\n" (agentd-test--log-string))))))))
+          (should (equal "> prompt\ndiag\n"
+                         (agentd-test--log-string))))))))
+
+(ert-deftest agentd-start-run-renders-prompt-before-daemon-echo ()
+  (agentd-test--with-conversation
+    (let ((process (make-pipe-process :name "agentd-test-run" :noquery t)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'agentd--start-process)
+                     (lambda (&rest _arguments) process)))
+            (agentd--start-run conversation "do the thing")
+            (with-current-buffer transcript
+              (should (equal "> do the thing\n" (agentd-test--log-string)))
+              ;; The daemon's matching user record is not rendered twice.
+              (agentd--record conversation
+                              '((kind . "user") (text . "do the thing")))
+              (should (equal "> do the thing\n" (agentd-test--log-string)))
+              ;; Later user records still render.
+              (agentd--record conversation
+                              '((kind . "user") (text . "a later note")))
+              (should (equal "> do the thing\n> a later note\n"
+                             (agentd-test--log-string)))))
+        (setf (agentd--conversation-process conversation) nil)
+        (delete-process process)))))
+
+(ert-deftest agentd-start-run-clears-local-prompt-when-run-ends ()
+  (agentd-test--with-conversation
+    (let ((process (make-pipe-process :name "agentd-test-run" :noquery t)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'agentd--start-process)
+                     (lambda (&rest _arguments) process)))
+            (agentd--start-run conversation "lost prompt")
+            (agentd--record conversation
+                            '((type . "result") (outcome . "error")
+                              (error . "boom")))
+            (with-current-buffer transcript
+              (should (equal "> lost prompt\nerror: boom\n"
+                             (agentd-test--log-string)))
+              ;; A later user record with the same text is no longer
+              ;; mistaken for the daemon's echo.
+              (agentd--record conversation
+                              '((kind . "user") (text . "lost prompt")))
+              (should (equal "> lost prompt\nerror: boom\n> lost prompt\n"
+                             (agentd-test--log-string)))))
+        (setf (agentd--conversation-process conversation) nil)
+        (delete-process process)))))
+
+(ert-deftest agentd-transcript-send-moves-prompt-into-log-at-once ()
+  (agentd-test--with-conversation
+    (let ((process (make-pipe-process :name "agentd-test-run" :noquery t)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'agentd--start-process)
+                     (lambda (&rest _arguments) process)))
+            (with-current-buffer transcript
+              (goto-char (point-max))
+              (insert "typed prompt")
+              (call-interactively #'agentd-transcript-send)
+              (should (equal "> typed prompt\n" (agentd-test--log-string)))
+              (should (equal "" (buffer-substring-no-properties
+                                 agentd--prompt-marker (point-max))))))
+        (setf (agentd--conversation-process conversation) nil)
+        (delete-process process)))))
 
 (ert-deftest agentd-queue-q-keeps-special-mode-quit ()
   (agentd-test--with-conversation

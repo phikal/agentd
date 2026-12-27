@@ -122,8 +122,10 @@ PROVIDER, MODEL, and EFFORT hold the session values from the last agentd
 record; SELECTED-PROVIDER, -MODEL, and -EFFORT hold explicit choices for the
 next prompt.  PROCESS is the running client process, RUN-ID the last run
 id, PENDING an ordered list of (ID . PROMPT) queue entries, NEXT-QUEUE-ID
-the next hidden queue id, STDERR accumulated diagnostics, and LOCKS the
-file buffers temporarily locked while the agent edits them."
+the next hidden queue id, STDERR accumulated diagnostics, LOCAL-PROMPT the
+prompt already rendered for the current run while the daemon's matching
+user record is pending, and LOCKS the file buffers temporarily locked
+while the agent edits them."
   root buffer queue-buffer
   (session nil)
   (provider nil)
@@ -137,6 +139,7 @@ file buffers temporarily locked while the agent edits them."
   (pending nil)
   (next-queue-id 0)
   (stderr "")
+  (local-prompt nil)
   (locks nil))
 
 (defvar agentd--conversations (make-hash-table :test #'equal)
@@ -485,6 +488,7 @@ tool output is tab-indented and foldable."
              (agentd--conversation-model conversation)
              (or (and model (not (string-empty-p model)) model)
                  (agentd--conversation-model conversation)))
+       (setf (agentd--conversation-local-prompt conversation) nil)
        (pcase outcome
          ((or "complete" "running") nil)
          ("interrupted"
@@ -529,8 +533,11 @@ tool output is tab-indented and foldable."
              (agentd--line conversation "[compacted]" 'warning))
             ("continuation" nil)
             (_
-             (unless (string-empty-p text)
-               (agentd--line conversation (concat "> " text) 'agentd-user))))))
+             (if (and (agentd--conversation-local-prompt conversation)
+                          (equal text (agentd--conversation-local-prompt conversation)))
+                 (setf (agentd--conversation-local-prompt conversation) nil)
+               (unless (string-empty-p text)
+                 (agentd--line conversation (concat "> " text) 'agentd-user)))))))
        ("assistant"
         (let ((text (or (alist-get 'text record) "")))
           (unless (string-empty-p text)
@@ -627,7 +634,8 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
                (memq (process-status process)
                      '(exit signal failed closed)))
       (agentd--flush-partial process)
-      (setf (agentd--conversation-process conversation) nil)
+      (setf (agentd--conversation-process conversation) nil
+            (agentd--conversation-local-prompt conversation) nil)
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (let ((stderr (string-trim
                      (agentd--conversation-stderr conversation))))
@@ -713,7 +721,10 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
   (when (process-live-p (agentd--conversation-process conversation))
     (error "An agentd prompt is already running"))
   (agentd--release-file-locks conversation)
-  (setf (agentd--conversation-run-id conversation) nil)
+  (setf (agentd--conversation-run-id conversation) nil
+        (agentd--conversation-local-prompt conversation) prompt)
+  (unless (string-empty-p prompt)
+    (agentd--line conversation (concat "> " prompt) 'agentd-user))
   (condition-case err
       (let ((process
              (agentd--start-process
@@ -723,6 +734,7 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
         (setf (agentd--conversation-process conversation) process)
         (agentd--update-mode-lines conversation))
     (error
+     (setf (agentd--conversation-local-prompt conversation) nil)
      (agentd--line conversation
                     (concat "error: " (error-message-string err)) 'error)
      (agentd--start-next conversation))))
