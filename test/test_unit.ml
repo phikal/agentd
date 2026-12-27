@@ -751,12 +751,12 @@ let test_sandbox () =
                       check bool "cwd readable" true
                         (contains_substring
                            ~sub:("(allow file-read*\n  (subpath "
-                                 ^ Sandbox.sbpl_literal (Paths.canonical cwd))
+                                 ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical cwd))
                            profile);
                       check bool "cwd writable" true
                         (contains_substring
                            ~sub:("(allow file-write*\n  (subpath "
-                                 ^ Sandbox.sbpl_literal (Paths.canonical cwd))
+                                 ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical cwd))
                            profile);
                       check bool "device writes allowed" true
                         (contains_substring ~sub:"(literal \"/dev/null\")" profile)
@@ -816,24 +816,24 @@ let test_sandbox () =
                       | _ :: "-p" :: profile :: _ ->
                           check bool "configured directory writable" true
                             (contains_substring
-                               ~sub:("(subpath " ^ Sandbox.sbpl_literal (Paths.canonical cache) ^ ")")
+                               ~sub:("(subpath " ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical cache) ^ ")")
                                profile);
                           check bool "unveiled directory readable" true
                             (contains_substring
-                               ~sub:("(subpath " ^ Sandbox.sbpl_literal (Paths.canonical data) ^ ")")
+                               ~sub:("(subpath " ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical data) ^ ")")
                                profile);
                           check bool "quoted directory escaped" true
                             (contains_substring
                                ~sub:("(subpath "
-                                     ^ Sandbox.sbpl_literal (Paths.canonical weird) ^ ")")
+                                     ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical weird) ^ ")")
                                profile);
                           check bool "TMPDIR writable under seatbelt" true
                             (contains_substring
-                               ~sub:("(subpath " ^ Sandbox.sbpl_literal (Paths.canonical tmpdir) ^ ")")
+                               ~sub:("(subpath " ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical tmpdir) ^ ")")
                                profile);
                           check bool "worktree git directory writable under seatbelt" true
                             (contains_substring
-                               ~sub:("(subpath " ^ Sandbox.sbpl_literal (Paths.canonical gitdir) ^ ")")
+                               ~sub:("(subpath " ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical gitdir) ^ ")")
                                profile)
                       | _ -> fail "expected sandbox-exec -p PROFILE COMMAND")
                   | Error e -> fail ("unexpected full seatbelt error: " ^ e)));
