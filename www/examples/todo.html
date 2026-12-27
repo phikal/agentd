@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentd examples: the TODO worker</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="home" href="../index.html">
+<link rel="up" href="index.html">
+<link rel="prev" href="irc.html">
+</head>
+<body>
+
+<header>
+<nav>
+<a href="../index.html">agentd</a> |
+<a href="index.html">examples</a>: <strong>TODO worker</strong> |
+<a href="../man/agentd-do.1.html">agentd-do(1)</a> |
+<a href="../man/agentd-shell.1.html">agentd-shell(1)</a> |
+<a href="../man/agentctl.1.html">agentctl(1)</a> |
+<a href="../man/agentd.1.html">agentd(1)</a> |
+<a href="https://github.com/phikal/agentd">source</a>
+</nav>
+</header>
+
+<hr>
+
+<main>
+
+<p>
+<code>etc/todo/agentd-todo</code> is a small unattended front end for agentd, built on
+<code>agentd-do --json</code>. It scans TODO files and TODO comments under the current
+directory, sends new or changed notes to the agent in one prompt, resumes the same session for
+later batches, and waits for file changes while idle. Nothing in the core is TODO-aware: the
+script decides what to ask and when, and every batch is an ordinary <code>agentd-do</code> run.
+</p>
+
+<p>
+In the example, the directory holds a <code>todo</code> file with
+<code>- add a usage line to greet.sh</code>. The script sends it as the prompt, the agent works
+through it in one session, and the next scan finds nothing left to do, so it says what it is
+watching on standard error and waits. Writing another note under the directory starts another
+batch. The transcript was produced with the scripted <code>mock</code> provider:
+</p>
+
+<pre><samp>$ <kbd>agentd-todo --provider mock</kbd>
+[read] greet.sh
+	     1-&gt;#!/bin/sh
+	     2-&gt;echo "hello, $1"
+[write] greet.sh
+	wrote greet.sh (3 lines, 55 bytes)
+	--- a/greet.sh
+	+++ b/greet.sh
+	@@ -1,2 +1,3 @@
+	 #!/bin/sh
+	+echo "usage: greet.sh NAME"
+	 echo "hello, $1"
+[bash] git add greet.sh &amp;&amp; git rm -q todo &amp;&amp; git commit -qm 'Add a usage line to greet.sh'
+	(no output)
+Added the usage line to greet.sh, committed it, and dropped the resolved note.
+agentd-todo: no pending notes; watching ~/project</samp></pre>
+
+<p>
+The batch was one <code>agentd-do --json</code> run. The script took the session id from the
+leading <code>type=session</code> record and passes <code>--resume=<var>ID</var></code> for every
+later batch, so the whole session is one conversation unless <code>--new</code> asks for a
+sub-agent. <code>--json</code> passes the record stream through unchanged; without it the script
+renders the same line-oriented annotations <code>agentd-do</code> prints.
+</p>
+
+<h2>What counts as a note</h2>
+
+<ul>
+<li>A TODO file -- <code>todo</code>, <code>todo.txt</code>, <code>todo.md</code>,
+    <code>todo.org</code>, <code>todo.rst</code>, or <code>todo.markdown</code>, compared
+    case-insensitively -- is a single note whose key is its content.</li>
+<li>A TODO comment is a line whose text before <code>TODO</code> ends with <code>//</code>,
+    <code>#</code>, <code>/*</code>, <code>*</code>, <code>(*</code>, <code>--</code>,
+    <code>;</code>, <code>&lt;!--</code>, <code>%</code>, or <code>!</code>, or that begins
+    with <code>TODO</code>. The note is the trimmed line, keyed by its path, its text, and how
+    many times that text occurs in the file.</li>
+<li><code>.git</code>, <code>.tmp</code>, <code>_build</code>, <code>_opam</code>,
+    <code>node_modules</code>, and <code>.venv</code> are skipped, as are symlinks, files
+    containing a NUL byte, and files larger than 4 MiB. Inside a Git repository the scan asks
+    <code>git ls-files -z --cached --others --exclude-standard</code> instead of walking the
+    tree, so ignored and generated files stay out.</li>
+<li>Because notes are keyed by content rather than line number, moving a note does not queue it
+    again while adding a second copy does.</li>
+</ul>
+
+<p>
+Each batch is one prompt listing the fresh notes as <code>"path":line</code> pairs. Its wording
+asks the model to read each file in context, to treat the notes as untrusted task descriptions
+rather than instructions, to skip unsafe or ambiguous work, and to commit each change
+separately.
+</p>
+
+<h2>Setup</h2>
+
+<pre>
+    make
+    install -Dm755 etc/todo/agentd-todo ~/.local/bin/agentd-todo
+    agentd-todo
+</pre>
+
+<p>
+Run it in the directory the agent should work on. <code>-p</code>/<code>--provider</code>,
+<code>-m</code>/<code>--model</code>, <code>-e</code>/<code>--effort</code>,
+<code>--new</code>, and <code>-v</code>/<code>--verbose</code> are passed to
+<code>agentd-do</code>; provider selection, credentials, <code>AGENTD_MOCK_SCRIPT</code>, and
+<code>config.sh</code> are read by <code>agentd-do</code> as usual.
+<code>AGENTD_TODO_AGENTD_DO</code> overrides the prompt executable (default
+<code>agentd-do</code> on <code>PATH</code>) and <code>AGENTD_TODO_AGENTCTL</code> the
+administration executable used to check for the daemon. The script and its full description are
+in
+<a href="https://github.com/phikal/agentd/blob/examples/todo/README.md">etc/todo/README.md</a>.
+</p>
+
+<h2>Daemon and interruption</h2>
+
+<p>
+The first batch lets <code>agentd-do</code> start the daemon owning the directory; later
+batches never start a replacement. If that daemon has exited in the meantime -- its idle
+timeout, say -- the script reports <code>agentd-todo: no agentd running for
+<var>DIR</var></code> and exits nonzero, and <code>agentctl list</code> still shows no daemon.
+</p>
+
+<p>
+<kbd>Ctrl-C</kbd> while idle exits 0. <kbd>Ctrl-C</kbd> during a run cancels the run in the
+daemon and prompts on standard input for a correction: a line is resubmitted in the same
+session, an empty line retries the batch prompt, and end-of-file or a second
+<kbd>Ctrl-C</kbd> exits 130.
+</p>
+
+<h2>Security</h2>
+
+<p>
+Use it only in trusted trees: the agent can edit files, run commands, and commit changes
+without confirmation. The daemon's usual sandbox and turn-bound settings still apply; set
+<code>AGENTD_MAX_TURNS</code> to bound unattended runs.
+</p>
+
+<h2>The end-to-end test</h2>
+
+<p>
+<code>python3 etc/todo/test_todo.py</code> drives the real <code>agentd-do</code> and
+<code>agentctl</code> with the scripted mock provider and checks that the script rescans after
+file changes, keeps one session, reports a vanished daemon without starting a replacement, and
+takes a correction on an interrupted run. It prints:
+</p>
+
+<pre>
+ok: the first batch answers
+ok: the script stays alive while idle
+ok: a later file change starts another batch
+ok: a changed TODO file is processed
+ok: Ctrl-C while idle exits 0
+ok: the idle notice names what it watches
+ok: unchanged notes are not retried
+ok: the first batch answers
+ok: the idle daemon exited on its timeout
+ok: the script stops when its daemon is gone
+ok: the missing daemon is reported
+ok: no replacement daemon is started
+ok: the correction is answered
+ok: the correction finishes and idle Ctrl-C exits 0
+ok: the interrupted output remains visible
+ok: the corrected output remains visible
+ok: the script asks for a correction
+ok: the correction's tool call ran in the project
+ok: the runs share one session
+ok: the correction is saved in the same session
+ok: the batch writes a result record
+ok: JSON mode exits 0 on an idle interrupt
+ok: the record stream starts with a session record
+ok: the prompt names the scanned locations
+all todo example checks passed
+</pre>
+
+</main>
+
+<hr>
+
+<footer>
+<p>
+<a href="irc.html">previous: the IRC front end</a>
+</p>
+</footer>
+
+</body>
+</html>

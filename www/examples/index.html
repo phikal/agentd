@@ -16,7 +16,6 @@
 <strong>examples</strong> |
 <a href="../man/agentd-do.1.html">agentd-do(1)</a> |
 <a href="../man/agentd-shell.1.html">agentd-shell(1)</a> |
-<a href="../man/agentd-todo.1.html">agentd-todo(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -53,6 +52,9 @@ offline. Paths and session ids are shortened for reading.
     stream and a small state API.</li>
 <li><a href="irc.html">IRC front end</a> -- <code>etc/irc/agentd-ircd</code>, a localhost IRC
     server whose channels are separate agentd sessions and workspaces.</li>
+<li><a href="todo.html">TODO worker</a> -- <code>etc/todo/agentd-todo</code>, an unattended
+    front end that scans TODO notes, sends them in batches through
+    <code>agentd-do --json</code>, and watches for more.</li>
 </ul>
 
 </main>
