@@ -1014,7 +1014,7 @@ is inserted after it.  Signal an error with agentctl's diagnostics when it
 exits unsuccessfully."
   (let* ((default-directory (agentd--canonical directory))
          (output (generate-new-buffer " *agentd-agentctl-output*"))
-         (errors (generate-new-buffer " *agentd-agentctl-errors*")))
+         (errors (make-temp-file "agentd-errors")))
     (unwind-protect
         (let ((status (apply #'process-file
                              agentd-agentctl-program nil (list output errors) nil
@@ -1022,23 +1022,21 @@ exits unsuccessfully."
                                      (cdr arguments)))))
           (unless (and (integerp status) (zerop status))
             (let ((text (string-trim
-                         (concat (with-current-buffer errors (buffer-string))
-                                 (with-current-buffer output (buffer-string))))))
-              (error "agentctl %s: %s"
-                     (string-join arguments " ")
-                     (if (string-empty-p text)
-                         (format "exit status %s" status)
-                       text))))
+                         (with-current-buffer output
+                           (goto-char (point-min))
+                           (insert-file-contents errors)
+                           (buffer-string)))))
+              (error "agentctl %s (status %s): %s"
+                     (string-join arguments " ") status
+                     (if (string-empty-p text) "no diagnostics" text))))
           (with-current-buffer output
             (goto-char (point-min))
-            (let ((done nil))
-              (while (not done)
-                (skip-chars-forward " \t\r\n")
-                (if (eobp)
-                    (setq done t)
-                  (funcall function (agentd--read-json)))))))
+            (while (progn
+                     (skip-chars-forward " \t\r\n")
+                     (not (eobp)))
+              (funcall function (agentd--read-json)))))
       (when (buffer-live-p output) (kill-buffer output))
-      (when (buffer-live-p errors) (kill-buffer errors)))))
+      (delete-file errors)))))
 
 (defun agentd--providers (root)
   "Return the ids of available, non-internal providers at ROOT."

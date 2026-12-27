@@ -56,11 +56,12 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
 (ert-deftest agentd-agentctl-signals-on-failure ()
   (cl-letf (((symbol-function 'process-file)
              (lambda (_program _infile destination _display &rest _arguments)
-               (with-current-buffer (nth 1 destination) (insert "no daemon\n"))
+               (with-temp-file (nth 1 destination) (insert "no daemon\n"))
                1)))
     (let ((err (should-error (agentd--agentctl '("list") temporary-file-directory
                                                #'ignore))))
-      (should (string-match-p "agentctl list: no daemon" (error-message-string err))))))
+      (should (equal "agentctl list (status 1): no daemon"
+                     (error-message-string err))))))
 
 (ert-deftest agentd-record-renders-records-and-tracks-selection ()
   (agentd-test--with-conversation
