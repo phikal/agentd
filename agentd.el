@@ -72,8 +72,10 @@ Assume it is on PATH alongside `agentd-do-program'."
 (defcustom agentd-open-files t
   "Open files in Emacs when the agent reads or edits them.
 When non-nil, `read', `write', and `edit' tool calls open their target file
-in a window, reusing a buffer that already visits it and reverting it when
-clean so the agent's view is shown."
+and, while the conversation's transcript is displayed in a window, show it
+directly above that transcript in a single activity window, reusing a
+buffer that already visits it and reverting it when clean so the agent's
+view is shown."
   :type 'boolean)
 
 (defcustom agentd-prompt "> "
@@ -240,12 +242,72 @@ project without changing the project's default conversation."
   "Return CONVERSATION's lock record for BUFFER, or nil."
   (assoc buffer (agentd--conversation-locks conversation)))
 
+(defun agentd--transcript-window (conversation)
+  "Return a window displaying CONVERSATION's transcript, or nil.
+Prefer a window on the selected frame."
+  (let ((buffer (agentd--conversation-buffer conversation)))
+    (and (buffer-live-p buffer)
+         (or (get-buffer-window buffer)
+             (get-buffer-window buffer t)))))
+
+(defun agentd--window-directly-above-p (window other)
+  "Return non-nil when WINDOW sits directly above OTHER."
+  (let ((w (window-edges window))
+        (o (window-edges other)))
+    (and (= (nth 0 w) (nth 0 o))
+         (= (nth 2 w) (nth 2 o))
+         (= (nth 3 w) (nth 1 o)))))
+
+(defun agentd--activity-window (conversation transcript-window)
+  "Return CONVERSATION's activity window directly above TRANSCRIPT-WINDOW.
+Reuse the window already above TRANSCRIPT-WINDOW when it is CONVERSATION's
+activity window; otherwise split TRANSCRIPT-WINDOW to create one and
+discard any stale activity window of CONVERSATION.  Return nil when the
+window cannot be created."
+  (let ((above (window-prev-sibling transcript-window)))
+    (if (and above
+             (eq (window-parameter above 'agentd-activity) conversation)
+             (agentd--window-directly-above-p above transcript-window))
+        above
+      (let ((window (ignore-errors
+                      (split-window transcript-window nil 'above))))
+        (when window
+          (let ((stale nil))
+            (walk-windows
+             (lambda (other)
+               (when (eq (window-parameter other 'agentd-activity)
+                         conversation)
+                 (push other stale)))
+             'no-minibuf t)
+            (dolist (other stale)
+              (ignore-errors (delete-window other))))
+          (set-window-parameter window 'agentd-activity conversation)
+          window)))))
+
+(defun agentd--display-activity (conversation buffer)
+  "Show BUFFER in CONVERSATION's activity window beside its transcript.
+Do nothing unless CONVERSATION's transcript is displayed in a window.
+BUFFER is moved out of any other window or frame it is displayed in, so it
+is always shown directly above the transcript in the conversation's single
+activity window.  Return non-nil when BUFFER was displayed."
+  (let ((transcript (agentd--transcript-window conversation)))
+    (when transcript
+      (let ((window (agentd--activity-window conversation transcript)))
+        (when window
+          (dolist (other (get-buffer-window-list buffer 'nomini t))
+            (unless (eq other window)
+              (ignore-errors (switch-to-prev-buffer other))))
+          (set-window-buffer window buffer)
+          t)))))
+
 (defun agentd--open-file (conversation path)
   "Open the file named PATH in CONVERSATION, showing its fresh contents.
 PATH is relative to the conversation root unless absolute.  A buffer that
 already visits the file is reused; when clean it is reverted so external
-changes are visible.  Directories and files that cannot be visited are
-ignored.  Return the buffer, or nil when nothing was opened."
+changes are visible.  When the conversation's transcript is displayed, the
+file is shown above it in the activity window.  Directories and files that
+cannot be visited are ignored.  Return the buffer, or nil when nothing was
+opened."
   (let* ((root (agentd--conversation-root conversation))
          (file (expand-file-name path root))
          (buffer (or (find-buffer-visiting file)
@@ -256,7 +318,7 @@ ignored.  Return the buffer, or nil when nothing was opened."
         (when (and (not (buffer-modified-p))
                    (not (verify-visited-file-modtime buffer)))
           (revert-buffer :ignore-auto :no-confirm t)))
-      (display-buffer buffer))
+      (agentd--display-activity conversation buffer))
     buffer))
 
 (defun agentd--lock-file (conversation path)

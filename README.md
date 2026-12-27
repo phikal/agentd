@@ -34,9 +34,12 @@ Transcript and queue buffers show the conversation status in the mode line: runn
 the current model, the number of queued prompts, and the run id.
 `agentd-open-files` (on by default) opens the file a `read`, `write`, or `edit` tool call
 targets, reusing a buffer that already visits it and reverting it when clean so the agent's
-view is shown. `agentd-lock-file-buffers` (on by default) then makes a visited file buffer
-read-only while a `write` or `edit` tool call targets that file, and reverts clean external
-changes once the run finishes.
+view is shown. While the transcript is displayed in a window, the file is shown directly above
+it in a single activity window, split from the transcript window when needed; the same window is
+reused for each subsequent file, and a buffer displayed in another window or frame is moved out
+of it. Without a displayed transcript nothing is shown. `agentd-lock-file-buffers` (on by
+default) then makes a visited file buffer read-only while a `write` or `edit` tool call
+targets that file, and reverts clean external changes once the run finishes.
 
 ## Commands
 
