@@ -577,12 +577,14 @@ let test_sandbox () =
               check bool "auto enabled when bwrap found" true (Sandbox.enabled cfg);
               (match Sandbox.command cfg ~cwd ~shell ~argv with
               | Ok (executable, args) ->
+                  let joined = String.concat " " args in
                   check string "runs bwrap" fake_bwrap executable;
+                  check bool "system directories read-only" true
+                    (contains_substring ~sub:"--ro-bind /usr /usr" joined);
                   check bool "root remounted read-only" true
-                    (contains_substring ~sub:"--ro-bind" (String.concat " " args));
+                    (contains_substring ~sub:"--remount-ro /" joined);
                   check bool "cwd bound writable" true
-                    (contains_substring ~sub:("--bind " ^ Paths.canonical cwd)
-                       (String.concat " " args));
+                    (contains_substring ~sub:("--bind " ^ Paths.canonical cwd) joined);
                   check bool "command preserved after separator" true
                     (match List.rev args with
                     | "echo hi" :: "-c" :: s :: _ -> s = shell
@@ -649,6 +651,31 @@ let test_sandbox () =
               check bool "configured directory writable" true
                 (contains_substring ~sub:("--bind " ^ Paths.canonical cache) joined)
           | Error e -> fail ("unexpected writable sandbox error: " ^ e));
+          (* sandbox.unveil exposes additional directories read-only. *)
+          let data = Filename.concat outside "data" in
+          Unix.mkdir data 0o755;
+          let unveil =
+            {
+              Config.env =
+                [
+                  ("AGENTD_SANDBOX", "on");
+                  ("AGENTD_SANDBOX_BWRAP", fake_bwrap);
+                  ("AGENTD_SANDBOX_UNVEIL", data);
+                ];
+            }
+          in
+          (match Sandbox.command unveil ~cwd ~shell ~argv with
+          | Ok (_, args) ->
+              let joined = String.concat " " args in
+              check bool "unveiled directory readable" true
+                (contains_substring ~sub:("--ro-bind " ^ Paths.canonical data ^ " "
+                                          ^ Paths.canonical data)
+                   joined);
+              check bool "symlinked system directories keep their path" true
+                (if Sys.file_exists "/bin" && Sys.is_directory "/bin" then
+                   contains_substring ~sub:"--ro-bind /bin /bin" joined
+                 else true)
+          | Error e -> fail ("unexpected unveil sandbox error: " ^ e));
           (* Native file tools may only write inside the session directory. *)
           let on = cfg_of (Some "on") in
           check bool "inside cwd allowed" true

@@ -167,7 +167,7 @@ Shell used by the bash tool; default
 else
 .Cm sh .
 .It Ev AGENTD_SANDBOX
-Confine tool writes to the session directory with
+Confine tool reads and writes to the session directory with
 .Xr bwrap 1 ;
 default
 .Cm auto .
@@ -184,6 +184,9 @@ session directory;
 .Pa /tmp
 is always included; default
 .Cm /tmp .
+.It Ev AGENTD_SANDBOX_UNVEIL
+Colon-separated directories exposed read-only inside the sandbox in addition to
+the default system set; everything else is inaccessible; default empty.
 .It Ev AGENTD_GIT_AUTHOR_NAME
 Author name for Git commits created by tools; default the model that made the
 commit.
@@ -415,7 +418,8 @@ record.
 .Sh SANDBOX
 When
 .Xr bwrap 1
-is available, tool writes are confined to the session working directory:
+is available, tool reads and writes are confined to the session working
+directory:
 .Cm bash
 commands and background tasks run under
 .Cm bwrap
@@ -429,15 +433,27 @@ provided, and the session directory,
 .Pa /tmp ,
 and any directories in
 .Ev AGENTD_SANDBOX_WRITABLE
-bound writable, while the native
-write and edit tools refuse paths outside that directory, including symlinked
-parents.
-Reads remain unrestricted.
+bound writable.
+Only a small default set of system directories
+.Pa /usr ,
+.Pa /bin ,
+.Pa /lib ,
+.Pa /lib64 ,
+.Pa /sbin ,
+.Pa /etc ,
+the agentd runtime directory, and the directory holding the agentd executable
+are exposed read-only; everything else, including
+.Pa /home ,
+is invisible unless listed in
+.Ev AGENTD_SANDBOX_UNVEIL .
+The native
+write and edit tools refuse paths outside the session directory, including
+symlinked parents.
 .Pp
 The daemon, provider HTTP connections, and client and
 daemon-to-daemon Unix sockets stay outside the sandbox, and commands inside
 .Cm bash
-can still read the filesystem and connect to the daemon socket.
+can connect to the daemon socket.
 .Pp
 .Ev AGENTD_SANDBOX
 controls it:
@@ -450,9 +466,11 @@ requires it, and
 .Cm off
 disables it.
 .Ev AGENTD_SANDBOX_BWRAP
-selects a specific binary, and
+selects a specific binary,
 .Ev AGENTD_SANDBOX_WRITABLE
-names additional writable directories.
+names additional writable directories, and
+.Ev AGENTD_SANDBOX_UNVEIL
+names additional read-only directories.
 The daemon resolves the setting on each request, so restart a daemon for
 environment-variable changes other than provider keys to take effect, while a
 .Pa config.sh

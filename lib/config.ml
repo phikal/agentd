@@ -97,8 +97,8 @@ let settings : setting list =
       description = "Shell for the bash tool (default: bash, else sh)" };
     { key = "sandbox"; env = "AGENTD_SANDBOX"; default = "auto"; value_kind = `String;
       description =
-        "Confine tool writes to the session directory with bwrap (auto uses bwrap when available; \
-         on requires it; off disables)" };
+        "Confine tool reads and writes to the session directory with bwrap (auto uses bwrap when \
+         available; on requires it; off disables)" };
     { key = "sandbox.bwrap"; env = "AGENTD_SANDBOX_BWRAP"; default = ""; value_kind = `String;
       description = "Path to the bubblewrap binary (default: bwrap on PATH)" };
     { key = "sandbox.writable"; env = "AGENTD_SANDBOX_WRITABLE"; default = "/tmp";
@@ -106,6 +106,10 @@ let settings : setting list =
       description =
         "Colon-separated directories kept writable inside the sandbox in addition to the \
          session directory; /tmp is always included" };
+    { key = "sandbox.unveil"; env = "AGENTD_SANDBOX_UNVEIL"; default = ""; value_kind = `String;
+      description =
+        "Colon-separated directories exposed read-only inside the sandbox in addition to the \
+         default system set; everything else is inaccessible" };
     { key = "git.author_name"; env = "AGENTD_GIT_AUTHOR_NAME"; default = "";
       value_kind = `String;
       description =

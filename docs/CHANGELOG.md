@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- The bubblewrap sandbox now confines reads as well as writes: `bash` commands and background
+  tasks see only the session working directory, the writable directories, a small default set of
+  system directories (`/usr`, `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc`), the agentd runtime and
+  executable directories, and any directories in the new `sandbox.unveil` setting
+  (`AGENTD_SANDBOX_UNVEIL`); everything else, including `$HOME`, is invisible unless explicitly
+  unveiled. The daemon, provider connections, and client/daemon sockets stay outside the sandbox.
+
 - `agentd-todo` left the core: the unattended TODO workflow is now the standalone
   `agentd-todo` script on the `examples/todo` branch, built on `agentd-do --json`.
   `agentd-do` and `agentd-shell` remain the prompt clients, and the `-todo`
