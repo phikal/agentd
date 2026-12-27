@@ -1,8 +1,8 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
-(* Daemon registry: which directory each agentd owns, where its socket lives, and how requests
-   resolve to the closest owning daemon. Ownership is by longest matching directory root; roots
-   may nest, and duplicate roots are refused. *)
+(* Daemon registry: which directory each agentd inhabits, where its socket lives, and how
+   requests resolve to the closest inhabiting daemon. Residence is determined by the longest
+   matching directory root; roots may nest, and duplicate roots are refused. *)
 
 type daemon = {
   id : string;
@@ -149,7 +149,7 @@ let register (d : daemon) =
       let existing = read_entries () in
       match List.find_opt (fun e -> e.root = d.root) existing with
       | Some e ->
-          Error (Printf.sprintf "a daemon already owns %s (pid %d)" e.root e.pid)
+          Error (Printf.sprintf "a daemon already inhabits %s (pid %d)" e.root e.pid)
       | None ->
           write_entry_locked d;
           Ok ())

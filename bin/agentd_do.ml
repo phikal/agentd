@@ -20,7 +20,7 @@ let cmd =
         [
           `S Manpage.s_description;
           `P
-            "Talks to the closest agentd daemon owning the current directory, starting one \
+            "Talks to the closest agentd daemon inhabiting the current directory, starting one \
              when needed. --new instead starts a sub-agent rooted at the current directory. \
              Use --resume=latest to continue the newest session, and agentctl attach to \
              replay the directory's active run.";

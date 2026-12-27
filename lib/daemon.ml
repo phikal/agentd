@@ -1,7 +1,8 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
-(* The agentd server: owns a directory tree, serves clients over a Unix socket, executes prompts
-   and tools, and forwards work across daemons when another daemon owns the target directory. *)
+(* The agentd server: inhabits a directory tree, serves clients over a Unix socket, executes
+   prompts and tools, and forwards work across daemons when another daemon inhabits the target
+   directory. *)
 
 open Eio.Std
 
@@ -729,7 +730,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
     let outcome =
       try
         Switch.run @@ fun sw ->
-            (* Claim the root under the registry lock: refuse a duplicate live owner, and only
+            (* Claim the root under the registry lock: refuse a duplicate live daemon, and only
                then remove a stale socket path and bind our own. *)
             let claim =
               Registry.with_lock @@ fun () ->
@@ -741,7 +742,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~root =
               with
               | Some existing ->
                   Error
-                    (Printf.sprintf "a daemon already owns %s (pid %d)" existing.Registry.root
+                    (Printf.sprintf "a daemon already inhabits %s (pid %d)" existing.Registry.root
                        existing.pid)
               | None ->
                   Registry.clear_stop_marker root;

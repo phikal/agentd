@@ -22,10 +22,10 @@ language.
 ## Architecture
 
 `agentd` is a per-directory daemon; `agentd-do` and `agentd-shell` are the prompt
-clients, while `agentctl` administers daemons, sessions, and runs. A daemon owns
+clients, while `agentctl` administers daemons, sessions, and runs. A daemon inhabits
 one directory tree and every session, provider stream, tool execution, and background task for
-that tree. Clients talk to the closest owning daemon over a Unix socket using newline-delimited
-JSON. Daemons forward requests and file-tool calls to the owning daemon when another daemon owns
+that tree. Clients talk to the closest daemon inhabiting the directory over a Unix socket using
+newline-delimited JSON. Daemons forward requests and file-tool calls to the daemon inhabiting
 the target directory.
 
 Modules under `lib/`:
@@ -43,7 +43,7 @@ Modules under `lib/`:
 - `agent.ml` and `compact.ml`: the turn loop, tool dispatch, session persistence, and context
   compaction.
 - `tools.ml` and `task.ml`: read/write/edit/bash/wait tools and background process tasks.
-- `daemon.ml`, `registry.ml`, `protocol.ml`, `client.ml`: daemon, directory ownership registry,
+- `daemon.ml`, `registry.ml`, `protocol.ml`, `client.ml`: daemon, directory residence registry,
   JSONL RPC framing, and client connection helpers.
 - `prompt.ml`, `render.ml`, `diag.ml`: model-facing prompt text, plain REPL rendering, and
   optional trace/transcript logs.

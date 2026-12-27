@@ -48,8 +48,8 @@ Reusable prompts are files; mention one by path. Project conventions belong in `
 ### Daemon per directory
 
 Long-lived daemons keep sessions, provider streams, and background tasks alive across CLI
-invocations and clients. A daemon owns its directory tree; nested daemons own their own subtrees,
-and daemons forward work rather than touching files another daemon owns. The registry and
+invocations and clients. A daemon inhabits its directory tree; nested daemons inhabit their own subtrees,
+and daemons forward work rather than touching files another daemon inhabits. The registry and
 duplicate-root refusal keep daemons from conflicting.
 
 ### Small dependency footprint

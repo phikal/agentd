@@ -12,7 +12,7 @@ let subcommands =
     ("attach", "follow a run already executing in the daemon");
     ("sessions", "list recorded sessions for a directory");
     ("list", "list running daemons");
-    ("status", "show the daemon owning a directory");
+    ("status", "show the daemon inhabiting a directory");
     ("queue", "list the runs a daemon knows about");
     ("providers", "list configured providers");
     ("models", "list a provider's available models");

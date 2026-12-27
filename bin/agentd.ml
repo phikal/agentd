@@ -7,7 +7,7 @@ let () = Child.handle_helper_mode ()
 
 let root_term =
   let doc =
-    "Directory this daemon owns, including subdirectories without their own daemon. \
+    "Directory this daemon inhabits, including subdirectories without a daemon of their own. \
      Defaults to the current working directory."
   in
   Arg.(value & pos 0 string "" & info [] ~docv:"DIRECTORY" ~doc)

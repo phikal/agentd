@@ -9,6 +9,9 @@
   run id, and the resume hint prints `agentd-do --resume=latest` instead of a session id; the
   `--json` output still carries every field.
 
+- Text and messages now say that a daemon "inhabits" a directory tree instead of "owning" it, so
+  that "own" refers only to file-system ownership.
+
 - The bubblewrap sandbox now confines reads as well as writes: `bash` commands and background
   tasks see only the session working directory, the writable directories, a small default set of
   system directories (`/usr`, `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc`), the agentd runtime and

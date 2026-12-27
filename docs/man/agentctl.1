@@ -160,7 +160,7 @@ and
 .Cm started ;
 the output is empty when no daemon is running.
 .It Cm status Op Ar directory
-Show the daemon owning
+Show the daemon inhabiting
 .Ar directory
 (default: current directory): its
 root, process id, protocol generation, version, children, and background
@@ -173,7 +173,7 @@ and
 .Cm tasks
 fields.
 .It Cm queue Op Ar directory
-List the runs the daemon owning
+List the runs the daemon inhabiting
 .Ar directory
 (default: current directory) knows about, newest first, with each run's id,
 state
@@ -192,7 +192,7 @@ and
 .Cm queue_position
 when queued.
 .Cm agentctl queue
-never starts a daemon and exits 1 when none owns
+never starts a daemon and exits 1 when no daemon inhabits
 .Ar directory .
 .It Cm providers
 List the configured providers with their display name, wire kind, whether each
@@ -224,7 +224,7 @@ and
 .Cm model .
 An unknown or unavailable provider exits 1.
 .It Cm stop Op Ar directory
-Gracefully stop the closest daemon owning
+Gracefully stop the closest daemon inhabiting
 .Ar directory
 and every daemon rooted below it: new prompts are refused, queued runs are
 cancelled, in-flight runs finish, then each daemon exits, children first.
@@ -235,7 +235,7 @@ write one JSON object per daemon in stop order carrying
 and
 .Cm stopped .
 .It Cm kill Op Ar directory
-Forcefully stop the closest daemon owning
+Forcefully stop the closest daemon inhabiting
 .Ar directory
 and every daemon rooted below it, escalating to
 .Dv SIGKILL
@@ -257,7 +257,7 @@ Prompts submitted through
 .Xr agentd-do 1
 or
 .Xr agentd-shell 1
-become runs owned by the daemon.
+become runs of the daemon.
 A run continues even if its client disconnects, and its events and final result
 are kept in a daemon-side journal.
 .Pp

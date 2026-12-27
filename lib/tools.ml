@@ -2,7 +2,7 @@
 
 (* Tool definitions and local execution: read, write, edit, bash, and wait.
 
-   File tools resolve relative paths against the session directory; when another daemon owns the
+   File tools resolve relative paths against the session directory; when another daemon inhabits the
    target path, the serving daemon forwards the call to that daemon instead of touching the file
    itself. [bash] runs commands in the session directory with combined stdout and stderr. A
    command that outlives its timeout detaches into a background task rather than being killed;
@@ -261,7 +261,7 @@ let write_tool ctx args =
       | Error e, _ | _, Error e -> e
       | Ok raw_path, Ok content -> (
           let path = Paths.resolve ~cwd:ctx.cwd raw_path in
-          (* Check before forwarding: the owning daemon only confines writes to its own root. *)
+          (* Check before forwarding: the inhabiting daemon only confines writes to its root. *)
           match write_denied ctx "write" path with
           | Some denied -> denied
           | None -> (
@@ -411,7 +411,7 @@ let edit_tool ctx args =
       | Error e, _ | _, Error e -> e
       | Ok raw_path, Ok edits -> (
           let path = Paths.resolve ~cwd:ctx.cwd raw_path in
-          (* Check before forwarding: the owning daemon only confines writes to its own root. *)
+          (* Check before forwarding: the inhabiting daemon only confines writes to its root. *)
           match write_denied ctx "edit" path with
           | Some denied -> denied
           | None -> (

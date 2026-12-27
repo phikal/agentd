@@ -1011,7 +1011,7 @@ let wait_for_file path timeout =
   in
   go ()
 
-(* A client must not fail with "unknown method" when the daemon owning its directory predates the
+(* A client must not fail with "unknown method" when the daemon inhabiting its directory predates
    binary: it stops that daemon and starts one of its own. *)
 let test_e2e_stale_daemon () =
   with_integration ~script_text:"text served by fresh daemon\nend-turn\n" "stale" (fun t ->
@@ -1045,7 +1045,7 @@ let test_e2e_stale_daemon () =
               in
               check bool "stale daemon was stopped" true (wait_exit 100);
               let owner = Registry.find_by_root t.proj in
-              check bool "a current daemon owns the root"
+              check bool "a current daemon inhabits the root"
                 true
                 (match owner with Some d -> d.Registry.pid <> stale_pid | None -> false))))
 
@@ -1690,7 +1690,7 @@ print("history=%s" % (open(history).read().strip() if os.path.exists(history) el
                     [ "first prompt"; "first prompt" ] user_texts))
   | _ -> ()
 
-(* The daemon commands report the protocol generation, list the owner, and clean up on stop. *)
+(* The daemon commands report the protocol generation, list the daemon, and clean up on stop. *)
 let test_e2e_daemon_lifecycle () =
   with_integration ~script_text:"text hi\nend-turn\n" "daemon-lifecycle" (fun t ->
       let root = Paths.canonical t.proj in
@@ -1709,7 +1709,7 @@ let test_e2e_daemon_lifecycle () =
       let stopped = agentctl t [ "stop"; t.proj ] [] in
       check int "stop exit 0" 0 (exit_code stopped);
       check bool "stop names the daemon" true
-        (contains_substring ~sub:("stopped daemon for " ^ root) stopped.stdout);
+        (contains_substring ~sub:("stopped daemon inhabiting " ^ root) stopped.stdout);
       check string "list is empty after stop" "no daemons running\n"
         (agentctl t [ "list" ] []).stdout;
       check int "a second stop finds nothing" 1

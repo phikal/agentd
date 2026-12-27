@@ -9,7 +9,7 @@ let verbose_doc =
   "Show the provider and model on separate lines, along with other diagnostics, on standard error."
 
 let new_doc =
-  "Start a sub-agent in the current directory instead of using the closest owning agent."
+  "Start a sub-agent in the current directory instead of using the closest inhabiting daemon."
 
 let resume_doc =
   "Resume a session by ID or unique prefix, or 'latest' for the most recent session. Use \

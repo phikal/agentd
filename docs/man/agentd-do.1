@@ -18,13 +18,13 @@
 .Nm
 is the one-shot user interface for
 .Xr agentd 1 .
-It connects to the closest daemon owning the current working directory over a
-Unix domain socket, starting a daemon at the Git repository root (or at the
-current directory outside Git) when none owns the directory.
+It connects to the closest daemon inhabiting the current working directory over
+a Unix domain socket, starting a daemon at the Git repository root (or at the
+current directory outside Git) when no daemon inhabits the directory.
 With
 .Fl -new ,
 it instead starts a sub-agent rooted at the current directory, even when a
-daemon already owns a parent directory.
+daemon already inhabits a parent directory.
 .Pp
 Positional arguments form the prompt.
 Piped or redirected input is appended after positional prompt arguments as
@@ -85,7 +85,7 @@ Errors and warnings go to standard error in both modes.
 Write a JSONL stream of conversation and result records instead of plain text.
 .It Fl -new
 Start a sub-agent in the current directory instead of using the closest
-owning agent, even when a daemon already owns a parent directory.
+inhabiting daemon, even when a daemon already inhabits a parent directory.
 .It Fl r , Fl -resume Op = Ns Ar id
 Resume a session by
 .Ar id
@@ -126,7 +126,7 @@ Show command help.
 Show the version.
 .El
 .Sh RUNS, QUEUEING, AND RE-ATTACHMENT
-A prompt becomes a run owned by the daemon, identified by a run id.
+A prompt becomes a run of the daemon, identified by a run id.
 The run continues in the daemon even if the client disconnects, and its events
 and final result are kept in a daemon-side journal so the client can attach,
 detach, and re-attach without losing output.
@@ -265,7 +265,7 @@ The model can call
 and
 .Cm wait .
 File tools resolve relative paths against the session directory; when another
-daemon owns the target path, the serving daemon forwards the call to that
+daemon inhabits the target path, the serving daemon forwards the call to that
 daemon.
 .Cm write
 and

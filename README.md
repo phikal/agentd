@@ -1,7 +1,7 @@
 Agentd is a CLI coding assistant split into a per-directory daemon and small
 clients:
 
-- `agentd` owns a sub-tree of the file system and does the actual work on your
+- `agentd` inhabits a sub-tree of the file system and does the actual work on your
   system. If possible, it is isolated to only write files in the directory it
   manages.
 - `agentd-do` runs one prompt to completion and `agentd-shell` provides an
@@ -24,7 +24,7 @@ agentd-do "fix the failing test"   # one prompt, then exit
 agentd-shell                       # interactive REPL; !cmd runs a shell command
 ```
 
-The user interfaces start the daemon that owns the directory on demand.
+The user interfaces start the daemon that inhabits the directory on demand.
 `agentctl list`, `agentctl status`, and `agentctl stop` inspect and manage it.
 Use `agentd-do --resume=latest` to continue the newest session and
 `agentctl attach` to follow the directory's active run.

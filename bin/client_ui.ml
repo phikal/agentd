@@ -777,7 +777,7 @@ let status_command ~(opts : opts) rest =
       Eio_main.run @@ fun env ->
       (match Registry.owner_of dir with
       | None ->
-          prerr_plain_line (Printf.sprintf "no daemon owns %s" dir);
+          prerr_plain_line (Printf.sprintf "no daemon inhabits %s" dir);
           1
       | Some daemon -> (
           try
@@ -826,7 +826,7 @@ let status_command ~(opts : opts) rest =
       prerr_endline "usage: agentctl status [DIR]";
       2
 
-(* 'agentctl queue': list the runs the owning daemon knows about for a directory, so a run id
+(* 'agentctl queue': list the runs the daemon inhabiting a directory knows about, so a run id
    can be found later for 'agentctl attach'. Never starts a daemon. *)
 let runs_command ~(opts : opts) rest =
   match rest with
@@ -1277,7 +1277,7 @@ let tree_stop_command ~(opts : opts) ~action rest =
       Eio_main.run @@ fun env ->
       (match Registry.owner_of dir with
       | None ->
-          prerr_plain_line (Printf.sprintf "no daemon owns %s" dir);
+          prerr_plain_line (Printf.sprintf "no daemon inhabits %s" dir);
           1
       | Some daemon ->
           let outcomes =
@@ -1303,13 +1303,13 @@ let tree_stop_command ~(opts : opts) ~action rest =
               outcomes
           else if all_stopped then
             print_plain_line
-              (Printf.sprintf "%s daemon for %s"
+              (Printf.sprintf "%s daemon inhabiting %s"
                  (if action = "stop" then "stopped" else "killed")
                  daemon.root);
           if all_stopped then 0
           else begin
             prerr_plain_line
-              (Printf.sprintf "%sdaemon for %s did not stop" error_prefix dir);
+              (Printf.sprintf "%sdaemon inhabiting %s did not stop" error_prefix dir);
             1
           end)
   | _ ->

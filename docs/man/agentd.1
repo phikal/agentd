@@ -16,7 +16,7 @@ and
 with
 .Xr agentctl 1
 provided for administration.
-It owns the directory tree named by its
+It inhabits the directory tree named by its
 .Ar directory
 argument (the current working directory by default), including subdirectories
 without their own daemon, and keeps that tree's sessions, provider streams,
@@ -26,10 +26,10 @@ Clients talk to the closest daemon over a Unix domain socket using
 newline-delimited JSON.
 .Pp
 A daemon normally starts automatically when a user interface runs in a
-directory no daemon owns.
+directory no daemon inhabits.
 Directories that contain another daemon's root belong to that nested daemon; a
-daemon forwards requests and file-tool calls for a directory owned by a peer.
-Duplicate live owners of the same root are refused, and stale registry entries
+daemon forwards requests and file-tool calls for a directory inhabited by a peer.
+Duplicate live daemons for the same root are refused, and stale registry entries
 are cleaned on startup.
 A daemon reports the wire protocol generation it speaks, and a client replaces
 a daemon left over from an older build instead of failing on methods it has
@@ -560,9 +560,9 @@ Append-only JSONL session files under encoded working directories.
 Registry entries and Unix sockets for running daemons.
 .El
 .Sh DIAGNOSTICS
-Startup failures, such as a missing root directory or a duplicate owner for the
+Startup failures, such as a missing root directory or a duplicate daemon for the
 same root, are written to standard error and exit 1.
-Daemon ownership and sockets can be inspected with
+Daemons and their sockets can be inspected with
 .Cm agentctl list
 and
 .Cm agentctl status ,

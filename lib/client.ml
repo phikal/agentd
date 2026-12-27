@@ -156,9 +156,9 @@ let kill_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
     order;
   List.map (fun d -> (d, wait_gone ~env d ~tries:100)) order
 
-(* Resolve the daemon for [cwd], starting one at the git root (or cwd) if none owns it. When
+(* Resolve the daemon for [cwd], starting one at the git root (or cwd) if no daemon inhabits it. When
    [new_daemon] is true, instead start (or reuse) a daemon rooted at [cwd] itself, so work runs
-   under a sub-agent of the current directory rather than the closest owning daemon. Returns the
+   under a sub-agent of the current directory rather than the closest inhabiting daemon. Returns the
    daemon record and the connection handle callback result.
 
    A daemon outlives the binary that spawned it, so a client that has just been rebuilt can meet
@@ -176,7 +176,7 @@ let with_daemon ?(new_daemon = false) ?(auto_spawn = true) ?(attempts = 80)
   let root = if new_daemon then cwd else match Prompt.git_root cwd with Some root -> root | None -> cwd in
   let clock = Eio.Stdenv.clock env in
   let net = Eio.Stdenv.net env in
-  (* [owner] is the daemon to talk to: the closest owner of [cwd], or the daemon rooted at [cwd]
+  (* [owner] is the daemon to talk to: the closest daemon inhabiting [cwd], or the daemon rooted at [cwd]
      itself when a sub-agent was requested. *)
   let owner () = if new_daemon then Registry.find_by_root root else Registry.owner_of cwd in
   let spawn_error = ref None in
@@ -231,12 +231,12 @@ let with_daemon ?(new_daemon = false) ?(auto_spawn = true) ?(attempts = 80)
             if protocol > Protocol.version then
               Error
                 (Printf.sprintf
-                   "the agentd owning %s speaks protocol %d, this client speaks %d; update the agentd clients"
+                   "the agentd inhabiting %s speaks protocol %d, this client speaks %d; update the agentd clients"
                    stale.Registry.root protocol Protocol.version)
             else if replaced || attempts <= 0 || not auto_spawn then
               Error
                 (Printf.sprintf
-                   "the agentd owning %s speaks protocol %d, this client speaks %d; restart it \
+                   "the agentd inhabiting %s speaks protocol %d, this client speaks %d; restart it \
                     with: agentctl stop %s"
                    stale.Registry.root protocol Protocol.version stale.Registry.root)
             else begin
@@ -245,7 +245,7 @@ let with_daemon ?(new_daemon = false) ?(auto_spawn = true) ?(attempts = 80)
               | Some current when current.Registry.id = stale.id ->
                   Error
                     (Printf.sprintf
-                       "the agentd owning %s (pid %d) speaks protocol %d and did not stop; stop it \
+                       "the agentd inhabiting %s (pid %d) speaks protocol %d and did not stop; stop it \
                         with: agentctl stop %s"
                        stale.Registry.root stale.pid protocol stale.Registry.root)
               | _ ->
@@ -257,7 +257,7 @@ let with_daemon ?(new_daemon = false) ?(auto_spawn = true) ?(attempts = 80)
             if stuck >= unresponsive_budget then
               Error
                 (Printf.sprintf
-                   "the agentd owning %s (pid %d) is not answering; stop it with: agentctl kill %s"
+                   "the agentd inhabiting %s (pid %d) is not answering; stop it with: agentctl kill %s"
                    stuck_daemon.Registry.root stuck_daemon.pid stuck_daemon.Registry.root)
             else begin
               Eio.Time.sleep clock 0.2;

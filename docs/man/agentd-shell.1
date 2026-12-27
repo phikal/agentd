@@ -16,7 +16,7 @@
 .Nm
 is the interactive read-eval-print loop for
 .Xr agentd 1 .
-It connects to the closest daemon owning the current working directory,
+It connects to the closest daemon inhabiting the current working directory,
 starting one when necessary.
 With
 .Fl -new ,
@@ -82,7 +82,7 @@ One-shot and structured output never contain these escape sequences.
 .Bl -tag -width Ds
 .It Fl -new
 Start a sub-agent in the current directory instead of using the closest
-owning agent, even when a daemon already owns a parent directory.
+inhabiting daemon, even when a daemon already inhabits a parent directory.
 .It Fl r , Fl -resume Op = Ns Ar id
 Resume a session by
 .Ar id

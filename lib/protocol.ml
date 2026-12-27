@@ -66,10 +66,10 @@
    and a client replaces a daemon that reports another one. Bump it whenever a method, a
    parameter, or a result field changes shape.
 
-   Discovery and ownership: a daemon claims its root under a lock in $XDG_RUNTIME_DIR/agentd/
+   Discovery and residence: a daemon claims its root under a lock in $XDG_RUNTIME_DIR/agentd/
    (duplicate live owners of the same root are refused, stale entries are cleaned), and its
    socket lives in the same directory. Clients talk to the daemon with the longest root
-   matching its working directory. A daemon that receives a request for a directory owned by a
+   matching its working directory. A daemon that receives a request for a directory inhabited by a
    peer relays the request, its events, and its response; file tools aimed at a peer's path are
    forwarded the same way. Daemons exchange child_started and child_stopped notifications with
    the nearest ancestor daemon on startup and shutdown. *)

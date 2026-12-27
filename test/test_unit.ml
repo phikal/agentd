@@ -445,14 +445,14 @@ let test_registry () =
       | Ok () -> fail "a duplicate root must be refused"
       | Error message ->
           check bool "duplicate refusal names the root" true
-            (contains_substring ~sub:"already owns" message
+            (contains_substring ~sub:"already inhabits" message
             && contains_substring ~sub:root_a message));
       ignore (Registry.register daemon_b);
       check bool "the longest root wins" true
         (match Registry.owner_of (Filename.concat root_b "deep") with
         | Some d -> d.Registry.id = "b"
         | None -> false);
-      check bool "the parent root owns its other files" true
+      check bool "the parent root still sees its other files" true
         (match Registry.owner_of (Filename.concat root_a "other") with
         | Some d -> d.Registry.id = "a"
         | None -> false);
