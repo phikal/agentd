@@ -16,11 +16,10 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
      (setf (agentd--conversation-buffer conversation) transcript
            (agentd--conversation-queue-buffer conversation) queue)
      ;; Keep tests independent of an installed pandoc or cmark.
-     (cl-letf (((symbol-function 'agentd--markdown-command) #'ignore))
-       (unwind-protect
-           (progn ,@body)
-         (dolist (buffer (list transcript queue))
-           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
+     (unwind-protect
+         (progn ,@body)
+       (dolist (buffer (list transcript queue))
+         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
 (defun agentd-test--goto-queue-entry (prompt)
   "Move point to the queue entry containing PROMPT in the current buffer."
@@ -185,62 +184,6 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
                        log))
         (goto-char (point-min))
         (should (eq 'agentd-assistant (get-text-property (point) 'face)))))))
-
-(ert-deftest agentd-markdown-command-detects-processors ()
-  (cl-letf (((symbol-function 'executable-find)
-             (lambda (name)
-               (and (equal name "pandoc") "/fake/pandoc"))))
-    (should (equal '("/fake/pandoc" "-f" "markdown" "-t" "html")
-                   (agentd--markdown-command))))
-  (cl-letf (((symbol-function 'executable-find)
-             (lambda (name)
-               (and (equal name "cmark") "/fake/cmark"))))
-    (should (equal '("/fake/cmark") (agentd--markdown-command))))
-  (cl-letf (((symbol-function 'executable-find) #'ignore))
-    (should-not (agentd--markdown-command))))
-
-(ert-deftest agentd-assistant-renders-markdown-with-shr ()
-  (agentd-test--with-conversation
-    (with-current-buffer transcript
-      (setq fill-column 36))
-    (cl-letf (((symbol-function 'agentd--markdown-command)
-               (lambda () (list shell-file-name "-c" "cat"))))
-      (agentd--record conversation
-                       '((kind . "assistant")
-                         (text . "<h1>Heading</h1><p>Hello <em>there</em> and a paragraph that is long enough to wrap at the configured column.</p>")))
-      (with-current-buffer transcript
-        (let ((log (agentd-test--log-string)))
-          (should (string-match-p "Heading" log))
-          (should (string-match-p "configured column" log))
-          (should (cl-every (lambda (line) (<= (length line) 36))
-                            (split-string (string-trim-right log) "\n" t)))
-          (goto-char (point-min))
-          (search-forward "Heading")
-          (should (memq 'shr-h1
-                        (ensure-list (get-text-property (match-beginning 0)
-                                                        'face))))
-          (should (memq 'agentd-assistant
-                        (ensure-list (get-text-property (match-beginning 0)
-                                                        'face))))
-          (search-forward "there")
-          (should (memq 'italic
-                        (ensure-list (get-text-property (match-beginning 0)
-                                                        'face)))))))))
-
-(ert-deftest agentd-assistant-falls-back-when-markdown-command-fails ()
-  (agentd-test--with-conversation
-    (with-current-buffer transcript
-      (setq fill-column 24))
-    (cl-letf (((symbol-function 'agentd--markdown-command)
-               (lambda () (list shell-file-name "-c" "exit 1"))))
-      (agentd--record conversation
-                       '((kind . "assistant")
-                         (text . "a plain sentence that needs wrapping because it is long")))
-      (with-current-buffer transcript
-        (let ((log (agentd-test--log-string)))
-          (should (string-match-p "a plain sentence that" log))
-          (should (cl-every (lambda (line) (<= (length line) 24))
-                            (split-string (string-trim-right log) "\n" t))))))))
 
 (ert-deftest agentd-process-filter-renders-partial-lines ()
   (agentd-test--with-conversation
