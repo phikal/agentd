@@ -56,13 +56,13 @@
   :group 'tools
   :prefix "agentd-")
 
-(defcustom agentd-do-program "agentd-do"
-  "Executable used to submit prompts."
+(defcustom agentd-do-program "agentctl"
+  "Executable used to submit prompts; it is invoked with the `do' subcommand."
   :type 'string)
 
 (defcustom agentd-agentctl-program "agentctl"
   "Executable used for administration.
-Assume it is on PATH alongside `agentd-do-program'."
+It defaults to `agentctl' on `exec-path', like `agentd-do-program'."
   :type 'string)
 
 (defcustom agentd-lock-file-buffers t
@@ -323,7 +323,7 @@ contents are never changed: it is made read-only and marked with an overlay."
   (replace-regexp-in-string "[\n\r]" " " text))
 
 (defun agentd--gutter-lines (output)
-  "Return OUTPUT with a tab prefixed to every line, like agentd-shell.
+  "Return OUTPUT with a tab prefixed to every line, like agentctl shell.
 A single trailing newline in OUTPUT is not turned into an empty row."
   (mapconcat (lambda (line) (concat "\t" line)) (string-lines output) "\n"))
 
@@ -384,7 +384,7 @@ disturbed."
 
 (defun agentd--tool-detail (name arguments arguments-json)
   "Summarize ARGUMENTS or ARGUMENTS-JSON for a tool called NAME.
-Like agentd-shell, prefer the command of bash, the path of the file tools,
+Like agentctl shell, prefer the command of bash, the path of the file tools,
 and the id of wait, falling back to the raw JSON text on one line."
   (let ((value (and arguments
                     (pcase name
@@ -454,7 +454,7 @@ running together with the heading."
 
 (defun agentd--record (conversation record)
   "Render one agentd JSON RECORD in CONVERSATION.
-The transcript mirrors agentd-shell: assistant text is highlighted, user
+The transcript mirrors agentctl shell: assistant text is highlighted, user
 prompts start with \"> \", tool calls are shown as \"[name] summary\", and
 tool output is tab-indented and foldable."
   (pcase (alist-get 'type record)
@@ -673,7 +673,7 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
           (process-put process 'agentd-buffer work-buffer)
           (process-put process 'agentd-stderr-buffer stderr-buffer)
           (set-process-query-on-exit-flag process nil)
-          ;; `agentd-do' reads piped standard input as prompt context.  Close
+          ;; `agentctl do' reads piped standard input as prompt context.  Close
           ;; our end so it sees EOF instead of waiting for more input.
           (process-send-eof process)
           ;; Emacs creates a separate pipe process for `:stderr' whose buffer
@@ -699,13 +699,13 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
        (error "%s" (error-message-string err))))))
 
 (defun agentd--run-arguments (conversation prompt)
-  "Build `agentd-do' arguments for PROMPT in CONVERSATION."
+  "Build `agentctl do' arguments for PROMPT in CONVERSATION."
   (let ((session (agentd--conversation-session conversation))
         (provider (agentd--conversation-selected-provider conversation))
         (model (agentd--conversation-selected-model conversation))
         (effort (agentd--conversation-selected-effort conversation)))
     (append
-     (list "--json")
+     (list "do" "--json")
      (and session (not (string-empty-p session))
           (list "--resume" session))
      (and provider (not (string-empty-p provider))
@@ -746,7 +746,7 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
   "Maximum number of submitted prompts retained for completion.")
 
 (defvar agentd--history nil
-  "Prompt history for `agentd-do', newest first.")
+  "Prompt history for `agentctl do', newest first.")
 
 (defun agentd--queue-entries ()
   "Return `tabulated-list-entries' for the current queue buffer."

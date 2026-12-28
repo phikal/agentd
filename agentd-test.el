@@ -123,7 +123,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (with-current-buffer transcript
       (should (equal "error: boom\n" (agentd-test--log-string))))))
 
-(ert-deftest agentd-record-renders-items-like-agentd-shell ()
+(ert-deftest agentd-record-renders-items-like-agentctl-shell ()
   (agentd-test--with-conversation
     (agentd--record conversation '((kind . "user") (text . "hello")))
     (agentd--record conversation '((kind . "user") (origin . "task_note")
@@ -417,13 +417,13 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
   (let ((conversation (agentd--make-conversation
                        :root "/tmp/" :session "s1"
                        :selected-provider "openai" :selected-effort "high")))
-    (should (equal '("--json" "--resume" "s1" "--provider" "openai"
+    (should (equal '("do" "--json" "--resume" "s1" "--provider" "openai"
                      "--effort" "high" "--" "do it")
                    (agentd--run-arguments conversation "do it")))
     (setf (agentd--conversation-session conversation) ""
           (agentd--conversation-selected-provider conversation) nil
           (agentd--conversation-selected-effort conversation) nil)
-    (should (equal '("--json" "--" "plain")
+    (should (equal '("do" "--json" "--" "plain")
                    (agentd--run-arguments conversation "plain")))))
 
 (ert-deftest agentd-start-run-closes-standard-input-and-reports-diagnostics ()

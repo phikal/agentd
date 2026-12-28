@@ -1,13 +1,13 @@
 # Emacs front end
 
-`agentd.el` is an Emacs client for agentd, built on the same `agentd-do --json` and
+`agentd.el` is an Emacs client for agentd, built on the same `agentctl do --json` and
 `agentctl --json` records as the terminal (`examples/tui`) and web (`examples/web`) front
-ends. It keeps one conversation per project: a plain transcript styled like `agentd-shell` with
+ends. It keeps one conversation per project: a plain transcript styled like `agentctl shell` with
 highlighted tool calls and foldable tool output, a tabulated prompt queue, and provider, model,
 and effort selection. Further transcripts can be opened for other close-by buffers or for runs
 known to the daemon, and each behaves like the project's own. Nothing in the core is
-Emacs-aware; each prompt is one `agentd-do` process, and `agentctl` supplies provider and model
-lists, the run queue, and run attachment.
+Emacs-aware; each prompt is one `agentctl do` process, and `agentctl` supplies provider and
+model lists, the run queue, and run attachment.
 
 It is a single file that requires only Emacs 28.1 or newer, `compat`, and `project`.
 
@@ -22,8 +22,9 @@ Add the directory to `load-path` and require the feature:
 ```
 
 `agentd-mode` binds the agentd commands under `C-c C-a`.
-`agentd-do-program` names the prompt executable and `agentd-agentctl-program` the administration
-executable; both default to `agentd-do` and `agentctl` on `exec-path`. Session, configuration,
+`agentd-do-program` names the executable that runs prompts (`agentctl do`) and
+`agentd-agentctl-program` the one used for administration; both default to `agentctl` on
+`exec-path`. Session, configuration,
 and daemon state are the user's usual XDG directories, so the daemon it starts is shared with
 the other clients for that directory. The client is local: it talks to daemons on the same
 machine and does not support Tramp directories.
