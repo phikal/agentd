@@ -96,7 +96,7 @@
   escape.
 
 - A new `etc/emacs/agentd.el` client provides an outline transcript and an editable prompt queue
-  per project, with provider, model, and effort selection and run attachment. `agentd-mode` is a
+  per project, with provider, model, and effort selection. `agentd-mode` is a
   global minor mode whose mode-line lighter names the models of the daemon owning the current
   directory (or shows `agentd:locked` while the agent edits the visited file), `agentd-local-mode`
   toggles that indicator in one buffer, and `agentd`, `agentd-do`, and `agentd-queue` fall back
