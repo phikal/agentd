@@ -11,16 +11,16 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
   (declare (indent 0) (debug t))
   `(let* ((root (agentd--canonical temporary-file-directory))
           (conversation (agentd--make-conversation :root root))
-          ;; Keep tests independent of an installed pandoc or cmark.
-          (agentd-markdown-command nil)
           (transcript (agentd--make-transcript-buffer conversation))
           (queue (agentd--make-queue-buffer conversation)))
      (setf (agentd--conversation-buffer conversation) transcript
            (agentd--conversation-queue-buffer conversation) queue)
-     (unwind-protect
-         (progn ,@body)
-       (dolist (buffer (list transcript queue))
-         (when (buffer-live-p buffer) (kill-buffer buffer))))))
+     ;; Keep tests independent of an installed pandoc or cmark.
+     (cl-letf (((symbol-function 'agentd--markdown-command) #'ignore))
+       (unwind-protect
+           (progn ,@body)
+         (dolist (buffer (list transcript queue))
+           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
 (defun agentd-test--goto-queue-entry (prompt)
   "Move point to the queue entry containing PROMPT in the current buffer."
@@ -163,51 +163,48 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
 
 (ert-deftest agentd-assistant-fills-plain-text ()
   (agentd-test--with-conversation
-    (let ((agentd-fill-column 32))
-      (agentd--record conversation
-                       '((kind . "assistant")
-                         (text . "This is a long sentence that should wrap beyond the configured fill column.\n\n- This is a long list item that should wrap nicely and keep its bullet indentation on continuation lines.\n\n```elisp\n(defun foo () (message \"this line is deliberately longer than the fill column\"))\n```\n")))
-      (with-current-buffer transcript
-        (let ((log (agentd-test--log-string)))
-          (should (equal (concat "This is a long sentence that\n"
-                                 "should wrap beyond the\n"
-                                 "configured fill column.\n"
-                                 "\n"
-                                 "- This is a long list item that\n"
-                                 "  should wrap nicely and keep\n"
-                                 "  its bullet indentation on\n"
-                                 "  continuation lines.\n"
-                                 "\n"
-                                 "```elisp\n"
-                                 "(defun foo () (message \"this line is deliberately longer than the fill column\"))\n"
-                                 "```\n")
-                         log))
-          (goto-char (point-min))
-          (should (eq 'agentd-assistant (get-text-property (point) 'face))))))))
+    (with-current-buffer transcript
+      (setq fill-column 32))
+    (agentd--record conversation
+                     '((kind . "assistant")
+                       (text . "This is a long sentence that should wrap beyond the configured fill column.\n\n- This is a long list item that should wrap nicely and keep its bullet indentation on continuation lines.\n\n```elisp\n(defun foo () (message \"this line is deliberately longer than the fill column\"))\n```\n")))
+    (with-current-buffer transcript
+      (let ((log (agentd-test--log-string)))
+        (should (equal (concat "This is a long sentence that\n"
+                               "should wrap beyond the\n"
+                               "configured fill column.\n"
+                               "\n"
+                               "- This is a long list item that\n"
+                               "  should wrap nicely and keep\n"
+                               "  its bullet indentation on\n"
+                               "  continuation lines.\n"
+                               "\n"
+                               "```elisp\n"
+                               "(defun foo () (message \"this line is deliberately longer than the fill column\"))\n"
+                               "```\n")
+                       log))
+        (goto-char (point-min))
+        (should (eq 'agentd-assistant (get-text-property (point) 'face)))))))
 
-(ert-deftest agentd-markdown-command-detects-or-disables-processors ()
-  (let ((agentd-markdown-command 'auto))
-    (cl-letf (((symbol-function 'executable-find)
-               (lambda (name)
-                 (and (equal name "pandoc") "/fake/pandoc"))))
-      (should (equal '("/fake/pandoc" "-f" "markdown" "-t" "html")
-                     (agentd--markdown-command))))
-    (cl-letf (((symbol-function 'executable-find)
-               (lambda (name)
-                 (and (equal name "cmark") "/fake/cmark"))))
-      (should (equal '("/fake/cmark") (agentd--markdown-command))))
-    (cl-letf (((symbol-function 'executable-find) #'ignore))
-      (should-not (agentd--markdown-command))))
-  (let ((agentd-markdown-command '("custom-command" "--html")))
-    (should (equal '("custom-command" "--html")
+(ert-deftest agentd-markdown-command-detects-processors ()
+  (cl-letf (((symbol-function 'executable-find)
+             (lambda (name)
+               (and (equal name "pandoc") "/fake/pandoc"))))
+    (should (equal '("/fake/pandoc" "-f" "markdown" "-t" "html")
                    (agentd--markdown-command))))
-  (let ((agentd-markdown-command nil))
+  (cl-letf (((symbol-function 'executable-find)
+             (lambda (name)
+               (and (equal name "cmark") "/fake/cmark"))))
+    (should (equal '("/fake/cmark") (agentd--markdown-command))))
+  (cl-letf (((symbol-function 'executable-find) #'ignore))
     (should-not (agentd--markdown-command))))
 
 (ert-deftest agentd-assistant-renders-markdown-with-shr ()
   (agentd-test--with-conversation
-    (let ((agentd-markdown-command (list shell-file-name "-c" "cat"))
-          (agentd-fill-column 36))
+    (with-current-buffer transcript
+      (setq fill-column 36))
+    (cl-letf (((symbol-function 'agentd--markdown-command)
+               (lambda () (list shell-file-name "-c" "cat"))))
       (agentd--record conversation
                        '((kind . "assistant")
                          (text . "<h1>Heading</h1><p>Hello <em>there</em> and a paragraph that is long enough to wrap at the configured column.</p>")))
@@ -232,8 +229,10 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
 
 (ert-deftest agentd-assistant-falls-back-when-markdown-command-fails ()
   (agentd-test--with-conversation
-    (let ((agentd-markdown-command (list shell-file-name "-c" "exit 1"))
-          (agentd-fill-column 24))
+    (with-current-buffer transcript
+      (setq fill-column 24))
+    (cl-letf (((symbol-function 'agentd--markdown-command)
+               (lambda () (list shell-file-name "-c" "exit 1"))))
       (agentd--record conversation
                        '((kind . "assistant")
                          (text . "a plain sentence that needs wrapping because it is long")))

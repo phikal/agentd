@@ -60,11 +60,6 @@ It defaults to `agentctl' on `exec-path', like `agentd-do-program'."
   "Temporarily make visited file buffers read-only while the agent edits them."
   :type 'boolean)
 
-(defcustom agentd-prompt "> "
-  "Prompt shown before input at the end of a transcript buffer.
-Like `rcirc-prompt', it is read-only and visually distinct from the log."
-  :type 'string)
-
 (defcustom agentd-fold-tool-output t
   "Fold tool output in transcripts as it arrives.
 When non-nil, new transcripts start with `agentd-tool-output-mode' enabled,
@@ -72,23 +67,6 @@ so the output of each tool call is hidden behind the tool call line;
 expand it with `outline-cycle' or toggle all tool output with
 `agentd-tool-output-mode'."
   :type 'boolean)
-
-(defcustom agentd-fill-column 80
-  "Column at which model output is filled in transcripts.
-Text is wrapped to this column so model prose does not run the full width
-of the buffer.  A value of nil uses the buffer's `fill-column'."
-  :type '(choice (integer :tag "Column")
-                 (const :tag "Use fill-column" nil)))
-
-(defcustom agentd-markdown-command 'auto
-  "Command used to render model Markdown before inserting it into a transcript.
-The value can be `auto', to prefer pandoc and fall back to cmark when
-available; a list of the program followed by its arguments, expecting
-Markdown on standard input and an HTML fragment on standard output; or nil
-to disable Markdown rendering and only fill the text."
-  :type '(choice (const :tag "Use pandoc or cmark when available" auto)
-                 (repeat :tag "Command and arguments" string)
-                 (const :tag "Disable Markdown rendering" nil)))
 
 
 ;;;; Directories
@@ -335,17 +313,13 @@ contents are never changed: it is made read-only and marked with an overlay."
   :group 'agentd)
 
 (defun agentd--markdown-command ()
-  "Return the command list to convert Markdown to HTML, or nil."
-  (let ((command agentd-markdown-command))
+  "Return the command list to convert Markdown to HTML, or nil.
+Prefer pandoc and fall back to cmark when either is on `exec-path'."
+  (let ((pandoc (executable-find "pandoc"))
+        (cmark (executable-find "cmark")))
     (cond
-     ((eq command 'auto)
-      (let ((pandoc (executable-find "pandoc"))
-            (cmark (executable-find "cmark")))
-        (cond
-         (pandoc (list pandoc "-f" "markdown" "-t" "html"))
-         (cmark (list cmark)))))
-     ((and (consp command) (stringp (car command)))
-      command))))
+     (pandoc (list pandoc "-f" "markdown" "-t" "html"))
+     (cmark (list cmark)))))
 
 (defun agentd--markdown-to-html (text command)
   "Convert Markdown TEXT to HTML using COMMAND, or return nil."
@@ -475,13 +449,16 @@ readable as Markdown without joining their lines into prose paragraphs."
       (add-face-text-property (point-min) (point-max) face t)
       (buffer-string))))
 
-(defun agentd--render-assistant (text)
-  "Render assistant TEXT for insertion into a transcript.
-Wrap it to `agentd-fill-column' and render its Markdown through `shr'
-when `agentd-markdown-command' names a usable processor, falling back to
+(defun agentd--render-assistant (conversation text)
+  "Render assistant TEXT for insertion into CONVERSATION's transcript.
+Wrap it to the transcript buffer's `fill-column' and render its Markdown
+through `shr' when pandoc or cmark is on `exec-path', falling back to
 filling the plain text.  The `agentd-assistant' face is applied below
 Markdown faces."
-  (let* ((width (or agentd-fill-column fill-column))
+  (let* ((buffer (agentd--conversation-buffer conversation))
+         (width (if (buffer-live-p buffer)
+                    (buffer-local-value 'fill-column buffer)
+                  fill-column))
          (rendered (or (agentd--render-markdown text width)
                        (agentd--fill-text text width))))
     (agentd--add-face rendered 'agentd-assistant)))
@@ -721,7 +698,8 @@ tool output is tab-indented and foldable."
        ("assistant"
         (let ((text (or (alist-get 'text record) "")))
           (unless (string-empty-p text)
-            (agentd--line conversation (agentd--render-assistant text)))))
+            (agentd--line conversation
+                           (agentd--render-assistant conversation text)))))
        ("tool_call"
         (let* ((name (or (alist-get 'tool_name record) "tool"))
                (arguments-json (or (alist-get 'arguments record) ""))
@@ -1188,7 +1166,7 @@ prompts (\"> ...\"), and single-line status messages are headings; model
 prose and tool output are body.")
 
 (defun agentd--update-prompt ()
-  "Insert the read-only input prompt in the current transcript buffer.
+  "Insert the read-only \"> \" input prompt in the current transcript buffer.
 The prompt between `agentd--prompt-start-marker' and `agentd--prompt-marker'
 carries the `agentd-prompt' face, is read-only, and is rear-nonsticky so
 text typed after it does not inherit the prompt's face or the log's last
@@ -1199,7 +1177,7 @@ face."
       (delete-region agentd--prompt-start-marker agentd--prompt-marker)
       (goto-char agentd--prompt-start-marker)
       (let ((start (point)))
-        (insert-before-markers agentd-prompt)
+        (insert-before-markers "> ")
         (set-marker agentd--prompt-start-marker start)
         (unless (zerop (- (marker-position agentd--prompt-marker)
                           (marker-position agentd--prompt-start-marker)))
@@ -1219,7 +1197,7 @@ face."
 (define-derived-mode agentd-transcript-mode fundamental-mode "Agentd"
   "Editable transcript of an agentd conversation.
 The log can be edited in place, and the prompt composed after the read-only
-`agentd-prompt' indicator is submitted with \\[agentd-transcript-send].
+\"> \" indicator is submitted with \\[agentd-transcript-send].
 Pending prompts are shown as `queued:' notice lines directly above the
 prompt.
 Tool calls are highlighted and their tab-indented output can be folded with
@@ -1228,8 +1206,8 @@ output can be shown or hidden together with `agentd-tool-output-mode'
 (\\[agentd-tool-output-mode]).  Tool calls,
 bracketed notices, user prompts, and single-line status messages are
 outline headings; model prose and tool output are body.  Model prose is
-filled to `agentd-fill-column' and rendered from Markdown through `shr'
-when `agentd-markdown-command' names a usable processor.
+filled to the transcript's `fill-column' and rendered from Markdown through
+`shr' when pandoc or cmark is on `exec-path'.
 
 The mode deliberately does not derive from `text-mode' so that prose modes
 installed in `text-mode-hook' (for example `auto-fill-mode',

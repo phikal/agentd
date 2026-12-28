@@ -36,12 +36,11 @@ machine and does not support Tramp directories.
 
 ## Model output
 
-Assistant text is filled to `agentd-fill-column` (80 by default; nil uses the buffer's
-`fill-column`) so prose stays readable instead of spanning the whole buffer.
-`agentd-markdown-command` defaults to `auto`: `pandoc`, when present, converts Markdown to
-HTML, or `cmark` otherwise, and `shr` renders it with emphasis, headings, lists, links, and
-code faces on top of `agentd-assistant`. Set it to a command list to choose a processor, or to
-nil to only fill plain text. Graphical frames may show model prose in a variable-pitch font.
+Assistant text is filled to the transcript buffer's `fill-column` so prose stays readable
+instead of spanning the whole buffer. `pandoc`, when present, converts Markdown to HTML, or
+`cmark` otherwise, and `shr` renders it with emphasis, headings, lists, links, and code faces
+on top of `agentd-assistant`; without either processor the text is only filled. Graphical
+frames may show model prose in a variable-pitch font.
 
 ## Mode line and file locking
 
