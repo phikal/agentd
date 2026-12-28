@@ -156,11 +156,10 @@ let test_e2e_tui_front_end () =
           let harness = Filename.concat t.root "drive.py" in
           write_file harness
             {|import fcntl, os, pty, re, select, struct, sys, termios, time
-tui, agentctl, agentd_do, cwd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+tui, agentctl, cwd = sys.argv[1], sys.argv[2], sys.argv[3]
 os.chdir(cwd)
 os.environ["TERM"] = "xterm"
 os.environ["AGENTD_TUI_AGENTCTL"] = agentctl
-os.environ["AGENTD_TUI_AGENTD_DO"] = agentd_do
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp("python3", ["python3", tui])
@@ -218,14 +217,9 @@ print("order=%s" % order)
 print("queued-two=%s" % ("queued: two" in text))
 print("dropped-notice=%s" % ("dropped:" in text))
 |};
-          (* The TUI runs prompts through the executable named by AGENTD_TUI_AGENTD_DO,
-             which expects a one-shot prompt command. *)
-          let do_wrapper = Filename.concat t.root "tui-do" in
-          write_exec do_wrapper
-            (Printf.sprintf "#!/bin/sh\nexec %s do \"$@\"\n" (Filename.quote t.agentctl));
           let result =
             run_proc ~timeout:40. ~prog:python
-              ~args:[ harness; tui; t.agentctl; do_wrapper; t.proj ]
+              ~args:[ harness; tui; t.agentctl; t.proj ]
               ~env:(env_of t [ ("AGENTD_PROVIDER", "mock") ]) ~cwd:t.proj ()
           in
           let out = result.stdout in
