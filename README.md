@@ -4,10 +4,10 @@
 `agentctl --json` records as the terminal (`examples/tui`) and web (`examples/web`) front
 ends. It keeps one conversation per project: a plain transcript styled like `agentctl shell` with
 highlighted tool calls and foldable tool output, a tabulated prompt queue, and provider, model,
-and effort selection. Further transcripts can be opened for other close-by buffers or for runs
-known to the daemon, and each behaves like the project's own. Nothing in the core is
-Emacs-aware; each prompt is one `agentctl do` process, and `agentctl` supplies provider and
-model lists, the run queue, and run attachment.
+and effort selection. Further transcripts can be opened for other close-by buffers, and each
+behaves like the project's own. Nothing in the core is Emacs-aware; each prompt is one
+`agentctl do` process, and `agentctl` supplies provider and model lists and daemon
+administration.
 
 It is a single file that requires only Emacs 28.1 or newer, `compat`, and `project`.
 If `pandoc` or `cmark` is on `exec-path`, model prose is converted from Markdown
@@ -55,7 +55,7 @@ finishes.
 
 | Command | Suggested key | Action |
 | --- | --- | --- |
-| `agentd-transcript` | `t` | open a transcript, either a new one with provider/model/effort selection, a close-by transcript, or a run known to the daemon |
+| `agentd-transcript` | `t` | open a transcript, either a new one with provider/model/effort selection or a close-by transcript |
 | `agentd-do` | `d` | submit a prompt from the minibuffer with the active region as context, queuing it while a run is going |
 | `agentd-queue` | `q` | show the pending prompt queue |
 | `agentd-select-provider` | `p` | choose the provider for the next prompt |
