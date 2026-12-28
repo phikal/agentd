@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """End-to-end checks for agentd-web.
 
-Runs the local web server with the real `agentd-do` binary and the scripted
+Runs the local web server with the real `agentctl do` client and the scripted
 mock provider, drives its JSON API, and checks queueing, dropping, history,
 resume, and interruption.
 
 Usage: python3 test_web.py   (after building agentd with `make`, or with
-agentd-do and agentctl on PATH)
+agentctl on PATH)
 """
 
 import json
@@ -39,7 +39,6 @@ def find_binary(name):
     return shutil.which(name.replace("_", "-")) or name
 
 
-AGENTD_DO = find_binary("agentd_do")
 AGENTCTL = find_binary("agentctl")
 
 
@@ -105,7 +104,7 @@ def has_text(state, text):
 
 
 def main():
-    for binary in (AGENTD_DO, AGENTCTL):
+    for binary in (AGENTCTL,):
         if not os.path.exists(binary):
             raise SystemExit(f"missing {binary}; run `make` first")
     temp = tempfile.mkdtemp(prefix="agentd-web-test-")
@@ -151,7 +150,7 @@ def main():
         "XDG_STATE_HOME": state,
         "XDG_RUNTIME_DIR": run,
         "AGENTD_MOCK_SCRIPT": mock_script,
-        "AGENTD_WEB_AGENTD_DO": AGENTD_DO,
+        "AGENTD_WEB_AGENTCTL": AGENTCTL,
     }
     server = None
     try:
@@ -237,7 +236,7 @@ def main():
         )
 
         # Provider and model selection: agentctl provides the catalog without a daemon
-        # round-trip, and the selection feeds the next agentd-do prompt.
+        # round-trip, and the selection feeds the next agentctl do prompt.
         providers = api.get("/api/providers")["providers"]
         mock = next((p for p in providers if p["id"] == "mock"), None)
         check(

@@ -1,7 +1,7 @@
 # Web front end
 
 `agentd-web` is a small local web interface for agentd, built on the same
-`agentd-do --json` records as the terminal front end (`examples/tui`). It serves one
+`agentctl do --json` records as the terminal front end (`examples/tui`). It serves one
 conversation for the directory it was started in: the transcript, an input box, an
 interrupt button, and the prompt queue are all updated in the browser as runs progress. An
 example session is on the [web example](https://phikal.github.io/agentd/examples/web.html).
@@ -17,15 +17,14 @@ agentd-web                    # in the directory the agent should work on
 ```
 
 Then open <http://127.0.0.1:8000/>. `--port` selects another port; the listen address is always
-loopback. `AGENTD_WEB_AGENTD_DO` overrides the `agentd-do` executable (default `agentd-do` on
-`PATH`), `AGENTD_WEB_AGENTCTL` overrides the `agentctl` executable used for provider and
-model discovery (default: sibling of `agentd-do`, else `agentctl` on `PATH`), and
+loopback. `AGENTD_WEB_AGENTCTL` overrides the `agentctl` executable (default `agentctl` on
+`PATH`), which both runs prompts and provides provider and model discovery, and
 `AGENTD_WEB_PORT` sets the default port.
 
 The first prompt starts a session; each later prompt runs
-`agentd-do --json --resume SESSION` in the same directory, so the whole page is one
+`agentctl do --json --resume SESSION` in the same directory, so the whole page is one
 conversation. Provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read
-by `agentd-do` as usual.
+by `agentctl do` as usual.
 
 ## Queueing and controls
 
@@ -33,7 +32,7 @@ Prompts typed while a run is in flight are queued and shown above the input box,
 depth in the status line. When the current run finishes the next queued prompt starts; the
 `drop` button beside a queued prompt removes it before it runs. Typing <kbd>Enter</kbd> sends,
 <kbd>Shift+Enter</kbd> inserts a newline, <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts
-while the input is empty, and `Interrupt` sends `SIGINT` to the running `agentd-do`, which
+while the input is empty, and `Interrupt` sends `SIGINT` to the running `agentctl do` process, which
 cancels the run in the daemon and reports it as `[interrupted]`.
 
 The page polls `/api/state?since=SEQ` for new transcript entries and queue state; the JSON
@@ -52,9 +51,9 @@ API is:
 
 Selecting a provider resets the model to automatic, because a model id from the old provider
 rarely exists on the new one. Empty or `auto` selections return to the provider and model
-`agentd-do` resolves from configuration and the resumed session. The provider and model
+`agentctl do` resolves from configuration and the resumed session. The provider and model
 dropdowns above the transcript read these endpoints and pass `--provider`/`--model` to
-`agentd-do` for subsequent prompts.
+`agentctl do` for subsequent prompts.
 
 ## Security
 
@@ -70,9 +69,9 @@ the directory it runs in a project workspace, and use the sandbox documented in
 python3 test_web.py
 ```
 
-The test finds the `agentd-do` and `agentctl` binaries in a build tree above this checkout
+The test finds the `agentctl` binary in a build tree above this checkout
 (for example `etc/web/` inside a checkout of `master` after `make examples`), or on `PATH`.
 
-The end-to-end test drives the real `agentd-do` with the scripted mock provider through the
+The end-to-end test drives the real `agentctl do` with the scripted mock provider through the
 HTTP API and checks queueing, dropping a queued prompt, answers arriving in order,
 interruption, resuming after an interrupt, and the single shared session.

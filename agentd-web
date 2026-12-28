@@ -3,7 +3,7 @@
 """A small local web interface for agentd.
 
 The server keeps one conversation for the current directory.  Each prompt
-runs ``agentd-do --json`` (resuming the session of the earlier prompts) and
+runs ``agentctl do --json`` (resuming the session of the earlier prompts) and
 its JSON records are appended to a transcript the browser polls for.  Prompts
 sent while a run is working are queued and started one at a time when the run
 before them finishes, like ``agentd-tui`` in the TUI example.  It listens on loopback and
@@ -46,36 +46,17 @@ def int_setting(name, default):
         raise ValueError(f"{name} must be an integer, got {raw!r}")
 
 
-def sibling_binary(name, next_to):
-    """Return the binary called name next to next_to, or None.
-
-    A built or installed agentd-do sits in the same directory as agentctl, so the front end
-    finds it without a PATH entry. The .exe suffix matches the dune build tree.
-    """
-    directory = os.path.dirname(next_to)
-    if not directory:
-        return None
-    for candidate in (os.path.join(directory, name), os.path.join(directory, name + ".exe")):
-        if os.path.isfile(candidate):
-            return candidate
-    return None
-
-
 class Config:
     def __init__(self, args):
-        self.agentd_do = setting("AGENTD_WEB_AGENTD_DO", "agentd-do")
-        self.agentctl = setting("AGENTD_WEB_AGENTCTL") or sibling_binary(
-            "agentctl", self.agentd_do
-        ) or "agentctl"
+        self.agentctl = setting("AGENTD_WEB_AGENTCTL", "agentctl")
         self.port = args.port if args.port is not None else int_setting("AGENTD_WEB_PORT", DEFAULT_PORT)
         self.verbose = args.verbose
 
 
 class Conversation:
-    """One queued conversation with agentd, driven through agentd-do."""
+    """One queued conversation with agentd, driven through agentctl do."""
 
-    def __init__(self, agentd_do, agentctl, cwd, verbose=False):
-        self.agentd_do = agentd_do
+    def __init__(self, agentctl, cwd, verbose=False):
         self.agentctl = agentctl
         self.cwd = cwd
         self.verbose = verbose
@@ -89,7 +70,7 @@ class Conversation:
         self.provider = ""
         self.model = ""
         # Explicit selection for the next prompt (--provider/--model); empty means use
-        # agentd-do's own defaults (config, environment, or the resumed session).
+        # agentctl do's own defaults (config, environment, or the resumed session).
         self.selected_provider = ""
         self.selected_model = ""
         self.running = False
@@ -238,7 +219,7 @@ class Conversation:
             session = self.session
             provider = self.selected_provider
             model = self.selected_model
-        command = [self.agentd_do, "--json"]
+        command = [self.agentctl, "do", "--json"]
         if session:
             command += ["--resume", session]
         if provider:
@@ -284,7 +265,7 @@ class Conversation:
             proc.wait()
             errors.join()
         if self.verbose:
-            log(f"agentd-do exited {proc.returncode}")
+            log(f"agentctl do exited {proc.returncode}")
 
     @staticmethod
     def send_signal(proc, signum):
@@ -323,7 +304,7 @@ class Conversation:
                 if self.selected_model == "auto" and model:
                     self.selected_model = model
             if changed:
-                self.add_event("notice", "agentd-do: %s | %s" % (provider, model))
+                self.add_event("notice", "agentctl do: %s | %s" % (provider, model))
         elif rtype == "result":
             outcome = record.get("outcome", "error")
             # An interrupted run already shows its "[interrupted]" assistant item.
@@ -938,7 +919,7 @@ def main(argv=None):
     parser.add_argument(
         "--port", type=int, default=None, help="listen port (default: AGENTD_WEB_PORT or 8000)"
     )
-    parser.add_argument("--verbose", "-v", action="store_true", help="log HTTP and agentd-do activity")
+    parser.add_argument("--verbose", "-v", action="store_true", help="log HTTP and agentctl activity")
     args = parser.parse_args(argv)
     if args.port is not None and not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
@@ -950,9 +931,7 @@ def main(argv=None):
     if not 0 <= config.port <= 65535:
         log(f"AGENTD_WEB_PORT must be between 0 and 65535, got {config.port}")
         return 2
-    conversation = Conversation(
-        config.agentd_do, config.agentctl, os.getcwd(), verbose=config.verbose
-    )
+    conversation = Conversation(config.agentctl, os.getcwd(), verbose=config.verbose)
     try:
         # There is intentionally no --host option: this server is loopback-only.
         server = WebServer(("127.0.0.1", config.port), config, conversation)
