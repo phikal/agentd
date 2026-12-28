@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A small terminal front end for agentd.
 
-For each prompt it starts two client processes: `agentd-do --json` submits
+For each prompt it starts two client processes: `agentctl do --json` submits
 the prompt (and its own output is discarded), while `agentctl attach --json`
 streams the run's journal into a transcript pane above the input line. The
 run id is found through `agentctl queue --json`. Prompts typed while a run is
@@ -24,30 +24,14 @@ import time
 RESULT_LINES = 8
 
 
-def sibling_binary(name, next_to):
-    """Return the binary called name next to next_to, or None.
-
-    A built or installed agentd-do sits in the same directory as agentctl, so the front end
-    finds it without a PATH entry. The .exe suffix matches the dune build tree.
-    """
-    directory = os.path.dirname(next_to)
-    if not directory:
-        return None
-    for candidate in (os.path.join(directory, name), os.path.join(directory, name + ".exe")):
-        if os.path.isfile(candidate):
-            return candidate
-    return None
-
-
 class App:
-    def __init__(self, agentd_do, agentctl, cwd):
-        self.agentd_do = agentd_do
+    def __init__(self, agentctl, cwd):
         self.agentctl = agentctl
         self.cwd = cwd
         self.session = None
         self.provider = ""
         self.model = ""
-        # Explicit selection passed to the next `agentd-do` as --provider/--model.
+        # Explicit selection passed to the next `agentctl do` as --provider/--model.
         self.selected_provider = ""
         self.selected_model = ""
         self.picker = None  # {"kind", "title", "options": [(label, value)], "index"}
@@ -56,7 +40,7 @@ class App:
         self.history = []  # submitted prompts, oldest first
         self.history_pos = None  # index while browsing history; None when editing fresh
         self.queue = []
-        self.input_proc = None  # `agentd-do --json`: submits the prompt
+        self.input_proc = None  # `agentctl do --json`: submits the prompt
         self.output_proc = None  # `agentctl attach --json`: streams the run's records
         self.command_active = False
         self.input_finished = False
@@ -103,7 +87,7 @@ class App:
     def start(self, prompt):
         self.lines.append(("user", "> " + prompt))
         known = {run.get("run_id") for run in self.list_runs()}
-        command = [self.agentd_do, "--json"]
+        command = [self.agentctl, "do", "--json"]
         if self.session:
             command += ["--resume", self.session]
         if self.selected_provider:
@@ -264,7 +248,7 @@ class App:
             self.session = record.get("id") or self.session
             provider, model = record.get("provider", ""), record.get("model", "")
             if (provider, model) != (self.provider, self.model):
-                self.lines.append(("notice", "agentd-do: %s | %s" % (provider, model)))
+                self.lines.append(("notice", "agentctl do: %s | %s" % (provider, model)))
             self.provider, self.model = provider, model
             if self.selected_model == "auto" and model:
                 self.selected_model = model
@@ -596,13 +580,8 @@ def main():
               "opens a\nmodel picker for the current provider (or /model ID selects one; "
               "/model auto\ninfers a model from /models).")
         return 0
-    agentd_do = os.environ.get("AGENTD_TUI_AGENTD_DO", "agentd-do")
-    agentctl = (
-        os.environ.get("AGENTD_TUI_AGENTCTL")
-        or sibling_binary("agentctl", agentd_do)
-        or "agentctl"
-    )
-    app = App(agentd_do, agentctl, os.getcwd())
+    agentctl = os.environ.get("AGENTD_TUI_AGENTCTL", "agentctl")
+    app = App(agentctl, os.getcwd())
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("agentd-tui: a terminal is required", file=sys.stderr)
         return 1
