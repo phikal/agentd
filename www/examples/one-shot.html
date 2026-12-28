@@ -15,8 +15,6 @@
 <nav>
 <a href="../">agentd</a> |
 <a href=".">examples</a>: <strong>one-shot runs</strong> |
-<a href="../man/agentd-do.1.html">agentd-do(1)</a> |
-<a href="../man/agentd-shell.1.html">agentd-shell(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -30,32 +28,34 @@
 <h2>A single prompt, the answer on stdout</h2>
 
 <p>
-<code>agentd-do</code> runs one prompt to completion and exits. Tool annotations and the
-assistant's answer go to stdout; the provider banner, usage line, and resume hints go to
-stderr and are shown with <code>--verbose</code>. Here the model wrote a file and counted
-its lines with <code>bash</code> before answering; the transcript combines the two streams:
+<code>agentctl do</code> runs one prompt to completion and exits. Tool annotations and the
+assistant's answer go to stdout; the provider, model, and session lines, the usage line, and
+the resume hints go to stderr and are shown with <code>--verbose</code>. Here the model wrote
+a file and counted its lines with <code>bash</code> before answering; the transcript combines
+the two streams:
 </p>
 
 <pre>
-$ agentd-do --verbose --provider mock "add a TODO list to NOTES.md and count the lines"
-agentd-do: mock | mock
-session 5a340780-5441-48f5-a87f-2c01dd1b3486
+$ agentctl do --verbose --provider mock "add a TODO list to NOTES.md and count the lines"
+provider: mock
+model: mock
+session: 4027d6df-b272-452a-8bfb-29faa5c1b0d5
 [write] NOTES.md
 	created NOTES.md (3 lines, 45 bytes)
 [bash] wc -l NOTES.md
 	3 NOTES.md
 Added NOTES.md with two TODOs; wc -l reports 3 lines.
-usage: in 1420 | cached 0 | out 61 | cost $0.0012 | turns 3 | 0.1s
-resume with: agentd-do --resume=latest
+usage: in 2840 | out 121 | cost $0.0032 | turns 3 | 0.1s
+resume with: agentctl do --resume=latest
 re-attach with: agentctl attach
 </pre>
 
 <p>
 Three provider round-trips: <code>write</code>, <code>bash</code>, then the answer. The
-<code>--verbose</code> banner, session id, usage line, and resume and re-attach hints are on
-stderr; the tool annotations and the answer are on stdout. The <code>resume with:</code>
-hint is the command that continues this conversation, and <code>re-attach with:</code>
-attaches to the directory's active run in the daemon's journal.
+<code>--verbose</code> provider and model lines, session id, usage line, and resume and
+re-attach hints are on stderr; the tool annotations and the answer are on stdout. The
+<code>resume with:</code> hint is the command that continues this conversation, and
+<code>re-attach with:</code> attaches to the directory's active run in the daemon's journal.
 </p>
 
 <h2>The same run as a JSONL stream</h2>
@@ -66,22 +66,22 @@ leading <code>type=session</code> record and a closing <code>type=result</code> 
 </p>
 
 <pre>
-$ agentd-do --provider mock --json "add a TODO list to NOTES.md"
-{"type":"session","version":1,"agentd_version":"0.1.0","id":"17a5c3b5-e1cf-4476-84dd-1aa1689eb3c8","cwd":"/home/me/project","provider":"mock","model":"mock"}
+$ agentctl do --provider mock --json "add a TODO list to NOTES.md"
+{"type":"session","version":1,"agentd_version":"0.1.0","id":"15f1ec2a-d79f-4ee0-b177-c843b1867b72","cwd":"/home/me/project","provider":"mock","model":"mock"}
 {"kind":"user","text":"add a TODO list to NOTES.md"}
 {"kind":"turn_boundary"}
-{"kind":"tool_call","call_id":"a68ae890-3c7d-4765-b8a4-3c8be839cc22","tool_name":"write","arguments":"{\"path\": \"NOTES.md\", \"content\": \"# TODO\\n- finish the site\\n- review the README\\n\"}"}
-{"kind":"turn_usage","usage":{},"elapsed_ms":1,"context_limit":128000,"served_model":"mock","response_id":"mock-0"}
-{"kind":"tool_result","call_id":"a68ae890-3c7d-4765-b8a4-3c8be839cc22","output":"created NOTES.md (3 lines, 45 bytes)"}
+{"kind":"tool_call","call_id":"bfdbb76c-4994-43ba-9bc2-9a5f810dd995","tool_name":"write","arguments":"{\"path\": \"NOTES.md\", \"content\": \"# TODO\\n- finish the site\\n- review the README\\n\"}"}
+{"kind":"turn_usage","usage":{"input":1200,"output":20},"elapsed_ms":0,"cost_total":0.001,"context_limit":128000,"served_model":"mock","response_id":"mock-0"}
+{"kind":"tool_result","call_id":"bfdbb76c-4994-43ba-9bc2-9a5f810dd995","output":"created NOTES.md (3 lines, 45 bytes)"}
 {"kind":"turn_boundary"}
-{"kind":"tool_call","call_id":"46a3ac58-490c-442d-8187-0ab0cf2154f8","tool_name":"bash","arguments":"{\"command\": \"wc -l NOTES.md\"}"}
-{"kind":"turn_usage","usage":{},"elapsed_ms":0,"context_limit":128000,"served_model":"mock","response_id":"mock-1"}
-{"kind":"tool_result","call_id":"46a3ac58-490c-442d-8187-0ab0cf2154f8","output":"3 NOTES.md\n"}
+{"kind":"tool_call","call_id":"7bc75c87-4de2-4706-b899-7f8c6c39dd14","tool_name":"bash","arguments":"{\"command\": \"wc -l NOTES.md\"}"}
+{"kind":"turn_usage","usage":{"input":220,"output":40},"elapsed_ms":0,"cost_total":0.0002,"context_limit":128000,"served_model":"mock","response_id":"mock-1"}
+{"kind":"tool_result","call_id":"7bc75c87-4de2-4706-b899-7f8c6c39dd14","output":"3 NOTES.md\n"}
 {"kind":"turn_boundary"}
 {"kind":"assistant","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines."}
-{"kind":"turn_usage","usage":{"input":1420,"output":61,"cached":0},"elapsed_ms":0,"cost_total":0.0012,"context_limit":128000,"served_model":"mock","response_id":"mock-2"}
-{"type":"user_turn","elapsed_ms":52}
-{"type":"result","outcome":"complete","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines.","turns":3,"elapsed_ms":52,"context_tokens":797,"cost":0.0012,"session_id":"17a5c3b5-e1cf-4476-84dd-1aa1689eb3c8","run_id":"a7bc7dc6-4bc3-4522-be6d-a6dfe157f279"}
+{"kind":"turn_usage","usage":{"input":1420,"output":61},"elapsed_ms":0,"cost_total":0.002,"context_limit":128000,"served_model":"mock","response_id":"mock-2"}
+{"type":"user_turn","elapsed_ms":53}
+{"type":"result","outcome":"complete","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines.","turns":3,"elapsed_ms":53,"context_tokens":816,"cost":0.0032,"session_id":"15f1ec2a-d79f-4ee0-b177-c843b1867b72","provider":"mock","model":"mock","run_id":"7ad91de2-4942-479f-b133-de49219933d2"}
 </pre>
 
 <p>
@@ -89,8 +89,8 @@ The same shape works for piping a prompt in and reading just the answer out:
 </p>
 
 <pre>
-$ git diff | agentd-do "review these changes" &gt; review.txt
-$ agentd-do --json "summarize this" |
+$ git diff | agentctl do "review these changes" &gt; review.txt
+$ agentctl do --json "summarize this" |
       jq -r 'select(.type == "result") | .text' &gt; summary.txt
 </pre>
 
@@ -103,20 +103,23 @@ conversation, so the follow-up runs against the same session:
 </p>
 
 <pre>
-$ agentd-do --verbose --provider mock "which test is failing?"
-agentd-do: mock | mock
-session f0bbba1f-0c65-43b2-881e-9f37be2202eb
+$ agentctl do --verbose --provider mock "which test is failing?"
+provider: mock
+model: mock
+session: e33f5131-5a93-44ae-a64d-9786dfddeeb3
 The failing test is test_config; it expects the new default.
-usage: in 520 | cached 0 | out 18 | cost $0.0002 | turns 1 | 0.0s
-resume with: agentd-do --resume=latest
+usage: in 520 | out 18 | cost $0.0002 | turns 1 | 0.0s
+resume with: agentctl do --resume=latest
 re-attach with: agentctl attach
 
-$ agentd-do --resume=latest --verbose --provider mock "fix it"
-agentd-do: mock | mock (resumed)
-session f0bbba1f-0c65-43b2-881e-9f37be2202eb
+$ agentctl do --resume=latest --verbose --provider mock "fix it"
+provider: mock
+model: mock
+resumed: yes
+session: e33f5131-5a93-44ae-a64d-9786dfddeeb3
 Test_config passes now; I added the missing default to config.ml.
-usage: in 640 | cached 480 | out 21 | cost $0.0003 | turns 1 | 0.0s
-resume with: agentd-do --resume=latest
+usage: in 640 | out 21 | cost $0.0003 | turns 1 | 0.0s
+resume with: agentctl do --resume=latest
 re-attach with: agentctl attach
 
 $ agentctl list
@@ -126,15 +129,15 @@ $ agentctl status .
 root: /home/me/project
 pid: 518983
 version: 0.1.0
-protocol: 4
+protocol: 5
 children: 0
 tasks: 0
 </pre>
 
 <p>
-The daemon was started by the first <code>agentd-do</code> invocation, at the Git repository root
-(or the working directory outside Git), and stays around: the second run printed
-<code>(resumed)</code> because it continued the session the first one left behind.
+The daemon was started by the first <code>agentctl do</code> invocation, at the Git repository
+root (or the working directory outside Git), and stays around: the second run printed
+<code>resumed: yes</code> because it continued the session the first one left behind.
 </p>
 
 </main>

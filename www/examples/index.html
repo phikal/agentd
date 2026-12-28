@@ -14,8 +14,6 @@
 <nav>
 <a href="../">agentd</a> |
 <strong>examples</strong> |
-<a href="../man/agentd-do.1.html">agentd-do(1)</a> |
-<a href="../man/agentd-shell.1.html">agentd-shell(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -34,8 +32,8 @@ offline. Paths and session ids are shortened for reading.
 </p>
 
 <ul>
-<li><a href="one-shot.html">One-shot runs</a> -- <code>agentd-do</code>, the <code>--json</code>
-    record stream, continuing a session with <code>agentd-do --resume=latest</code>, and the daemon
+<li><a href="one-shot.html">One-shot runs</a> -- <code>agentctl do</code>, the <code>--json</code>
+    record stream, continuing a session with <code>agentctl do --resume=latest</code>, and the daemon
     commands.</li>
 <li><a href="repl.html">The REPL</a> -- an interactive conversation with a tool call, the
     <code>[tool]</code> rendering, and a <code>!</code> shell escape.</li>
@@ -43,9 +41,9 @@ offline. Paths and session ids are shortened for reading.
     outlives its timeout, detaches into a task, and is collected later with
     <code>wait</code>.</li>
 <li><a href="mail.html">Mail front end</a> -- <code>etc/mail/agentd-mail</code>, which answers
-    mail through <code>agentd-do --json</code> and one session per mail thread.</li>
+    mail through <code>agentctl do --json</code> and one session per mail thread.</li>
 <li><a href="tui.html">Terminal front end</a> -- <code>etc/tui/agentd-tui</code>, a curses
-    front end with a prompt queue built on <code>agentd-do --json</code> and
+    front end with a prompt queue built on <code>agentctl do --json</code> and
     <code>--resume</code>.</li>
 <li><a href="web.html">Web front end</a> -- <code>etc/web/agentd-web</code>, a local browser
     page with the same prompt queue and an interrupt button, driven by the JSON record
@@ -54,7 +52,7 @@ offline. Paths and session ids are shortened for reading.
     server whose channels are separate agentd sessions and workspaces.</li>
 <li><a href="todo.html">TODO worker</a> -- <code>etc/todo/agentd-todo</code>, an unattended
     front end that scans TODO notes, sends them in batches through
-    <code>agentd-do --json</code>, and watches for more.</li>
+    <code>agentctl do --json</code>, and watches for more.</li>
 </ul>
 
 <h2 id="configuring-agentd">Configuring agentd</h2>
@@ -70,7 +68,7 @@ setting has a default, so uncomment only what you need:
 </p>
 
 <pre>
-# ~/.config/agentd/config.sh -- defaults for agentd-do, agentd-shell, and the examples
+# ~/.config/agentd/config.sh -- defaults for agentctl and the examples
 # chmod 600 this file if you put credentials below
 # export AGENTD_PROVIDER=openai        # openai, anthropic, openrouter, deepseek, ollama, ...
 # export AGENTD_MODEL=auto             # or a model id; "auto" picks one from /models

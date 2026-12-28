@@ -15,8 +15,6 @@
 <nav>
 <a href="../index.html">agentd</a> |
 <a href="index.html">examples</a>: <strong>TODO worker</strong> |
-<a href="../man/agentd-do.1.html">agentd-do(1)</a> |
-<a href="../man/agentd-shell.1.html">agentd-shell(1)</a> |
 <a href="../man/agentctl.1.html">agentctl(1)</a> |
 <a href="../man/agentd.1.html">agentd(1)</a> |
 <a href="https://github.com/phikal/agentd">source</a>
@@ -29,10 +27,10 @@
 
 <p>
 <code>etc/todo/agentd-todo</code> is a small unattended front end for agentd, built on
-<code>agentd-do --json</code>. It scans TODO files and TODO comments under the current
+<code>agentctl do --json</code>. It scans TODO files and TODO comments under the current
 directory, sends new or changed notes to the agent in one prompt, resumes the same session for
 later batches, and waits for file changes while idle. Nothing in the core is TODO-aware: the
-script decides what to ask and when, and every batch is an ordinary <code>agentd-do</code> run.
+script decides what to ask and when, and every batch is an ordinary <code>agentctl do</code> run.
 </p>
 
 <p>
@@ -61,11 +59,11 @@ Added the usage line to greet.sh, committed it, and dropped the resolved note.
 agentd-todo: no pending notes; watching ~/project</samp></pre>
 
 <p>
-The batch was one <code>agentd-do --json</code> run. The script took the session id from the
+The batch was one <code>agentctl do --json</code> run. The script took the session id from the
 leading <code>type=session</code> record and passes <code>--resume=<var>ID</var></code> for every
 later batch, so the whole session is one conversation unless <code>--new</code> asks for a
 sub-agent. <code>--json</code> passes the record stream through unchanged; without it the script
-renders the same line-oriented annotations <code>agentd-do</code> prints.
+renders the same line-oriented annotations <code>agentctl do</code> prints.
 </p>
 
 <h2>What counts as a note</h2>
@@ -107,20 +105,19 @@ separately.
 Run it in the directory the agent should work on. <code>-p</code>/<code>--provider</code>,
 <code>-m</code>/<code>--model</code>, <code>-e</code>/<code>--effort</code>,
 <code>--new</code>, and <code>-v</code>/<code>--verbose</code> are passed to
-<code>agentd-do</code>; provider selection, credentials, <code>AGENTD_MOCK_SCRIPT</code>, and
-<code>config.sh</code> are read by <code>agentd-do</code> as usual; see
+<code>agentctl do</code>; provider selection, credentials, <code>AGENTD_MOCK_SCRIPT</code>, and
+<code>config.sh</code> are read by <code>agentctl do</code> as usual; see
 <a href="index.html#configuring-agentd">Configuring agentd</a>.
-<code>AGENTD_TODO_AGENTD_DO</code> overrides the prompt executable (default
-<code>agentd-do</code> on <code>PATH</code>) and <code>AGENTD_TODO_AGENTCTL</code> the
-administration executable used to check for the daemon. The script and its full description are
-in
+<code>AGENTD_TODO_AGENTCTL</code> overrides the client executable (default
+<code>agentctl</code> on <code>PATH</code>), which both runs the prompts and checks for the
+daemon. The script and its full description are in
 <a href="https://github.com/phikal/agentd/blob/examples/todo/README.md">etc/todo/README.md</a>.
 </p>
 
 <h2>Daemon and interruption</h2>
 
 <p>
-The first batch lets <code>agentd-do</code> start the daemon inhabiting the directory; later
+The first batch lets <code>agentctl do</code> start the daemon inhabiting the directory; later
 batches never start a replacement. If that daemon has exited in the meantime -- its idle
 timeout, say -- the script reports <code>agentd-todo: no agentd running for
 <var>DIR</var></code> and exits nonzero, and <code>agentctl list</code> still shows no daemon.
@@ -144,8 +141,8 @@ without confirmation. The daemon's usual sandbox and turn-bound settings still a
 <h2>The end-to-end test</h2>
 
 <p>
-<code>python3 etc/todo/test_todo.py</code> drives the real <code>agentd-do</code> and
-<code>agentctl</code> with the scripted mock provider and checks that the script rescans after
+<code>python3 etc/todo/test_todo.py</code> drives the real <code>agentctl</code> with the
+scripted mock provider and checks that the script rescans after
 file changes, keeps one session, reports a vanished daemon without starting a replacement, and
 takes a correction on an interrupted run. It prints one <code>ok:</code> line per check:
 </p>
