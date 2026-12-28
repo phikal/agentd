@@ -67,8 +67,10 @@ Like `rcirc-prompt', it is read-only and visually distinct from the log."
 
 (defcustom agentd-fold-tool-output t
   "Fold tool output in transcripts as it arrives.
-When non-nil, the output of each tool call is hidden behind the tool call
-line; expand it with `outline-cycle'."
+When non-nil, new transcripts start with `agentd-tool-output-mode' enabled,
+so the output of each tool call is hidden behind the tool call line;
+expand it with `outline-cycle' or toggle all tool output with
+`agentd-tool-output-mode'."
   :type 'boolean)
 
 (defcustom agentd-fill-column 80
@@ -612,6 +614,17 @@ running together with the heading."
               ;; newline also lets `outline-cycle' recognise it as folded.
               (outline-flag-region (point) (1- end) t))))))))
 
+(define-minor-mode agentd-tool-output-mode
+  "Show or hide tool output in an agentd transcript buffer.
+When enabled, the tab-indented output of each tool call is hidden behind
+its tool call line; disabling reveals all tool output.  Toggle with
+\\[agentd-tool-output-mode] in a transcript buffer."
+  :init-value nil
+  :lighter " Agentd-Out"
+  (if agentd-tool-output-mode
+      (outline-flag-region (point-min) (point-max) t)
+    (outline-flag-region (point-min) (point-max) nil)))
+
 (defun agentd--record (conversation record)
   "Render one agentd JSON RECORD in CONVERSATION.
 The transcript mirrors agentctl shell: assistant text is highlighted, user
@@ -725,9 +738,9 @@ tool output is tab-indented and foldable."
                 (with-current-buffer (agentd--conversation-buffer conversation)
                   (let ((inhibit-read-only t))
                     (put-text-property (car bounds) (cadr bounds)
-                                       'agentd-foldable t)))))
-            (when agentd-fold-tool-output
-              (agentd--fold-tool-output conversation)))))
+                                       'agentd-foldable t))
+                  (when agentd-tool-output-mode
+                    (agentd--fold-tool-output conversation))))))))
        (_ nil)))))
 
 
@@ -1117,14 +1130,17 @@ face."
 (defvar-keymap agentd-transcript-mode-map
   :doc "Keymap for `agentd-transcript-mode'."
   :parent outline-minor-mode-cycle-map
-  "RET" #'agentd-transcript-send)
+  "RET" #'agentd-transcript-send
+  "C-c C-o" #'agentd-tool-output-mode)
 
 (define-derived-mode agentd-transcript-mode fundamental-mode "Agentd"
   "Editable transcript of an agentd conversation.
 The log can be edited in place, and the prompt composed after the read-only
 `agentd-prompt' indicator is submitted with \\[agentd-transcript-send].
 Tool calls are highlighted and their tab-indented output can be folded with
-outline-minor-mode (\\[outline-cycle] on a tool call line).  Tool calls,
+outline-minor-mode (\\[outline-cycle] on a tool call line), or all tool
+output can be shown or hidden together with `agentd-tool-output-mode'
+(\\[agentd-tool-output-mode]).  Tool calls,
 bracketed notices, user prompts, and single-line status messages are
 outline headings; model prose and tool output are body.  Model prose is
 filled to `agentd-fill-column' and rendered from Markdown through `shr'
@@ -1146,6 +1162,8 @@ faces applied to transcript lines.
   (setq-local outline-level (lambda () 1))
   (setq-local outline-minor-mode-highlight nil)
   (outline-minor-mode 1)
+  (when agentd-fold-tool-output
+    (agentd-tool-output-mode 1))
   (setq-local mode-line-process
               '(:eval (agentd--conversation-status
                        agentd--buffer-conversation))))

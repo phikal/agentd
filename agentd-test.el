@@ -360,6 +360,67 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
                   'outline))
       (should-not (eq (get-char-property (point) 'invisible) 'outline)))))
 
+(ert-deftest agentd-tool-output-mode-toggles-all-tool-output ()
+  (agentd-test--with-conversation
+    (agentd--record conversation '((kind . "tool_call") (call_id . "c1")
+                                   (tool_name . "bash")
+                                   (arguments . "{\"command\":\"ls\"}")))
+    (agentd--record conversation '((kind . "tool_result") (call_id . "c1")
+                                   (output . "a\n")))
+    (agentd--record conversation '((kind . "tool_call") (call_id . "c2")
+                                   (tool_name . "bash")
+                                   (arguments . "{\"command\":\"pwd\"}")))
+    (agentd--record conversation '((kind . "tool_result") (call_id . "c2")
+                                   (output . "b\n")))
+    (agentd--record conversation '((kind . "assistant") (text . "after")))
+    (with-current-buffer transcript
+      (cl-flet ((hidden-p ()
+                  (cl-some (lambda (o)
+                             (eq (overlay-get o 'invisible) 'outline))
+                           (overlays-in (point-min) (point-max)))))
+        (should agentd-tool-output-mode)
+        (should (eq (key-binding (kbd "C-c C-o"))
+                    #'agentd-tool-output-mode))
+        (should (hidden-p))
+        (call-interactively #'agentd-tool-output-mode)
+        (should-not agentd-tool-output-mode)
+        (should-not (hidden-p))
+        (goto-char (point-min))
+        (search-forward "\ta")
+        (should-not (eq (get-char-property (match-beginning 0) 'invisible)
+                        'outline))
+        (search-forward "after")
+        (should-not (eq (get-char-property (match-beginning 0) 'invisible)
+                        'outline))
+        (call-interactively #'agentd-tool-output-mode)
+        (should agentd-tool-output-mode)
+        (should (hidden-p))))))
+
+(ert-deftest agentd-tool-output-mode-off-keeps-arriving-output-visible ()
+  (agentd-test--with-conversation
+    (with-current-buffer transcript
+      (agentd-tool-output-mode -1))
+    (agentd--record conversation '((kind . "tool_call") (call_id . "c1")
+                                   (tool_name . "bash")
+                                   (arguments . "{\"command\":\"ls\"}")))
+    (agentd--record conversation '((kind . "tool_result") (call_id . "c1")
+                                   (output . "a\n")))
+    (with-current-buffer transcript
+      (should-not agentd-tool-output-mode)
+      (should-not (cl-some (lambda (o)
+                             (eq (overlay-get o 'invisible) 'outline))
+                           (overlays-in (point-min) (point-max)))))))
+
+(ert-deftest agentd-fold-tool-output-custom-chooses-initial-mode ()
+  (let* ((root (agentd--canonical temporary-file-directory))
+         (agentd-fold-tool-output nil)
+         (conversation (agentd--make-conversation :root root))
+         (transcript (agentd--make-transcript-buffer conversation)))
+    (unwind-protect
+        (with-current-buffer transcript
+          (should-not agentd-tool-output-mode))
+      (when (buffer-live-p transcript) (kill-buffer transcript)))))
+
 (ert-deftest agentd-transcript-fold-keeps-newline-before-next-log-line ()
   (agentd-test--with-conversation
     (agentd--record conversation '((kind . "tool_call") (call_id . "c1")
