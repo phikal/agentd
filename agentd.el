@@ -1160,6 +1160,7 @@ faces applied to transcript lines.
     (goto-char (point-max)))
   (setq-local outline-regexp agentd--outline-regexp)
   (setq-local outline-level (lambda () 1))
+  (setq-local outline-minor-mode-cycle t)
   (setq-local outline-minor-mode-highlight nil)
   (outline-minor-mode 1)
   (when agentd-fold-tool-output
