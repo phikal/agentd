@@ -28,17 +28,7 @@
 ;; `agentd-transcript' opens a transcript buffer for the current project,
 ;; either a new one or one close by, such as the project's conversation or
 ;; a run known to its daemon.  `agentd-do' submits or queues a prompt and
-;; `agentd-queue' edits pending prompts.  The transcript is editable: model
-;; output arrives as a styled, foldable log, and the prompt composed at its
-;; end is submitted with RET.
-;;
-;; `agentd-mode' binds the commands under `C-c C-a'.  Without a prefix
-;; argument, `agentd-transcript', `agentd-do', and `agentd-queue' use the
-;; current project's root, else `default-directory'; with a prefix argument
-;; they prompt for a project.
-;;
-;; The client is local: it talks to daemons running on the same machine and
-;; does not support Tramp directories.
+;; `agentd-queue' edits pending prompts.
 
 ;;; Code:
 
@@ -954,21 +944,10 @@ face."
                  'field 'agentd-prompt
                  'rear-nonsticky t)))))))
 
-(defun agentd--prompt-filter (command)
-  "Return COMMAND when point is in the transcript log, not its prompt.
-Used as a menu-item `:filter' so the single-key outline bindings
-self-insert while a prompt is being composed."
-  (when (and (markerp agentd--prompt-start-marker)
-             (< (point) agentd--prompt-start-marker))
-    command))
-
 (defvar-keymap agentd-transcript-mode-map
   :doc "Keymap for `agentd-transcript-mode'."
-  "TAB" #'outline-cycle
-  "RET" #'agentd-transcript-send
-  "n" '(menu-item "" outline-next-visible-heading :filter agentd--prompt-filter)
-  "p" '(menu-item "" outline-previous-visible-heading :filter agentd--prompt-filter)
-  "u" '(menu-item "" outline-up-heading :filter agentd--prompt-filter))
+  :parent outline-minor-mode-cycle-map
+  "RET" #'agentd-transcript-send)
 
 (define-derived-mode agentd-transcript-mode fundamental-mode "Agentd"
   "Editable transcript of an agentd conversation.
@@ -993,7 +972,6 @@ faces applied to transcript lines.
     (goto-char (point-max)))
   (setq-local outline-regexp agentd--outline-regexp)
   (setq-local outline-level (lambda () 1))
-  (setq-local outline-minor-mode-cycle t)
   (setq-local outline-minor-mode-highlight nil)
   (outline-minor-mode 1)
   (setq-local mode-line-process
@@ -1491,27 +1469,6 @@ the current project's root.  With a prefix argument, prompt for a project."
                           (concat "daemon in " record-root))
                         (or (nreverse stopped) (list (directory-file-name root)))
                         ", "))))
-
-
-;;;; Keymap
-
-(defvar-keymap agentd-mode-map
-  :doc "Keymap for `agentd-mode'."
-  "C-c C-a C-t" #'agentd-transcript
-  "C-c C-a C-d" #'agentd-do
-  "C-c C-a C-q" #'agentd-queue
-  "C-c C-a C-p" #'agentd-select-provider
-  "C-c C-a C-m" #'agentd-select-model
-  "C-c C-a C-e" #'agentd-select-effort
-  "C-c C-a C-i" #'agentd-interrupt
-  "C-c C-a C-s" #'agentd-cleanup
-  "C-c C-a C-k" #'agentd-stop)
-
-;;;###autoload
-(define-minor-mode agentd-mode
-  "Minor mode to bind agentd commands."
-  :global t
-  :keymap agentd-mode-map)
 
 (provide 'agentd)
 ;;; agentd.el ends here

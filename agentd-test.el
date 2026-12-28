@@ -308,10 +308,6 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (agentd--record conversation '((kind . "tool_result") (call_id . "c1")
                                    (output . "a\n")))
     (with-current-buffer transcript
-      (goto-char (point-min))
-      (should (eq (key-binding (kbd "n")) #'outline-next-visible-heading))
-      (should (eq (key-binding (kbd "p")) #'outline-previous-visible-heading))
-      (should (eq (key-binding (kbd "u")) #'outline-up-heading))
       ;; Multi-line model prose is body, not a run of headings.
       (goto-char (point-min))
       (search-forward "line one")
@@ -332,10 +328,8 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (agentd--record conversation '((kind . "user") (text . "hello")))
     (with-current-buffer transcript
       (should-not buffer-read-only)
-      ;; The single-key outline bindings navigate the log...
-      (goto-char (point-min))
-      (should (eq (key-binding (kbd "n")) #'outline-next-visible-heading))
-      ;; ...but self-insert while a prompt is being composed.
+      ;; Plain letters are not shadowed in the transcript, so a prompt can
+      ;; be typed freely at the end of the buffer.
       (goto-char (point-max))
       (should (eq (key-binding (kbd "n")) #'self-insert-command))
       ;; Composing a prompt at the end and pressing RET submits and clears it.

@@ -18,10 +18,13 @@ Add the directory to `load-path` and require the feature:
 ```elisp
 (add-to-list 'load-path "/path/to/agentd/etc/emacs")
 (require 'agentd)
-(agentd-mode 1)
+(global-set-key (kbd "C-c a t") #'agentd-transcript)
 ```
 
-`agentd-mode` binds the agentd commands under `C-c C-a`.
+The library installs no global keys: the suggested keys in the command table are single keys to
+place under a prefix of your own, as `C-c a t` above. Transcript and queue buffers bind their
+own keys, and transcript buffers take outline's folding keys from `outline.el` instead of
+repeating them.
 `agentd-do-program` names the executable that runs prompts (`agentctl do`) and
 `agentd-agentctl-program` the one used for administration; both default to `agentctl` on
 `exec-path`. Session, configuration,
@@ -39,7 +42,7 @@ finishes.
 
 ## Commands
 
-| Command | Key | Action |
+| Command | Suggested key | Action |
 | --- | --- | --- |
 | `agentd-transcript` | `t` | open a transcript, either a new one with provider/model/effort selection, a close-by transcript, or a run known to the daemon |
 | `agentd-do` | `d` | submit a prompt from the region or minibuffer, queuing it while a run is going |
