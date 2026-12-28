@@ -565,6 +565,36 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (should (equal '("do" "--json" "--" "plain")
                    (agentd--run-arguments conversation "plain")))))
 
+(ert-deftest agentd-start-run-pipes-context-on-standard-input ()
+  (agentd-test--with-conversation
+    (let ((agentd-do-program shell-file-name)
+          (capture (make-temp-file "agentd-test-context"))
+          process)
+      (unwind-protect
+          (progn
+            (cl-letf (((symbol-function 'agentd--run-arguments)
+                       (lambda (_conversation _prompt)
+                         (list "-c"
+                               (concat "cat > "
+                                       (shell-quote-argument capture)
+                                       "; printf '{\"type\":\"result\","
+                                       "\"outcome\":\"complete\"}\\n'")))))
+              (agentd--start-run conversation "explain"
+                                 "Region from a.el (line 1):\n\n(+ 1 2)")
+              (setq process (agentd--conversation-process conversation))
+              (let ((deadline (+ (float-time) 5)))
+                (while (and (process-live-p process) (< (float-time) deadline))
+                  (accept-process-output nil 0.05)))
+              (should (equal "Region from a.el (line 1):\n\n(+ 1 2)"
+                             (with-temp-buffer
+                               (insert-file-contents capture)
+                               (buffer-string))))
+              (with-current-buffer transcript
+                (should (equal (concat "> explain\n\n"
+                                       "Region from a.el (line 1):\n\n(+ 1 2)\n")
+                               (agentd-test--log-string))))))
+        (when (file-exists-p capture) (delete-file capture))))))
+
 (ert-deftest agentd-start-run-closes-standard-input-and-reports-diagnostics ()
   (agentd-test--with-conversation
     (let ((agentd-do-program shell-file-name)
@@ -666,7 +696,8 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
           '((1 . "   ") (2 . "second") (3 . "third")))
     (let (started)
       (cl-letf (((symbol-function 'agentd--start-run)
-                 (lambda (_conversation prompt) (setq started prompt))))
+                 (lambda (_conversation prompt &optional _context)
+                   (setq started prompt))))
         (agentd--start-next conversation))
       (should (equal "second" started))
       (should (equal '((3 . "third"))
@@ -678,7 +709,8 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (agentd--enqueue conversation "second")
     (let (started)
       (cl-letf (((symbol-function 'agentd--start-run)
-                 (lambda (_conversation prompt) (setq started prompt))))
+                 (lambda (_conversation prompt &optional _context)
+                   (setq started prompt))))
         (with-current-buffer queue
           (agentd-test--goto-queue-entry "second")
           (call-interactively #'agentd-queue-start)))
@@ -695,7 +727,8 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
           (progn
             (setf (agentd--conversation-process conversation) process)
             (cl-letf (((symbol-function 'agentd--start-run)
-                       (lambda (_conversation prompt) (setq started prompt))))
+                       (lambda (_conversation prompt &optional _context)
+                   (setq started prompt))))
               (with-current-buffer queue
                 (agentd-test--goto-queue-entry "first")
                 (call-interactively #'agentd-queue-start)))
@@ -759,12 +792,41 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
             (should (equal '("queued prompt") agentd--history)))
         (delete-process process)))))
 
+(ert-deftest agentd-submit-or-edit-keeps-context-through-the-queue ()
+  (agentd-test--with-conversation
+    (let ((agentd--history nil)
+          (process (make-pipe-process :name "agentd-test-busy" :noquery t))
+          started)
+      (unwind-protect
+          (progn
+            (setf (agentd--conversation-process conversation) process)
+            (agentd--submit-or-edit conversation "explain" "context body")
+            (should (equal "context body"
+                           (agentd--queue-entry-context conversation 1)))
+            (cl-letf (((symbol-function 'read-from-minibuffer)
+                       (lambda (&rest _arguments) "explain more")))
+              (with-current-buffer queue
+                (agentd-test--goto-queue-entry "explain")
+                (call-interactively #'agentd-queue-edit)))
+            (should (equal "context body"
+                           (agentd--queue-entry-context conversation 1)))
+            (delete-process process)
+            (setf (agentd--conversation-process conversation) nil)
+            (cl-letf (((symbol-function 'agentd--start-run)
+                       (lambda (_conversation prompt context)
+                         (setq started (list prompt context)))))
+              (agentd--start-next conversation))
+            (should (equal '("explain more" "context body") started))
+            (should (null (agentd--conversation-pending-contexts conversation))))
+        (when (process-live-p process) (delete-process process))))))
+
 (ert-deftest agentd-submit-or-edit-runs-when-idle ()
   (agentd-test--with-conversation
     (let ((agentd--history nil)
           started)
       (cl-letf (((symbol-function 'agentd--start-run)
-                 (lambda (_conversation prompt) (setq started prompt))))
+                 (lambda (_conversation prompt &optional _context)
+                   (setq started prompt))))
         (agentd--submit-or-edit conversation "now"))
       (should (equal "now" started))
       (should (null (agentd--conversation-pending conversation)))
@@ -875,6 +937,47 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
                      (lambda (&optional _directory) root)))
             (should (equal root (agentd--default-root nested t)))))
       (delete-directory nested t))))
+
+(ert-deftest agentd-region-context-names-file-mode-and-lines ()
+  (let* ((root (agentd--canonical temporary-file-directory))
+         (file (expand-file-name "notes.txt" root))
+         (buffer (find-file-noselect file)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (insert "first\nsecond\nthird\n")
+          (set-buffer-modified-p t)
+          (let ((context (agentd--region-context
+                          (point-min) (point-max) root)))
+            (should (string-match-p
+                     (regexp-quote
+                      "Region from notes.txt (lines 1-3, text-mode, unsaved changes), provided as context:")
+                     context))
+            (should (string-suffix-p "first\nsecond\nthird\n" context)))
+          (save-excursion
+            (goto-char (point-min))
+            (should (string-match-p
+                     (regexp-quote "Region from notes.txt (line 1, text-mode")
+                     (agentd--region-context
+                      (point-min) (line-end-position) root)))))
+      (when (buffer-live-p buffer) (kill-buffer buffer))
+      (when (file-exists-p file) (delete-file file)))))
+
+(ert-deftest agentd-region-context-ignores-whitespace ()
+  (with-temp-buffer
+    (insert "  \n\t\n")
+    (should (null (agentd--region-context
+                   (point-min) (point-max) temporary-file-directory)))))
+
+(ert-deftest agentd-region-context-names-an-unvisited-buffer ()
+  (with-temp-buffer
+    (rename-buffer "scratch notes")
+    (insert "(+ 1 2)")
+    (let ((context (agentd--region-context
+                    (point-min) (point-max) temporary-file-directory)))
+      (should (string-match-p
+               (regexp-quote "Region from buffer scratch notes (line 1, fundamental-mode")
+               context))
+      (should (string-suffix-p "(+ 1 2)" context)))))
 
 (ert-deftest agentd-lock-file-makes-buffer-read-only-and-restores-it ()
   (agentd-test--with-conversation

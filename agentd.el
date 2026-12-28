@@ -131,11 +131,12 @@ transcript buffer and QUEUE-BUFFER the tabulated prompt queue.  SESSION,
 PROVIDER, MODEL, and EFFORT hold the session values from the last agentd
 record; SELECTED-PROVIDER, -MODEL, and -EFFORT hold explicit choices for the
 next prompt.  PROCESS is the running client process, RUN-ID the last run
-id, PENDING an ordered list of (ID . PROMPT) queue entries, NEXT-QUEUE-ID
-the next hidden queue id, STDERR accumulated diagnostics, LOCAL-PROMPT the
-prompt already rendered for the current run while the daemon's matching
-user record is pending, and LOCKS the file buffers temporarily locked
-while the agent edits them."
+id, PENDING an ordered list of (ID . PROMPT) queue entries, PENDING-CONTEXTS
+an alist of (ID . CONTEXT) for queued prompts that carry context,
+NEXT-QUEUE-ID the next hidden queue id, STDERR accumulated diagnostics,
+LOCAL-PROMPT the user message already rendered for the current run while
+the daemon's matching user record is pending, and LOCKS the file buffers
+temporarily locked while the agent edits them."
   root buffer queue-buffer
   (session nil)
   (provider nil)
@@ -147,6 +148,7 @@ while the agent edits them."
   (process nil)
   (run-id nil)
   (pending nil)
+  (pending-contexts nil)
   (next-queue-id 0)
   (stderr "")
   (local-prompt nil)
@@ -821,8 +823,10 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
       (message "agentd: %s" (string-trim event))
       (agentd--start-next conversation))))
 
-(defun agentd--start-process (conversation command)
-  "Start COMMAND as a JSONL process for CONVERSATION."
+(defun agentd--start-process (conversation command &optional context)
+  "Start COMMAND as a JSONL process for CONVERSATION.
+When CONTEXT is non-nil, write it to standard input as prompt context
+before closing the input."
   (let* ((root (agentd--conversation-root conversation))
          (default-directory root)
          (stderr-buffer (generate-new-buffer " *agentd-stderr*"))
@@ -846,8 +850,11 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
           (process-put process 'agentd-buffer work-buffer)
           (process-put process 'agentd-stderr-buffer stderr-buffer)
           (set-process-query-on-exit-flag process nil)
-          ;; `agentctl do' reads piped standard input as prompt context.  Close
-          ;; our end so it sees EOF instead of waiting for more input.
+          ;; `agentctl do' reads piped standard input as prompt context.  Send
+          ;; it, then close our end so it sees EOF instead of waiting for more
+          ;; input.
+          (when context
+            (process-send-string process context))
           (process-send-eof process)
           ;; Emacs creates a separate pipe process for `:stderr' whose buffer
           ;; is `stderr-buffer'.  It is alive while the command runs, so
@@ -889,28 +896,44 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
           (list "--effort" effort))
      (list "--" prompt))))
 
-(defun agentd--start-run (conversation prompt)
-  "Run PROMPT asynchronously in CONVERSATION."
+(defun agentd--with-context (prompt context)
+  "Return the user message `agentctl do' forms for PROMPT and CONTEXT.
+`agentctl do' trims its positional prompt and piped context and joins
+them with a blank line."
+  (let ((prompt (string-trim prompt))
+        (context (and context (string-trim context))))
+    (if (and context (not (string-empty-p context)))
+        (concat prompt "\n\n" context)
+      prompt)))
+
+(defun agentd--start-run (conversation prompt &optional context)
+  "Run PROMPT asynchronously in CONVERSATION.
+When CONTEXT is non-nil, pass it to the model as prompt context."
   (when (process-live-p (agentd--conversation-process conversation))
     (error "An agentd prompt is already running"))
   (agentd--release-file-locks conversation)
-  (setf (agentd--conversation-run-id conversation) nil
-        (agentd--conversation-local-prompt conversation) prompt)
-  (unless (string-empty-p prompt)
-    (agentd--line conversation (concat "> " prompt) 'agentd-user))
-  (condition-case err
-      (let ((process
-             (agentd--start-process
-              conversation
-              (cons agentd-do-program
-                    (agentd--run-arguments conversation prompt)))))
-        (setf (agentd--conversation-process conversation) process)
-        (agentd--update-mode-lines conversation))
-    (error
-     (setf (agentd--conversation-local-prompt conversation) nil)
-     (agentd--line conversation
-                    (concat "error: " (error-message-string err)) 'error)
-     (agentd--start-next conversation))))
+  (let* ((context (and context
+                       (not (string-empty-p (string-trim context)))
+                       context))
+         (text (agentd--with-context prompt context)))
+    (setf (agentd--conversation-run-id conversation) nil
+          (agentd--conversation-local-prompt conversation) text)
+    (unless (string-empty-p (string-trim prompt))
+      (agentd--line conversation (concat "> " text) 'agentd-user))
+    (condition-case err
+        (let ((process
+               (agentd--start-process
+                conversation
+                (cons agentd-do-program
+                      (agentd--run-arguments conversation prompt))
+                context)))
+          (setf (agentd--conversation-process conversation) process)
+          (agentd--update-mode-lines conversation))
+      (error
+       (setf (agentd--conversation-local-prompt conversation) nil)
+       (agentd--line conversation
+                      (concat "error: " (error-message-string err)) 'error)
+       (agentd--start-next conversation)))))
 
 
 ;;;; Queue
@@ -934,13 +957,28 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
       (with-current-buffer buffer
         (tabulated-list-print t)))))
 
-(defun agentd--enqueue (conversation prompt)
-  "Append PROMPT to CONVERSATION's queue and return its hidden id."
+(defun agentd--queue-entry-context (conversation id)
+  "Return the context attached to queue entry ID in CONVERSATION."
+  (cdr (assq id (agentd--conversation-pending-contexts conversation))))
+
+(defun agentd--clear-queue-context (conversation id)
+  "Forget the context attached to queue entry ID in CONVERSATION."
+  (setf (agentd--conversation-pending-contexts conversation)
+        (assq-delete-all id (agentd--conversation-pending-contexts conversation))))
+
+(defun agentd--enqueue (conversation prompt &optional context)
+  "Append PROMPT to CONVERSATION's queue and return its hidden id.
+When CONTEXT is non-nil, keep it with PROMPT and send it to the model
+when the prompt starts."
   (incf (agentd--conversation-next-queue-id conversation))
   (let ((id (agentd--conversation-next-queue-id conversation)))
     (setf (agentd--conversation-pending conversation)
           (append (agentd--conversation-pending conversation)
                   (list (cons id prompt))))
+    (when (and context (not (string-empty-p (string-trim context))))
+      (setf (agentd--conversation-pending-contexts conversation)
+            (cons (cons id context)
+                  (agentd--conversation-pending-contexts conversation))))
     (agentd--queue-refresh conversation)
     (agentd--update-mode-lines conversation)
     id))
@@ -949,27 +987,30 @@ Incomplete JSON stays in PROCESS's work buffer until more output arrives."
   "Start the first pending queue entry of CONVERSATION when no prompt is running."
   (unless (process-live-p (agentd--conversation-process conversation))
     (when (agentd--conversation-pending conversation)
-      (let (prompt)
+      (let (prompt context)
         (while (and (not prompt)
                     (agentd--conversation-pending conversation))
           (let ((entry (pop (agentd--conversation-pending conversation))))
+            (setq context (agentd--queue-entry-context conversation (car entry)))
+            (agentd--clear-queue-context conversation (car entry))
             (unless (string-empty-p (string-trim (cdr entry)))
               (setq prompt (cdr entry)))))
         (agentd--queue-refresh conversation)
         (agentd--update-mode-lines conversation)
         (when prompt
-          (agentd--start-run conversation prompt))))))
+          (agentd--start-run conversation prompt context))))))
 
-(defun agentd--submit-or-edit (conversation prompt)
-  "Start PROMPT, or append it to CONVERSATION's queue while busy."
+(defun agentd--submit-or-edit (conversation prompt &optional context)
+  "Start PROMPT, or append it to CONVERSATION's queue while busy.
+When CONTEXT is non-nil, send it to the model alongside the prompt."
   (when (string-empty-p (string-trim prompt))
     (user-error "Empty prompt"))
   (setq agentd--history
         (cons prompt (seq-take (delete prompt agentd--history)
                                (1- (max 1 agentd--prompt-history-limit)))))
   (if (process-live-p (agentd--conversation-process conversation))
-      (agentd--enqueue conversation prompt)
-    (agentd--start-run conversation prompt)))
+      (agentd--enqueue conversation prompt context)
+    (agentd--start-run conversation prompt context)))
 
 (defun agentd--queue-move (conversation id delta)
   "Move queue entry ID by DELTA positions in CONVERSATION."
@@ -1019,7 +1060,8 @@ and reorder them with `agentd-queue-move-up' and `agentd-queue-move-down'.
   (tabulated-list-init-header))
 
 (defun agentd-queue-edit ()
-  "Edit the queued prompt on the current line in the minibuffer."
+  "Edit the queued prompt on the current line in the minibuffer.
+Any context attached to the queued prompt is kept."
   (declare (modes agentd-queue-mode))
   (interactive)
   (let* ((conversation (agentd--current-conversation))
@@ -1049,11 +1091,13 @@ and reorder them with `agentd-queue-move-up' and `agentd-queue-move-down'.
       (user-error "Empty prompt"))
     (if (process-live-p (agentd--conversation-process conversation))
         (message "agentd: entry remains queued while a prompt is running")
-      (setf (agentd--conversation-pending conversation)
-            (delq entry (agentd--conversation-pending conversation)))
-      (agentd--queue-refresh conversation)
-      (agentd--update-mode-lines conversation)
-      (agentd--start-run conversation (cdr entry)))))
+      (let ((context (agentd--queue-entry-context conversation id)))
+        (agentd--clear-queue-context conversation id)
+        (setf (agentd--conversation-pending conversation)
+              (delq entry (agentd--conversation-pending conversation)))
+        (agentd--queue-refresh conversation)
+        (agentd--update-mode-lines conversation)
+        (agentd--start-run conversation (cdr entry) context)))))
 
 (defun agentd-kill-entry ()
   "Delete the queued prompt on the current line without submitting it."
@@ -1064,6 +1108,7 @@ and reorder them with `agentd-queue-move-up' and `agentd-queue-move-down'.
          (entry (and id (assoc id (agentd--conversation-pending
                                    conversation)))))
     (unless entry (user-error "No queue entry at point"))
+    (agentd--clear-queue-context conversation id)
     (setf (agentd--conversation-pending conversation)
           (delq entry (agentd--conversation-pending conversation)))
     (agentd--queue-refresh conversation)
@@ -1588,27 +1633,65 @@ prompt.  Interactively, use the current project's root, else
          (agentd--attach-run root (alist-get 'run_id data)))
         (_ (user-error "Unknown transcript choice"))))))
 
+(defun agentd--region-context (start end root)
+  "Return a context block for the current buffer's region START..END.
+ROOT is the conversation root.  The block names the visited file or
+buffer, the line range, the major mode, and whether the buffer has
+unsaved modifications, followed by the selected text.  Return nil when
+the region contains only whitespace."
+  (let ((text (buffer-substring-no-properties start end)))
+    (unless (string-empty-p (string-trim text))
+      (let* ((file buffer-file-name)
+             (source (if file
+                         (if (and root (file-in-directory-p file root))
+                             (file-relative-name file root)
+                           (expand-file-name file))
+                       (format "buffer %s" (buffer-name))))
+             (start-line (save-restriction
+                           (widen)
+                           (line-number-at-pos start)))
+             (end-line (save-restriction
+                         (widen)
+                         (line-number-at-pos
+                          (if (> end start) (1- end) start))))
+             (range (if (= start-line end-line)
+                        (format "line %d" start-line)
+                      (format "lines %d-%d" start-line end-line)))
+             (attributes
+              (string-join
+               (delq nil
+                     (list range
+                           (and major-mode (symbol-name major-mode))
+                           (and (buffer-modified-p) "unsaved changes")))
+               ", ")))
+        (format "Region from %s (%s), provided as context:\n\n%s"
+                source attributes text)))))
+
 ;;;###autoload
-(defun agentd-do (prompt &optional directory)
+(defun agentd-do (prompt &optional directory context)
   "Submit PROMPT to the agentd daemon for DIRECTORY, or queue it when busy.
-Interactively, submit the active region when nonempty, otherwise read PROMPT
-from the minibuffer.  Without a prefix argument use the current project's
-root, else `default-directory'.  With a prefix argument, prompt for a project."
+When CONTEXT is non-nil, pass it to the model alongside the prompt.
+Interactively, read PROMPT from the minibuffer and, when the region is
+active, send the region as context naming its file or buffer, line range,
+major mode, and whether it has unsaved changes.  Without a prefix argument
+use the current project's root, else `default-directory'.  With a prefix
+argument, prompt for a project."
   (interactive
-   (let* ((region (and (use-region-p)
-                       (buffer-substring-no-properties
-                        (region-beginning) (region-end))))
+   (let* ((source (current-buffer))
+          (region (and (use-region-p)
+                       (cons (region-beginning) (region-end))))
           (directory (agentd--default-root nil current-prefix-arg))
-          (prompt (if (and region
-                           (not (string-empty-p (string-trim region))))
-                      region
-                    (read-from-minibuffer
-                     "Agentd prompt (C-q C-j for newline): "
-                     nil nil nil 'agentd--history))))
-     (list prompt directory)))
+          (context (and region
+                        (with-current-buffer source
+                          (agentd--region-context
+                           (car region) (cdr region) directory))))
+          (prompt (read-from-minibuffer
+                   "Agentd prompt (C-q C-j for newline): "
+                   nil nil nil 'agentd--history)))
+     (list prompt directory context)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
          (conversation (agentd--conversation-for-command root)))
-    (agentd--submit-or-edit conversation prompt)
+    (agentd--submit-or-edit conversation prompt context)
     (display-buffer (agentd--ensure-transcript-buffer conversation))))
 
 ;;;###autoload

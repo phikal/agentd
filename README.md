@@ -56,7 +56,7 @@ finishes.
 | Command | Suggested key | Action |
 | --- | --- | --- |
 | `agentd-transcript` | `t` | open a transcript, either a new one with provider/model/effort selection, a close-by transcript, or a run known to the daemon |
-| `agentd-do` | `d` | submit a prompt from the region or minibuffer, queuing it while a run is going |
+| `agentd-do` | `d` | submit a prompt from the minibuffer with the active region as context, queuing it while a run is going |
 | `agentd-queue` | `q` | show the pending prompt queue |
 | `agentd-select-provider` | `p` | choose the provider for the next prompt |
 | `agentd-select-model` | `m` | choose the model for the next prompt |
@@ -71,7 +71,10 @@ finishes.
 | `agentd-queue-move-down` | `M-<down>` in queue | move the entry at point down |
 
 `agentd-transcript`, `agentd-do`, and `agentd-queue` use the current project's root, else
-`default-directory`; with a prefix argument they prompt for a project. A transcript buffer is
+`default-directory`; with a prefix argument they prompt for a project. When the region is
+active, `agentd-do` reads the prompt from the minibuffer and sends the selected text alongside
+it as context, naming the visited file or buffer, the line range, the major mode, and whether
+the buffer has unsaved changes; a queued prompt keeps the context it was submitted with. A transcript buffer is
 editable: the log can be changed in place, and `RET` submits the prompt composed after the
 read-only `> ` input prompt at the end of the buffer (`agentd-transcript-send`). `TAB` folds
 or unfolds the tool output beneath the call line using `outline-minor-mode`, and `C-c C-o`
