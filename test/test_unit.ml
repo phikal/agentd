@@ -1377,6 +1377,62 @@ let test_runs () =
   check int "idle directory starts fresh" 0 ahead_d;
   check bool "fresh worker spawned" true spawn_d;
   check (option string) "a fresh run has no inherited session" None (Runs.inherited_session_id d);
+  (* A waiting run can be edited, moved in its queue, and held. A held head is not claimed by
+     the worker until the client releases it or removes the run. *)
+  let edits = Runs.create_registry ~keep:4 in
+  let first = Runs.create edits ~id:"first" ~cwd:"/edit" ~prompt:"one" in
+  let second = Runs.create edits ~id:"second" ~cwd:"/edit" ~prompt:"two" in
+  let third = Runs.create edits ~id:"third" ~cwd:"/edit" ~prompt:"three" in
+  ignore (Runs.enqueue edits first);
+  ignore (Runs.enqueue edits second);
+  ignore (Runs.enqueue edits third);
+  check string "create records the prompt" "two" (Runs.prompt second);
+  check string "summary reports the prompt" "two" (Runs.summary edits second).Runs.prompt;
+  check bool "prompt edit applies to a queued run" true
+    (Runs.update edits ~id:"second" ~prompt:(Some "two-edited") ~position:None ~held:None = Ok ());
+  check string "edited prompt replaces the original" "two-edited" (Runs.prompt second);
+  check bool "moving a queued run applies" true
+    (Runs.update edits ~id:"third" ~prompt:None ~position:(Some 2) ~held:None = Ok ());
+  check (option int) "moved run takes the new position" (Some 2)
+    (Runs.summary edits third).Runs.queue_position;
+  check (option int) "displaced run moves back" (Some 3)
+    (Runs.summary edits second).Runs.queue_position;
+  check bool "holding the head applies" true
+    (Runs.update edits ~id:"first" ~prompt:None ~position:None ~held:(Some true) = Ok ());
+  check bool "summary reports the hold" true (Runs.summary edits first).Runs.held;
+  Eio.Switch.run @@ fun sw ->
+  let claimed = ref None in
+  Eio.Fiber.fork ~sw (fun () -> claimed := Some (Runs.next edits ~cwd:"/edit"));
+  Eio.Time.sleep clock 0.05;
+  check bool "a held head is not claimed" true (!claimed = None);
+  ignore
+    (Runs.update edits ~id:"first" ~prompt:None ~position:None ~held:(Some false));
+  Eio.Time.sleep clock 0.05;
+  (match !claimed with
+  | Some (`Run run) -> check string "released head is claimed" "first" run.Runs.id
+  | _ -> fail "the released run must be claimed");
+  check bool "a running run is past editing" false
+    (Runs.update edits ~id:"first" ~prompt:(Some "late") ~position:None ~held:None = Ok ());
+  check bool "a hold on a running run is ignored" true
+    (Runs.update edits ~id:"first" ~prompt:None ~position:None ~held:(Some true) = Ok ()
+    && not (Runs.summary edits first).Runs.held);
+  check bool "an unknown run cannot be edited" true
+    (Runs.update edits ~id:"missing" ~prompt:(Some "x") ~position:None ~held:None
+    = Error "no such run: missing");
+  (* Holding the head of a non-empty queue lets the runs behind it wait; cancelling the held
+     run wakes the worker, which claims the next one. *)
+  ignore
+    (Runs.update edits ~id:"third" ~prompt:None ~position:None ~held:(Some true));
+  claimed := None;
+  Eio.Fiber.fork ~sw (fun () -> claimed := Some (Runs.next edits ~cwd:"/edit"));
+  Eio.Time.sleep clock 0.05;
+  check bool "a hold behind the active run still blocks" true (!claimed = None);
+  ignore (Runs.take_queued edits ~id:"third");
+  Eio.Time.sleep clock 0.05;
+  (match !claimed with
+  | Some (`Run run) ->
+      check string "cancelling the held head releases the next run" "second" run.Runs.id
+  | _ -> fail "the run behind a cancelled held run must be claimed");
   let inheritance = Runs.create_registry ~keep:4 in
   let first = Runs.create inheritance ~id:"first" ~cwd:"/inherit" in
   let cancelled = Runs.create inheritance ~id:"cancelled" ~cwd:"/inherit" in

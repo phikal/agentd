@@ -27,6 +27,7 @@ type run = {
   mutable session_id : string option;
   mutable provider : string option;
   mutable model : string option;
+  mutable prompt : string;
   mutable status : status;
   mutable result : result option;
 }
@@ -38,6 +39,8 @@ type summary = {
   session_id : string option;
   provider : string option;
   model : string option;
+  prompt : string;
+  held : bool;
   last_seq : int;
   status : status;
   queue_position : int option;
@@ -47,22 +50,26 @@ type summary = {
 type registry = {
   keep : int;
   mutex : Eio.Mutex.t;
+  cond : Eio.Condition.t;
   runs : (string, run) Hashtbl.t;
   mutable order : string list;
   queues : (string, string list) Hashtbl.t;
   active : (string, string) Hashtbl.t;
   workers : (string, bool) Hashtbl.t;
+  held : (string, unit) Hashtbl.t;
 }
 
 let create_registry ~keep =
   {
     keep = max 1 keep;
     mutex = Eio.Mutex.create ();
+    cond = Eio.Condition.create ();
     runs = Hashtbl.create 8;
     order = [];
     queues = Hashtbl.create 8;
     active = Hashtbl.create 8;
     workers = Hashtbl.create 8;
+    held = Hashtbl.create 8;
   }
 
 let find registry id =
@@ -86,7 +93,7 @@ let prune_locked registry =
     registry.order <- List.filter (fun id -> not (List.mem id !dropped)) registry.order
   end
 
-let create registry ~id ~cwd =
+let create ?(prompt = "") registry ~id ~cwd =
   Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
       prune_locked registry;
       let run =
@@ -103,6 +110,7 @@ let create registry ~id ~cwd =
           session_id = None;
           provider = None;
           model = None;
+          prompt;
           status = Running;
           result = None;
         }
@@ -129,6 +137,7 @@ let enqueue registry (run : run) =
       run.predecessor <- predecessor;
       Hashtbl.replace registry.queues run.cwd (waiting @ [ run.id ]);
       Eio.Mutex.use_rw ~protect:false run.mutex (fun () -> run.status <- Queued);
+      Eio.Condition.broadcast registry.cond;
       let spawn = not (Hashtbl.mem registry.workers run.cwd) in
       if spawn then Hashtbl.replace registry.workers run.cwd true;
       (ahead, spawn))
@@ -142,14 +151,21 @@ let next registry ~cwd : [ `Run of run | `Idle ] =
       let rec pop () =
         match Hashtbl.find_opt registry.queues cwd with
         | Some (id :: rest) ->
-            if rest = [] then Hashtbl.remove registry.queues cwd
-            else Hashtbl.replace registry.queues cwd rest;
             (match Hashtbl.find_opt registry.runs id with
+            | Some _ when Hashtbl.mem registry.held id ->
+                (* Wait until a client releases the hold or the queue changes. *)
+                Eio.Condition.await registry.cond registry.mutex;
+                pop ()
             | Some run ->
+                if rest = [] then Hashtbl.remove registry.queues cwd
+                else Hashtbl.replace registry.queues cwd rest;
                 Eio.Mutex.use_rw ~protect:false run.mutex (fun () -> run.status <- Running);
                 Hashtbl.replace registry.active cwd id;
                 `Run run
-            | None -> pop ())
+            | None ->
+                if rest = [] then Hashtbl.remove registry.queues cwd
+                else Hashtbl.replace registry.queues cwd rest;
+                pop ())
         | _ ->
             Hashtbl.remove registry.queues cwd;
             Hashtbl.remove registry.workers cwd;
@@ -172,6 +188,8 @@ let take_queued registry ~id =
           let remaining = List.filter (fun existing -> existing <> id) ids in
           if remaining = [] then Hashtbl.remove registry.queues cwd
           else Hashtbl.replace registry.queues cwd remaining;
+          Hashtbl.remove registry.held id;
+          Eio.Condition.broadcast registry.cond;
           Hashtbl.find_opt registry.runs id)
 
 let append (run : run) event =
@@ -230,6 +248,57 @@ let rec inherited_session_id (run : run) =
 
 let last_seq (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.next_seq - 1)
 
+let prompt (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.prompt)
+
+(* Update the editable parts of a queued run: replace its prompt, place it at another position
+   in its directory queue, or hold and release it. Prompt and position changes require the run
+   to still be waiting; a hold on an already started or finished run is ignored. Every change is
+   applied under the registry lock, so a worker cannot claim the run between editing its prompt
+   and taking the hold. *)
+let update registry ~id ~prompt ~position ~held =
+  Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
+      match Hashtbl.find_opt registry.runs id with
+      | None -> Error ("no such run: " ^ id)
+      | Some run ->
+          let queued = Eio.Mutex.use_ro run.mutex (fun () -> run.status = Queued) in
+          if (prompt <> None || position <> None) && not queued then
+            Error "run is not queued"
+          else
+            match
+              match position with
+              | None -> Ok None
+              | Some target -> (
+                  let queue =
+                    Option.value (Hashtbl.find_opt registry.queues run.cwd) ~default:[]
+                  in
+                  if not (List.mem id queue) then Error "run is not queued"
+                  else
+                    let reordered = List.filter (fun existing -> existing <> id) queue in
+                    let index = max 1 (min (List.length reordered + 1) target) - 1 in
+                    let rec insert at = function
+                      | tail when at = 0 -> id :: tail
+                      | existing :: tail -> existing :: insert (at - 1) tail
+                      | [] -> [ id ]
+                    in
+                    Ok (Some (insert index reordered)))
+            with
+            | Error message -> Error message
+            | Ok queue ->
+                (match prompt with
+                | Some text ->
+                    Eio.Mutex.use_rw ~protect:false run.mutex (fun () -> run.prompt <- text)
+                | None -> ());
+                (match queue with
+                | Some ids -> Hashtbl.replace registry.queues run.cwd ids
+                | None -> ());
+                (match held with
+                | Some true when queued -> Hashtbl.replace registry.held id ()
+                | Some true -> ()
+                | Some false -> Hashtbl.remove registry.held id
+                | None -> ());
+                Eio.Condition.broadcast registry.cond;
+                Ok ())
+
 let queue_position_locked registry id =
   Hashtbl.fold
     (fun _ ids acc ->
@@ -257,6 +326,8 @@ let summary_locked registry (run : run) =
         session_id = run.session_id;
         provider = run.provider;
         model = run.model;
+        prompt = run.prompt;
+        held = Hashtbl.mem registry.held run.id;
         last_seq = run.next_seq - 1;
         status = run.status;
         queue_position = position;

@@ -545,6 +545,163 @@ let test_e2e_queue () =
           check (list string) "queued prompts ran in order" [ "one"; "two" ] user_texts;
           check int "one session holds both prompts" 1 (List.length (Session.session_files ~cwd:t.proj))))
 
+(* A waiting run can be edited, moved in its queue, and held before it starts; a released run
+   executes its edited prompt in its new order. *)
+let test_e2e_queue_edit () =
+  let script =
+    "text first\ndelay 1500\nend-turn\n\
+     text edited\ndelay 200\nend-turn\n\
+     text moved\nend-turn\n"
+  in
+  with_integration ~script_text:script "queue-edit" (fun t ->
+      let spawn label prompt =
+        let io_dir = temp_dir ("agentd-int-edit-" ^ label) in
+        let out_path = Filename.concat io_dir "stdout" in
+        let err_path = Filename.concat io_dir "stderr" in
+        let pid =
+          spawn_proc ~prog:t.agentctl
+            ~args:[ "do"; "--provider"; "mock"; "--json"; prompt ]
+            ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
+        in
+        (io_dir, err_path, pid)
+      in
+      let wait_for_contents path needle deadline =
+        let rec loop () =
+          let content = Option.value (Paths.read_file_opt path) ~default:"" in
+          if contains_substring ~sub:needle content then true
+          else if Unix.gettimeofday () > deadline then false
+          else begin
+            Unix.sleepf 0.05;
+            loop ()
+          end
+        in
+        loop ()
+      in
+      let runs () =
+        json_lines (agentctl t [ "queue"; "--json" ] []).stdout
+      in
+      let find_run id =
+        List.find_opt (fun j -> Jsonu.get_string "run_id" j = Some id) (runs ())
+      in
+      let queued_id () =
+        runs ()
+        |> List.find_map (fun j ->
+               if Jsonu.get_string "state" j = Some "queued" then Jsonu.get_string "run_id" j
+               else None)
+      in
+      let io1, _err1, pid1 = spawn "one" "one" in
+      check bool "first run creates a session" true (wait_for_session t);
+      Unix.sleepf 0.2;
+      let io2, err2, pid2 = spawn "two" "two" in
+      check bool "second run reports queued" true
+        (wait_for_contents err2 "queued" (Unix.gettimeofday () +. 5.));
+      let id2 =
+        match queued_id () with Some id -> id | None -> fail "expected a queued run"
+      in
+      (match find_run id2 with
+      | Some j ->
+          check (option string) "queue summary carries the prompt" (Some "two")
+            (Jsonu.get_string "prompt" j);
+          check bool "a new queued run is not held" true (Jsonu.get_bool "held" j = Some false);
+          check (option int) "the queued run starts at position 1" (Some 1)
+            (Jsonu.get_int "queue_position" j)
+      | None -> fail "queued run missing from the summary list");
+      (* The prompt of a waiting run can be replaced, and a running run refuses edits. *)
+      let edited = agentctl t [ "queue"; "edit"; id2; "two"; "edited" ] [] in
+      check int "queue edit exits 0" 0 (exit_code edited);
+      check bool "queue edit reports the run" true
+        (contains_substring ~sub:id2 edited.stdout);
+      (match find_run id2 with
+      | Some j ->
+          check (option string) "the edited prompt is served" (Some "two edited")
+            (Jsonu.get_string "prompt" j)
+      | None -> fail "edited run missing");
+      let running_id =
+        runs ()
+        |> List.find_map (fun j ->
+               if Jsonu.get_string "state" j = Some "running" then
+                 Jsonu.get_string "run_id" j
+               else None)
+      in
+      (match running_id with
+      | Some id ->
+          let refused = agentctl t [ "queue"; "edit"; id; "late" ] [] in
+          check int "editing a running run exits 1" 1 (exit_code refused);
+          check bool "editing a running run explains why" true
+            (contains_substring ~sub:"run is not queued" refused.stderr)
+      | None -> fail "expected a running run");
+      let missing = agentctl t [ "queue"; "hold"; "no-such-run" ] [] in
+      check int "updating an unknown run exits 1" 1 (exit_code missing);
+      (* Three queued runs can be reordered, and a hold keeps the head from starting. *)
+      let io3, err3, pid3 = spawn "three" "three" in
+      check bool "third run reports queued" true
+        (wait_for_contents err3 "queued" (Unix.gettimeofday () +. 5.));
+      let id3 =
+        runs ()
+        |> List.find_map (fun j ->
+               if Jsonu.get_string "state" j = Some "queued"
+                  && Jsonu.get_string "run_id" j <> Some id2
+               then Jsonu.get_string "run_id" j
+               else None)
+        |> function Some id -> id | None -> fail "expected a second queued run"
+      in
+      let moved = agentctl t [ "queue"; "move"; id3; "1" ] [] in
+      check int "queue move exits 0" 0 (exit_code moved);
+      (match (find_run id3, find_run id2) with
+      | Some third, Some second ->
+          check (option int) "the moved run takes the head" (Some 1)
+            (Jsonu.get_int "queue_position" third);
+          check (option int) "the displaced run moves back" (Some 2)
+            (Jsonu.get_int "queue_position" second)
+      | _ -> fail "both queued runs must be listed");
+      check int "moving back exits 0" 0
+        (exit_code (agentctl t [ "queue"; "move"; id3; "2" ] []));
+      let held = agentctl t [ "queue"; "hold"; id2; "--json" ] [] in
+      check int "queue hold exits 0" 0 (exit_code held);
+      let held_json = json_lines held.stdout in
+      (match held_json with
+      | [ j ] ->
+          check (option bool) "the hold is reported" (Some true) (Jsonu.get_bool "held" j)
+      | _ -> fail "queue hold --json must write one object");
+      let plain = agentctl t [ "queue" ] [] in
+      check bool "plain output marks the hold" true
+        (contains_substring ~sub:"  held" plain.stdout);
+      (* The first run finishes, but the held head keeps the queue waiting until release. *)
+      let result1 = read_proc_result io1 pid1 15. in
+      check int "first run exits 0" 0 (exit_code result1);
+      Unix.sleepf 0.3;
+      (match find_run id2 with
+      | Some j ->
+          check (option string) "the held run is still queued" (Some "queued")
+            (Jsonu.get_string "state" j);
+          check bool "the held run is still held" true (Jsonu.get_bool "held" j = Some true)
+      | None -> fail "held run missing");
+      check int "queue release exits 0" 0
+        (exit_code (agentctl t [ "queue"; "release"; id2 ] []));
+      let result2 = read_proc_result io2 pid2 15. in
+      let result3 = read_proc_result io3 pid3 15. in
+      check int "edited run exits 0" 0 (exit_code result2);
+      check int "third run exits 0" 0 (exit_code result3);
+      let result_text stdout =
+        json_lines stdout
+        |> List.find_map (fun j ->
+               if Jsonu.get_string "type" j = Some "result" then Jsonu.get_string "text" j
+               else None)
+      in
+      check (option string) "the edited prompt reached the model" (Some "edited")
+        (result_text result2.stdout);
+      check (option string) "the moved run still ran last" (Some "moved")
+        (result_text result3.stdout);
+      with_env_var "XDG_STATE_HOME" t.state (fun () ->
+          let loaded = Option.get (Session.newest ~cwd:t.proj) in
+          let user_texts =
+            List.filter_map
+              (function Types.User { text; origin = None } -> Some text | _ -> None)
+              loaded.items
+          in
+          check (list string) "the edited prompt is recorded" [ "one"; "two edited"; "three" ]
+            user_texts))
+
 let test_e2e_attach_follow () =
   let script = "text first\ndelay 2000\ntext second\nend-turn\n" in
   with_integration ~script_text:script "attach-follow" (fun t ->
@@ -2107,6 +2264,7 @@ let tests =
     test_case "model attribution" `Quick test_e2e_model_attribution;
     test_case "attach follow" `Quick test_e2e_attach_follow;
     test_case "queued requests" `Quick test_e2e_queue;
+    test_case "queued run edits" `Quick test_e2e_queue_edit;
     test_case "client stops reading" `Quick test_e2e_client_stops_reading;
     test_case "sandbox" `Quick test_e2e_sandbox;
     test_case "resume" `Quick test_e2e_resume;

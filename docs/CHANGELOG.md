@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Waiting runs can be changed before they start. `agentctl queue hold ID`,
+  `agentctl queue release ID`, `agentctl queue move ID POSITION`, and
+  `agentctl queue edit ID [PROMPT...]` hold a queued run so the worker skips it at the head of
+  the queue, release it again, move it to another place in its directory queue, or replace its
+  prompt, reporting the updated run summary (one JSON object with `--json`). A new daemon
+  method `run_update` carries the same edits over the protocol, which is now generation 5, and
+  run summaries and `agentctl queue` report each run's prompt and whether it is held.
+
 - `agentd-do` and `agentd-shell` are folded into `agentctl` as `agentctl do`,
   `agentctl shell`, and `agentctl continue` for resuming the newest session. `agentctl` is now
   the single client executable, so prompt options and administration subcommands share one

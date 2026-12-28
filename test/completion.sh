@@ -64,6 +64,9 @@ check --model=mock-chat _agentctl_completion agentctl shell --provider=mock --mo
 check latest _agentctl_completion agentctl do --resume ''
 check --resume=abc123 _agentctl_completion agentctl do --resume=a
 check run123 _agentctl_completion agentctl attach r
+check hold _agentctl_completion agentctl queue h
+check run123 _agentctl_completion agentctl queue hold r
+check run123 _agentctl_completion agentctl queue edit r
 check mock _agentctl_completion agentctl models m
 
 mkdir -p 'a directory'

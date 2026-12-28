@@ -48,7 +48,8 @@ stops.
 .Pp
 Prompt runs execute one at a time per working directory in submission order.
 A run that arrives while another run is active for the same directory waits in a
-queue, reports its position, and can be cancelled before it starts.
+queue, reports its position, and can be cancelled, held, moved, or given a new
+prompt before it starts.
 Run output stays in a daemon-side journal so clients render all output
 themselves and can attach, detach, and re-attach to a run without losing
 events.

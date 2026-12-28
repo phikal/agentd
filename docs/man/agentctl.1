@@ -53,6 +53,18 @@
 .Op Fl -json
 .Op Ar directory
 .Nm
+.Cm queue
+.Cm hold Ar id
+.Nm
+.Cm queue
+.Cm release Ar id
+.Nm
+.Cm queue
+.Cm move Ar id Ar position
+.Nm
+.Cm queue
+.Cm edit Ar id Op Ar prompt
+.Nm
 .Cm providers
 .Op Fl -json
 .Nm
@@ -111,7 +123,7 @@ lists recorded sessions for a directory.
 .Cm agentctl status ,
 and
 .Cm agentctl queue
-inspect daemons and their runs.
+inspect daemons and their runs, and hold, release, move, or edit a waiting run.
 .Cm agentctl providers
 and
 .Cm agentctl models
@@ -367,21 +379,40 @@ List the runs the daemon inhabiting
 state
 .Pq Cm queued , Cm running , No or Cm finished ,
 provider and model, and session id; a queued run also shows its position as
-.Ql q Ns Ar n .
+.Ql q Ns Ar n ,
+and a held run is marked
+.Ql held .
 Pass an id to
 .Cm agentctl attach
 to replay a detached or finished run's journal.
 With
 .Fl -json
 write one JSON object per run carrying
-.Cm run_id , cwd , session_id , provider , model , started , last_seq , state ,
-.Cm active ,
+.Cm run_id , cwd , session_id , provider , model , prompt , held , started ,
+.Cm last_seq , state , active ,
 and
 .Cm queue_position
 when queued.
 .Cm agentctl queue
 never starts a daemon and exits 1 when no daemon inhabits
 .Ar directory .
+.It Cm queue hold Ar id
+.It Cm queue release Ar id
+Hold a queued run so that the worker does not claim it even when it reaches the
+head of its directory queue, or release it so it runs when its turn comes.
+Holding a run that has already started is ignored.
+.It Cm queue move Ar id Ar position
+Move a queued run to the 1-based
+.Ar position
+in its directory queue.
+.It Cm queue edit Ar id Op Ar prompt
+Replace the prompt of a queued run before it starts.
+The prompt is read from the arguments, or from standard input when no arguments
+are given.
+Editing or moving a run that has already started fails without changing it.
+Each of these actions reports the run's updated summary, as one JSON object
+with
+.Fl -json .
 .It Cm providers
 List the configured providers with their display name, wire kind, whether each
 is usable, and any default model.
@@ -533,6 +564,10 @@ Unless
 is explicitly given, a queued prompt inherits the session of the nearest
 predecessor that produced one, so overlapping prompts share a conversation.
 Cancelling a queued run removes it from the queue without executing it.
+A waiting run can be held, released, moved to another position in its queue, or
+given a new prompt with
+.Cm agentctl queue ,
+so a client can change its mind before the run starts.
 The daemon never formats output for the user; every rendered byte is produced
 by the client.
 .Pp
