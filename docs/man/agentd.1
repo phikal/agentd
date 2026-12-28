@@ -13,12 +13,8 @@
 .Sh DESCRIPTION
 .Nm
 is the server behind
-.Xr agentd-do 1
-and
-.Xr agentd-shell 1 ,
-with
-.Xr agentctl 1
-provided for administration.
+.Xr agentctl 1 ,
+which submits prompts and administers daemons.
 It inhabits the directory tree named by its
 .Ar directory
 argument (the current working directory by default), including subdirectories
@@ -418,20 +414,19 @@ picks the first available public hosted provider in that order; local providers
 are used only when selected explicitly, and an explicitly selected provider
 that cannot start is an error.
 .Pp
-For a new session, a symbolic link to a prompt client can suggest a provider
-or model.
+For a new session, a symbolic link to
+.Xr agentctl 1
+can suggest a provider or model.
 For example, link
 .Pa deepseek-do
-to
-.Xr agentd-do 1
 or
 .Pa flash-shell
 to
-.Xr agentd-shell 1 .
-The clients strip the command suffix and compare the remaining name without
+.Xr agentctl 1 .
+The client strips the command suffix and compares the remaining name without
 regard to case against available provider names and model identifiers.
 A hint can match part of a model name, such as a family or variant.
-For equally good matches, the clients prefer recent runs on live daemons,
+For equally good matches, the client prefers recent runs on live daemons,
 starting with the current directory, then provider defaults.
 Only the selected provider's chat catalog is queried.
 Explicit options take precedence, and resuming a session ignores the link name.
@@ -447,10 +442,8 @@ preferred family, and full-sized over mini or nano tiers.
 .Fl -model Cm auto
 forces that inference.
 Before reading a prompt,
-.Xr agentd-do 1
-and
-.Xr agentd-shell 1
-check even explicitly selected models against this catalog.
+.Xr agentctl 1
+checks even explicitly selected models against this catalog.
 The OpenRouter router alias
 .Cm openrouter/auto
 is accepted without this lookup and remains selected for later prompts, so each
@@ -595,8 +588,7 @@ before a model request when estimated context usage crosses
 percent of
 .Ev AGENTD_CONTEXT_LIMIT .
 The same records appear in the
-.Xr agentd-do 1
-.Fl -json
+.Cm agentctl do Fl -json
 stream and in output replayed by
 .Xr agentctl 1 .
 .Sh ENVIRONMENT
@@ -681,8 +673,6 @@ The protocol between clients and daemons, newline-delimited JSON over Unix
 domain sockets, is documented at the top of
 .Pa lib/protocol.ml .
 .Sh SEE ALSO
-.Xr agentd-do 1 ,
-.Xr agentd-shell 1 ,
 .Xr agentctl 1 ,
 .Xr bwrap 1 ,
 .Xr sandbox-exec 1

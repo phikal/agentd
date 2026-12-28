@@ -8,8 +8,6 @@
  (deps
   ../bin/agentctl.exe
   ../bin/agentd.exe
-  ../bin/agentd_do.exe
-  ../bin/agentd_shell.exe
   (glob_files ../etc/tui/agentd-tui)))
 
 (rule

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- `agentd-do` and `agentd-shell` are folded into `agentctl` as `agentctl do`,
+  `agentctl shell`, and `agentctl continue` for resuming the newest session. `agentctl` is now
+  the single client executable, so prompt options and administration subcommands share one
+  command and `agentctl help COMMAND` lists only the options that subcommand accepts. A
+  symbolic link to `agentctl` whose name ends in `-do` or `-shell` behaves as that prompt
+  subcommand, and the rest of the link name still suggests a provider or model for a new
+  session. The separate `agentd-do` and `agentd-shell` executables, their manual pages, and
+  their completion files are removed; link the old names to `agentctl` if existing scripts
+  call them.
+
 - `agentd` now accepts `-p`/`--provider`, `-m`/`--model`, and `-e`/`--effort` when started by
   hand. The selection is that daemon's configuration for every run it serves, overriding its
   environment and `config.sh`; prompt clients consult the daemon's selection when their own
@@ -12,8 +22,8 @@
 - Plain `agentctl list` and `agentctl status` output is terser: `list` prints each daemon's root
   and process id, and `status` prints its root, process id, protocol generation, version,
   children, and tasks, without the daemon id or socket. The re-attach hints shown with
-  `agentd-do --verbose` now print `agentctl attach` for the directory's active run instead of a
-  run id, and the resume hint prints `agentd-do --resume=latest` instead of a session id; the
+  `agentctl do --verbose` now print `agentctl attach` for the directory's active run instead of a
+  run id, and the resume hint prints `agentctl do --resume=latest` instead of a session id; the
   `--json` output still carries every field.
 
 - Text and messages now say that a daemon "inhabits" a directory tree instead of "owning" it, so
@@ -39,15 +49,15 @@
   writable so Git commands in the worktree keep working.
 
 - `agentd-todo` left the core: the unattended TODO workflow is now the standalone
-  `agentd-todo` script on the `examples/todo` branch, built on `agentd-do --json`.
-  `agentd-do` and `agentd-shell` remain the prompt clients, and the `-todo`
+  `agentd-todo` script on the `examples/todo` branch, built on `agentctl do --json`.
+  The prompt subcommands remain in `agentctl`, and the `-todo`
   symlink hint suffix is gone with it.
 
-- Bash completion is installed for all four executables. It completes command options,
+- Bash completion is installed for `agentd` and `agentctl`. It completes command options,
   `agentctl` subcommands, directories, providers, models, sessions, and run IDs through both
   `make install` and opam.
 
-- `agentd-shell --verbose` now reports the concrete served model after each prompt, including
+- `agentctl shell --verbose` now reports the concrete served model after each prompt, including
   the model selected by OpenRouter for `openrouter/auto`. OpenRouter routing metadata is used
   when response chunks retain the router alias in their `model` field.
 
@@ -91,10 +101,10 @@
   from the requested model; verbose one-shot output reports that served model on standard error.
 
 - Symlinks such as `deepseek-do` and `flash-shell` hint at a provider
-  or model for new sessions. The clients consider recent runs on live daemons,
+  or model for new sessions. The client considers recent runs on live daemons,
   configured defaults, and partial matches in the selected provider's chat catalog.
 
-- `agentd-shell` re-executes itself under `rlwrap(1)` when it is installed and standard
+- `agentctl shell` re-executes itself under `rlwrap(1)` when it is installed and standard
   input, output, and error are a terminal with a capable `TERM`, giving arrow-key line editing
   and a prompt history at `$XDG_STATE_HOME/agentd/shell_history`. Pipes, help, and version
   output keep the plain line reader; set `AGENTD_SHELL_RLWRAP` to skip the wrapper.

@@ -16,8 +16,6 @@ type integration = {
   script : string;
   agentctl : string;
   agentd : string;
-  agentd_do : string;
-  agentd_shell : string;
 }
 
 let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n") name =
@@ -30,20 +28,8 @@ let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n")
   let script = Filename.concat root "script.txt" in
   List.iter (fun d -> Unix.mkdir d 0o755) [ proj; home; config; state; runtime ];
   write_file script script_text;
-  let agentctl, agentd, agentd_do, agentd_shell = find_binaries () in
-  {
-    root;
-    proj;
-    home;
-    config;
-    state;
-    runtime;
-    script;
-    agentctl;
-    agentd;
-    agentd_do;
-    agentd_shell;
-  }
+  let agentctl, agentd = find_binaries () in
+  { root; proj; home; config; state; runtime; script; agentctl; agentd }
 
 let env_of t extra =
   integration_env ~home:t.home ~config:t.config ~state:t.state ~runtime:t.runtime
@@ -53,13 +39,13 @@ let agentctl ?stdin_path ?closed_stdout t args extra =
   run_proc ?stdin_path ?closed_stdout ~prog:t.agentctl ~args ~env:(env_of t extra) ~cwd:t.proj ()
 
 let agentd_do ?stdin_path ?closed_stdout t args extra =
-  run_proc ?stdin_path ?closed_stdout ~prog:t.agentd_do ~args ~env:(env_of t extra) ~cwd:t.proj ()
+  agentctl ?stdin_path ?closed_stdout t ("do" :: args) extra
 
 let agentd_shell ?stdin_path ?closed_stdout t args extra =
-  run_proc ?stdin_path ?closed_stdout ~prog:t.agentd_shell ~args ~env:(env_of t extra) ~cwd:t.proj ()
+  agentctl ?stdin_path ?closed_stdout t ("shell" :: args) extra
 
 let agent_continue ?stdin_path ?closed_stdout t args extra =
-  agentd_do ?stdin_path ?closed_stdout t ("--resume=latest" :: args) extra
+  agentctl ?stdin_path ?closed_stdout t ("continue" :: args) extra
 
 let stop_daemons t =
   ignore (agentctl t [ "stop"; t.proj ] []);
@@ -94,15 +80,19 @@ let test_e2e_model_alias () =
       let model = "deepseek/deepseek-v4.1-flash-1214" in
       let first = agentd_do t [ "--provider"; "mock"; "--model"; model; "hello" ] [] in
       check int "seed the live run journal" 0 (exit_code first);
-      let linked = { t with agentd_do = alias t "deepseek-do" t.agentd_do;
-                            agentd_shell = alias t "flash-shell" t.agentd_shell } in
+      let do_alias = alias t "deepseek-do" t.agentctl in
+      let shell_alias = alias t "flash-shell" t.agentctl in
       let run args =
-        let result = agentd_do linked ("--json" :: args) [] in
+        let result =
+          run_proc ~prog:do_alias ~args:("--json" :: args) ~env:(env_of t []) ~cwd:t.proj ()
+        in
         check int "alias exits successfully" 0 (exit_code result);
         Jsonu.get_string "model" (List.hd (json_lines result.stdout))
       in
       check (option string) "reuse matching model" (Some model) (run [ "again" ]);
-      let shell = agentd_shell linked [ "--verbose" ] [] in
+      let shell =
+        run_proc ~prog:shell_alias ~args:[ "--verbose" ] ~env:(env_of t []) ~cwd:t.proj ()
+      in
       check int "shell alias exits successfully" 0 (exit_code shell);
       check bool "shell matches a model component" true
         (contains_substring ~sub:model shell.stderr);
@@ -226,9 +216,10 @@ print("order=%s" % order)
 print("queued-two=%s" % ("queued: two" in text))
 print("dropped-notice=%s" % ("dropped:" in text))
 |};
+          let do_alias = alias t "agentd-do" t.agentctl in
           let result =
             run_proc ~timeout:40. ~prog:python
-              ~args:[ harness; tui; t.agentctl; t.agentd_do; t.proj ]
+              ~args:[ harness; tui; t.agentctl; do_alias; t.proj ]
               ~env:(env_of t [ ("AGENTD_PROVIDER", "mock") ]) ~cwd:t.proj ()
           in
           let out = result.stdout in
@@ -449,8 +440,8 @@ let detached_run t script_name =
   let out_path = Filename.concat io_dir "stdout" in
   let err_path = Filename.concat io_dir "stderr" in
   let pid =
-    spawn_proc ~prog:t.agentd_do
-      ~args:[ "--provider"; "mock"; "--json"; "hello" ]
+    spawn_proc ~prog:t.agentctl
+      ~args:[ "do"; "--provider"; "mock"; "--json"; "hello" ]
       ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
   in
   check bool ("session created for " ^ script_name) true (wait_for_session t);
@@ -472,8 +463,8 @@ let test_e2e_queue () =
         let out_path = Filename.concat io_dir "stdout" in
         let err_path = Filename.concat io_dir "stderr" in
         let pid =
-          spawn_proc ~prog:t.agentd_do
-            ~args:([ "--provider"; "mock"; "--json" ] @ extra @ [ prompt ])
+          spawn_proc ~prog:t.agentctl
+            ~args:([ "do"; "--provider"; "mock"; "--json" ] @ extra @ [ prompt ])
             ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
         in
         (io_dir, out_path, err_path, pid)
@@ -662,7 +653,7 @@ let test_e2e_sandbox () =
   match Paths.which "bwrap" with
   | None -> ()
   | Some _ ->
-      let agentctl_path, _, _, _ = find_binaries () in
+      let agentctl_path, _ = find_binaries () in
       (* The probe writes outside both the session directory and the writable /tmp, which the
          sandbox always keeps writable. *)
       let outside = "/agentd-sandbox-outside.txt" in
@@ -794,9 +785,9 @@ let test_e2e_parent_daemon () =
       write_file (Filename.concat t.root ".git") "";
       write_file (Filename.concat nested ".git") "";
       let run prog cwd args = run_proc ~prog ~args ~env:(env_of t []) ~cwd () in
-      let started = run t.agentd_do t.root [ "--provider"; "mock"; "first" ] in
+      let started = run t.agentctl t.root [ "do"; "--provider"; "mock"; "first" ] in
       check int "parent daemon starts" 0 (exit_code started);
-      let follow_up = run t.agentd_do nested [ "--provider"; "mock"; "second" ] in
+      let follow_up = run t.agentctl nested [ "do"; "--provider"; "mock"; "second" ] in
       check int "nested prompt exits" 0 (exit_code follow_up);
       check string "nested prompt answers" "parent one\n" follow_up.stdout;
       let listed = run t.agentctl nested [ "list" ] in
@@ -826,7 +817,7 @@ let test_e2e_cross_daemon () =
      end-turn\n\
      text parent ok\n\
      end-turn\n";
-  let agentctl, _, agentd_do, _ = find_binaries () in
+  let agentctl, _ = find_binaries () in
   let base_env extra =
     integration_env ~home ~config ~state ~runtime extra
   in
@@ -839,10 +830,12 @@ let test_e2e_cross_daemon () =
       ignore (run_in sub child_script [ "stop"; sub ]);
       rm_rf root)
     (fun () ->
-      let child = run_in ~prog:agentd_do sub child_script [ "--provider"; "mock"; "child" ] in
+      let child =
+        run_in sub child_script [ "do"; "--provider"; "mock"; "child" ]
+      in
       check int "child exit" 0 (exit_code child);
       let parent_run =
-        run_in ~prog:agentd_do parent parent_script [ "--provider"; "mock"; "parent" ]
+        run_in parent parent_script [ "do"; "--provider"; "mock"; "parent" ]
       in
       check int "parent exit" 0 (exit_code parent_run);
       check string "forwarded write" "forwarded\n"
@@ -862,8 +855,8 @@ let test_e2e_interrupt () =
       let out_path = Filename.concat io_dir "stdout" in
       let err_path = Filename.concat io_dir "stderr" in
       let pid =
-        spawn_proc ~prog:t.agentd_do
-          ~args:[ "--provider"; "mock"; "--json"; "hello" ]
+        spawn_proc ~prog:t.agentctl
+          ~args:[ "do"; "--provider"; "mock"; "--json"; "hello" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
       in
       Unix.sleepf 0.8;
@@ -895,8 +888,8 @@ let test_e2e_interrupt_group () =
             List.remove_assoc "PATH" (env_of t []) @ [ ("PATH", no_setsid) ]
           in
           let pid =
-            spawn_proc ~new_session:true ~prog:t.agentd_do
-              ~args:[ "--provider"; "mock"; "--json"; "first" ]
+            spawn_proc ~new_session:true ~prog:t.agentctl
+              ~args:[ "do"; "--provider"; "mock"; "--json"; "first" ]
               ~env ~cwd:t.proj ~out_path ~err_path ()
           in
             Unix.sleepf 0.8;
@@ -1456,7 +1449,7 @@ let test_e2e_stdin_context () =
         (Some "review these changes\n\ndiff --git a/x b/x\n+changed")
         (Option.bind user_record (fun j -> Jsonu.get_string "text" j)))
 
-(* A consumer that exits early closes the pipe: agentd-do stops quietly instead of dumping an
+(* A consumer that exits early closes the pipe: agentctl do stops quietly instead of dumping an
    uncaught Broken pipe exception and exiting 125. *)
 let test_e2e_closed_stdout () =
   with_integration ~script_text:"text hello\nend-turn\n" "closed-stdout" (fun t ->
@@ -1476,7 +1469,7 @@ let test_e2e_actionable_errors () =
       check int "a missing prompt exits 2" 2 (exit_code no_prompt);
       check bool "the missing prompt names a way forward" true
         (contains_substring ~sub:"no prompt provided" no_prompt.stderr
-        && contains_substring ~sub:"agentd-shell" no_prompt.stderr);
+        && contains_substring ~sub:"agentctl shell" no_prompt.stderr);
       let no_provider = agentd_do t [ "hi" ] [] in
       check int "a missing provider exits 1" 1 (exit_code no_provider);
       check bool "the missing provider names the variables" true
@@ -1509,7 +1502,7 @@ let test_e2e_error_outcome () =
       check int "a plain error run exits 1" 1 (exit_code plain);
       check string "a failed plain run prints nothing on stdout" "" plain.stdout;
       check bool "stderr names the error" true
-        (contains_substring ~sub:"agentd-do: upstream is down" plain.stderr))
+        (contains_substring ~sub:"agentctl: upstream is down" plain.stderr))
 
 (* max_turns stops an unattended run: the outcome is max_turns and the exit status is 1. *)
 let test_e2e_max_turns () =
@@ -1530,7 +1523,7 @@ let test_e2e_max_turns () =
       check bool "the tool call ran before the stop" true
         (List.exists (fun j -> Jsonu.get_string "kind" j = Some "tool_result") records))
 
-(* agentd-do --resume=latest resumes the same session with its recorded selection. *)
+(* agentctl continue resumes the newest session with its recorded selection. *)
 let test_e2e_continue () =
   with_integration
     ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\ntext continued answer\nend-turn\n" "continue"
@@ -1580,12 +1573,12 @@ let test_e2e_continue () =
       in
       check (option string) "promptless continuation answers" (Some "continued answer")
         (Jsonu.get_string "text" third_result);
-      (* The former behavioral flag remains invalid; each interface has its own executable. *)
+      (* The former behavioral flag remains invalid. *)
       let old_continue = agentd_do t [ "-c"; "--json"; "again" ] [] in
       check int "-c is no longer an option" 2 (exit_code old_continue);
       let do_help = agentd_do t [ "--help" ] [] in
-      check int "agentd-do help exits 0" 0 (exit_code do_help);
-      check bool "agentd-do help documents latest resume" true
+      check int "agentctl do help exits 0" 0 (exit_code do_help);
+      check bool "agentctl do help documents latest resume" true
         (contains_substring ~sub:"latest" do_help.stdout))
 
 (* Piped REPL input produces no prompt text on stdout, and escape sequences in a line are
@@ -1654,7 +1647,7 @@ let test_e2e_repl_shell_escapes () =
               check string "unkept context is not forwarded" "question two" second
           | _ -> fail "expected two user prompts"))
 
-(* In a terminal, agentd-shell re-executes itself under rlwrap when that is installed, so arrow
+(* In a terminal, agentctl shell re-executes itself under rlwrap when that is installed, so arrow
    keys edit the current line and Up recalls a prompt. The history lives under the state
    directory. *)
 let test_e2e_repl_rlwrap () =
@@ -1718,7 +1711,7 @@ print("history=%s" % (open(history).read().strip() if os.path.exists(history) el
 |};
           let result =
             run_proc ~timeout:60. ~prog:python
-              ~args:[ harness; alias t "flash-shell" t.agentd_shell; t.proj; t.state ]
+              ~args:[ harness; alias t "flash-shell" t.agentctl; t.proj; t.state ]
               ~env:(env_of t
                       [ ("AGENTD_PROVIDERS_MOCK_DEFAULT_MODEL", "mock-flash-v2") ])
               ~cwd:t.proj ()
@@ -1804,8 +1797,8 @@ let test_e2e_inspect_json () =
       let out1 = Filename.concat io1 "stdout" in
       let err1 = Filename.concat io1 "stderr" in
       let pid1 =
-        spawn_proc ~prog:t.agentd_do
-          ~args:[ "--provider"; "mock"; "--json"; "one" ]
+        spawn_proc ~prog:t.agentctl
+          ~args:[ "do"; "--provider"; "mock"; "--json"; "one" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path:out1 ~err_path:err1 ()
       in
       check bool "first run creates a session" true (wait_for_session t);
@@ -1814,8 +1807,8 @@ let test_e2e_inspect_json () =
       let out2 = Filename.concat io2 "stdout" in
       let err2 = Filename.concat io2 "stderr" in
       let pid2 =
-        spawn_proc ~prog:t.agentd_do
-          ~args:[ "--provider"; "mock"; "--json"; "two" ]
+        spawn_proc ~prog:t.agentctl
+          ~args:[ "do"; "--provider"; "mock"; "--json"; "two" ]
           ~env:(env_of t []) ~cwd:t.proj ~out_path:out2 ~err_path:err2 ()
       in
       let wait_for_contents path needle deadline =
@@ -1940,10 +1933,10 @@ let test_e2e_cli_usage () =
       check bool "help prints the top-level help" true
         (contains_substring ~sub:"agentctl - administer" helped.stdout);
       let do_help = agentd_do t [ "--help" ] [] in
-      check int "agentd-do help exits 0" 0 (exit_code do_help);
-      check bool "agentd-do help names the executable" true
-        (contains_substring ~sub:"agentd-do - " do_help.stdout);
-      check bool "agentd-do help lists its options" true
+      check int "agentctl do help exits 0" 0 (exit_code do_help);
+      check bool "agentctl do help names the subcommand" true
+        (contains_substring ~sub:"agentctl do - " do_help.stdout);
+      check bool "agentctl do help lists its options" true
         (contains_substring ~sub:"--json" do_help.stdout);
       let list_help = agentctl t [ "list"; "--help" ] [] in
       check int "list --help exits 0" 0 (exit_code list_help);
@@ -1965,25 +1958,24 @@ let test_e2e_cli_usage () =
       check int "unsupported option exits 2" 2 (exit_code rejected);
       check bool "the unsupported option is named" true
         (contains_substring ~sub:"--verbose is not valid with 'agentctl list'" rejected.stderr);
-      List.iter
-        (fun (command, replacement) ->
-          let moved = agentctl t [ command ] [] in
-          check int ("agentctl rejects " ^ command) 2 (exit_code moved);
-          check bool (command ^ " names its replacement") true
-            (contains_substring ~sub:("moved to " ^ replacement) moved.stderr);
-          let helped = agentctl t [ "help"; command ] [] in
-          check int ("agentctl help rejects " ^ command) 2 (exit_code helped);
-          check bool (command ^ " help names its replacement") true
-            (contains_substring ~sub:("moved to " ^ replacement) helped.stderr))
-        [
-          ("shell", "agentd-shell");
-          ("do", "agentd-do");
-          ("continue", "agentd-do --resume=latest");
-        ])
+      let shell_help = agentctl t [ "help"; "shell" ] [] in
+      check int "help shell exits 0" 0 (exit_code shell_help);
+      check bool "help shell names the subcommand" true
+        (contains_substring ~sub:"agentctl shell - " shell_help.stdout);
+      check bool "help shell omits --json" false
+        (contains_substring ~sub:"--json" shell_help.stdout);
+      let shell_json = agentctl t [ "shell"; "--json" ] [] in
+      check int "--json is rejected for shell" 2 (exit_code shell_json);
+      check bool "the rejected option is named" true
+        (contains_substring ~sub:"--json is not valid with 'agentctl shell'" shell_json.stderr);
+      let shell_args = agentctl t [ "shell"; "extra" ] [] in
+      check int "shell rejects positional arguments" 2 (exit_code shell_args);
+      check bool "the shell usage error is printed" true
+        (contains_substring ~sub:"shell takes no arguments" shell_args.stderr))
 
 let test_e2e_unsafe_runtime_dir () =
   with_integration "unsafe-runtime" (fun t ->
-      let _, agentd, _, _ = find_binaries () in
+      let _, agentd = find_binaries () in
       let runtime = Filename.concat t.runtime "agentd" in
       Unix.mkdir runtime 0o755;
       Unix.chmod runtime 0o755;

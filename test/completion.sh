@@ -24,7 +24,7 @@ export XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_RUNTIME_DIR=$
 bash --noprofile --norc "$root/completions/agentd" <<'BASH'
 set -euo pipefail
 source "$1"
-for command in agentd agentd-do agentd-shell agentctl; do
+for command in agentd agentctl; do
     [[ $(complete -p "$command") == 'complete -F '* ]]
 done
 
@@ -44,25 +44,25 @@ check()
     fi
 }
 
-check --new _agentd_do_completion agentd-do --n
+check --new _agentctl_completion agentctl do --n
 check --provider _agentd_daemon_completion agentd --p
 check mock _agentd_daemon_completion agentd --provider m
 check --effort=medium _agentd_daemon_completion agentd --effort=m
 check mock-chat _agentd_daemon_completion agentd -p mock --model m
 check --model=mock-chat _agentd_daemon_completion agentd --provider=mock --model=m
-check --resume _agentd_shell_completion agentd-shell --r
+check --resume _agentctl_completion agentctl shell --r
 check status _agentctl_completion agentctl st
 check --verbose _agentctl_completion agentctl attach --v
 check --json _agentctl_completion agentctl list --j
 check kill _agentctl_completion agentctl help k
-check --help=plain _agentd_do_completion agentd-do --help=p
-check --effort=medium _agentd_do_completion agentd-do --effort=m
-check mock _agentd_do_completion agentd-do --provider m
-check --provider=mock _agentd_shell_completion agentd-shell --provider=m
-check mock-chat _agentd_do_completion agentd-do --provider mock --model m
-check --model=mock-chat _agentd_shell_completion agentd-shell --provider=mock --model=m
-check latest _agentd_do_completion agentd-do --resume ''
-check --resume=abc123 _agentd_do_completion agentd-do --resume=a
+check --help=plain _agentctl_completion agentctl do --help=p
+check --effort=medium _agentctl_completion agentctl do --effort=m
+check mock _agentctl_completion agentctl do --provider m
+check --provider=mock _agentctl_completion agentctl shell --provider=m
+check mock-chat _agentctl_completion agentctl do --provider mock --model m
+check --model=mock-chat _agentctl_completion agentctl shell --provider=mock --model=m
+check latest _agentctl_completion agentctl do --resume ''
+check --resume=abc123 _agentctl_completion agentctl do --resume=a
 check run123 _agentctl_completion agentctl attach r
 check mock _agentctl_completion agentctl models m
 
@@ -77,7 +77,7 @@ _agentd_daemon_completion
 BASH
 
 # bash-completion lazily loads the file named after the command being completed.
-for command in agentd agentd-do agentd-shell agentctl; do
+for command in agentd agentctl; do
     bash --noprofile --norc "$root/completions/$command" "$command" <<'BASH'
 set -euo pipefail
 source "$1"

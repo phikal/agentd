@@ -36,10 +36,10 @@ else
 $(error MODE must be native or byte, got '$(MODE)')
 endif
 
-EXES := agentd agentctl agentd_do agentd_shell
-PUBLIC_EXES := agentd agentctl agentd-do agentd-shell
+EXES := agentd agentctl
+PUBLIC_EXES := agentd agentctl
 COMPLETIONS := $(addprefix completions/,$(PUBLIC_EXES))
-MAN_PAGES := agentctl.1 agentd.1 agentd-do.1 agentd-shell.1
+MAN_PAGES := agentctl.1 agentd.1
 BUILD_TARGETS := $(foreach exe,$(EXES),bin/$(exe)$(BIN_SUFFIX))
 
 # Strip installed executables to save space (their symbol tables and debug info are

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Bash completion for agentd and its prompt and administration clients.
+# Bash completion for agentd and agentctl.
 
 _agentd_words()
 {
@@ -87,25 +87,20 @@ _agentd_help_format()
     esac
 }
 
-_agentd_client()
+# Complete the option before or at the current word, for the prompt subcommands and agentd.
+_agentd_prompt_options()
 {
-    local kind=$1 current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
-    local options provider
-    COMPREPLY=()
-
+    local current=$1 previous=$2 provider
     case $previous in
-        -p|--provider) _agentd_providers "$current"; return ;;
+        -p|--provider) _agentd_providers "$current"; return 0 ;;
         -m|--model)
             provider=$(_agentd_selected_provider)
             _agentd_models "$provider" "$current"
-            return
+            return 0
             ;;
-        -r|--resume)
-            _agentd_sessions "$current"
-            return
-            ;;
-        -e|--effort) _agentd_words 'none minimal low medium high' "$current"; return ;;
-        --help) _agentd_help_format "$current"; return ;;
+        -r|--resume) _agentd_sessions "$current"; return 0 ;;
+        -e|--effort) _agentd_words 'none minimal low medium high' "$current"; return 0 ;;
+        --help) _agentd_help_format "$current"; return 0 ;;
     esac
 
     case $current in
@@ -115,7 +110,7 @@ _agentd_client()
                 [[ -n $id ]] && values+="$id"$'\n'
             done < <(command agentctl providers 2>/dev/null)
             _agentd_prefixed_words "$values" "$current" '--provider='
-            return
+            return 0
             ;;
         --model=*)
             provider=$(_agentd_selected_provider)
@@ -124,7 +119,7 @@ _agentd_client()
                 [[ -n $id ]] && values+="$id"$'\n'
             done < <(command agentctl models ${provider:+"$provider"} 2>/dev/null)
             _agentd_prefixed_words "$values" "$current" '--model='
-            return
+            return 0
             ;;
         --resume=*)
             local values=$'latest\n' id rest
@@ -132,66 +127,46 @@ _agentd_client()
                 [[ -n $id && $id != no ]] && values+="$id"$'\n'
             done < <(command agentctl sessions 2>/dev/null)
             _agentd_prefixed_words "$values" "$current" '--resume='
-            return
+            return 0
             ;;
-        --effort=*) _agentd_prefixed_words 'none minimal low medium high' "$current" '--effort='; return ;;
-        --help=*) _agentd_help_format "$current"; return ;;
+        --effort=*) _agentd_prefixed_words 'none minimal low medium high' "$current" '--effort='; return 0 ;;
+        --help=*) _agentd_help_format "$current"; return 0 ;;
     esac
-
-    case $kind in
-        do) options='-e -h -m -p -r -v --effort --help --json --model --new --provider --resume --verbose --version' ;;
-        shell) options='-e -h -m -p -r -v --effort --help --model --new --provider --resume --verbose --version' ;;
-    esac
-    [[ $current == -* ]] && _agentd_words "$options" "$current"
+    return 1
 }
-
-_agentd_do_completion() { _agentd_client 'do'; }
-_agentd_shell_completion() { _agentd_client shell; }
 
 _agentd_daemon_completion()
 {
     local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
-    local provider options='-e -m -p --effort --help --model --provider --version'
+    local options='-e -m -p --effort --help --model --provider --version'
     COMPREPLY=()
-    case $previous in
-        -p|--provider) _agentd_providers "$current"; return ;;
-        -m|--model)
-            provider=$(_agentd_selected_provider)
-            _agentd_models "$provider" "$current"
-            return
-            ;;
-        -e|--effort) _agentd_words 'none minimal low medium high' "$current"; return ;;
-        --help) _agentd_help_format "$current"; return ;;
-    esac
+    if _agentd_prompt_options "$current" "$previous"; then
+        return
+    fi
     case $current in
-        --provider=*)
-            local id rest values=
-            while read -r id rest; do
-                [[ -n $id ]] && values+="$id"$'\n'
-            done < <(command agentctl providers 2>/dev/null)
-            _agentd_prefixed_words "$values" "$current" '--provider='
-            return
-            ;;
-        --model=*)
-            provider=$(_agentd_selected_provider)
-            local values=$'auto\n' id
-            while IFS= read -r id; do
-                [[ -n $id ]] && values+="$id"$'\n'
-            done < <(command agentctl models ${provider:+"$provider"} 2>/dev/null)
-            _agentd_prefixed_words "$values" "$current" '--model='
-            return
-            ;;
-        --effort=*) _agentd_prefixed_words 'none minimal low medium high' "$current" '--effort='; return ;;
-        --help=*) _agentd_help_format "$current" ;;
         -*) _agentd_words "$options" "$current" ;;
         *) _agentd_directories "$current" ;;
+    esac
+}
+
+_agentctl_options_for()
+{
+    case $1 in
+        do) printf '%s' '-e -h -m -p -r -v --effort --help --json --model --new --provider --resume --verbose --version' ;;
+        continue) printf '%s' '-e -h -m -p -v --effort --help --json --model --new --provider --verbose --version' ;;
+        shell) printf '%s' '-e -h -m -p -r -v --effort --help --model --new --provider --resume --verbose --version' ;;
+        attach) printf '%s' '-h -v --help --json --verbose --version' ;;
+        sessions|list|status|queue|providers|models|stop|kill)
+            printf '%s' '-h --help --json --version'
+            ;;
+        *) printf '%s' '-h --help --version' ;;
     esac
 }
 
 _agentctl_completion()
 {
     local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
-    local commands='attach sessions list status queue providers models stop kill help version'
+    local commands='do continue shell attach sessions list status queue providers models stop kill help version'
     local command='' positional=0 i word
     COMPREPLY=()
 
@@ -199,6 +174,7 @@ _agentctl_completion()
         word=${COMP_WORDS[i]-}
         case $word in
             --) break ;;
+            -p|--provider|-m|--model|-r|--resume|-e|--effort) ((i += 1)) ;;
             -*) ;;
             *)
                 if [[ -z $command ]]; then
@@ -209,6 +185,14 @@ _agentctl_completion()
                 ;;
         esac
     done
+
+    case $command in
+        do|continue|shell)
+            if _agentd_prompt_options "$current" "$previous"; then
+                return
+            fi
+            ;;
+    esac
 
     case $previous in
         --help) _agentd_help_format "$current"; return ;;
@@ -227,14 +211,11 @@ _agentctl_completion()
     fi
 
     if [[ $current == -* ]]; then
-        case $command in
-            attach) _agentd_words '-h --help --json -v --verbose --version' "$current" ;;
-            sessions|list|status|queue|providers|models|stop|kill)
-                _agentd_words '-h --help --json --version' "$current"
-                ;;
-            *) _agentd_words '-h --help --version' "$current" ;;
-        esac
-    elif ((positional == 0)); then
+        _agentd_words "$(_agentctl_options_for "$command")" "$current"
+        return
+    fi
+
+    if ((positional == 0)); then
         case $command in
             attach) _agentd_runs "$current" ;;
             sessions|status|queue|stop|kill) _agentd_directories "$current" ;;
@@ -245,6 +226,4 @@ _agentctl_completion()
 }
 
 complete -F _agentd_daemon_completion agentd
-complete -F _agentd_do_completion agentd-do
-complete -F _agentd_shell_completion agentd-shell
 complete -F _agentctl_completion agentctl

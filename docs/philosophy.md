@@ -10,9 +10,9 @@ daemon, written in memory-safe OCaml 5 with a small dependency set.
 - **Extensibility comes from substrates already present:** config blocks, plain-text `AGENTS.md`
   and skills, text files, and subprocesses. There is no plugin runtime or embedded scripting
   language.
-- **Compose as Unix tools.** One-shot mode (`agentd-do`) with clean stdout and resumable
-  sessions is the extension point. `agentd-do --json` streams records for orchestrators,
-  while `agentctl` remains a separate administration tool.
+- **Compose as Unix tools.** One-shot mode (`agentctl do`) with clean stdout and resumable
+  sessions is the extension point. `agentctl do --json` streams records for orchestrators,
+  while `agentctl` also administers daemons, sessions, and runs.
 - **Tell the model rather than building machinery around it.** A convention in `AGENTS.md` or a
   skill usually replaces a feature.
 
@@ -29,8 +29,8 @@ with a README and a skill that says when to reach for one, and everything a host
 already observable from outside the daemon through JSONL sessions, `--json`, transcripts, and
 traces. Front ends (see the `examples/mail`, `examples/tui`, `examples/web`, `examples/irc`, and
 `examples/emacs` branches, checked out under `etc/` by `make examples`) drive
-`agentd-do` for prompts and `agentctl` for administration rather than being loaded into the
-daemon.
+`agentctl do` for prompts and the remaining `agentctl` subcommands for administration rather
+than being loaded into the daemon.
 
 ### No permission prompts
 

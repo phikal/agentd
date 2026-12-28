@@ -12,8 +12,6 @@ let program_name =
   in
   match name with
   | "" -> "agentctl"
-  | "agentd_do" -> "agentd-do"
-  | "agentd_shell" -> "agentd-shell"
   | name -> name
 
 let error_prefix = program_name ^ ": "
@@ -331,7 +329,7 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result 
     if verbose then begin
       print_stats result;
       (match Jsonu.get_string "session_id" result with
-      | Some _ -> prerr_plain_line "resume with: agentd-do --resume=latest"
+      | Some _ -> prerr_plain_line "resume with: agentctl do --resume=latest"
       | None -> ());
       prerr_plain_line "re-attach with: agentctl attach"
     end;
@@ -970,7 +968,7 @@ let models_command ~(opts : opts) rest =
 let argv0_hint =
   let name = String.lowercase_ascii program_name in
   match name with
-  | "agentd-do" | "agentd-shell" -> None
+  | "agentctl" | "agentd-do" | "agentd-shell" -> None
   | _ ->
       let suffixes = [ "-do"; "-shell" ] in
       let hint =
@@ -1171,8 +1169,9 @@ let do_main ~continue opts rest =
   if implicit_resume = None && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
     prerr_endline
       (Printf.sprintf
-         "%sno prompt provided; try '%s \"your prompt\"', pipe text to %s, or run agentd-shell"
-         error_prefix program_name program_name);
+         "%sno prompt provided; try 'agentctl do \"your prompt\"', pipe text to 'agentctl \
+          do', or run 'agentctl shell'"
+         error_prefix);
     2
   end
   else
@@ -1238,9 +1237,9 @@ let do_main ~continue opts rest =
         | "", "" when not resuming && implicit_resume = None ->
             prerr_endline
               (Printf.sprintf
-                 "%sno prompt provided; try '%s \"your prompt\"', pipe text to %s, or run \
-                  agentd-shell"
-                 error_prefix program_name program_name);
+                 "%sno prompt provided; try 'agentctl do \"your prompt\"', pipe text to \
+                  'agentctl do', or run 'agentctl shell'"
+                 error_prefix);
             2
         | a, "" -> submit a
         | "", s -> submit s

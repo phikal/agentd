@@ -10,19 +10,19 @@ make MODE=byte                           # build bytecode (ocamlc) instead of na
 make switch                              # force a local ./_opam switch and reinstall deps
 make tests                               # dune runtest (unit + end-to-end)
 make install PREFIX=~/.local             # dune install
-dune exec -- agentd-do --help             # run from the build tree
+dune exec -- agentctl do --help            # run from the build tree
 ```
 
-The build-tree binaries are `_build/default/bin/agentd.exe`, `agentctl.exe`, `agentd_do.exe`, and
-`agentd_shell.exe`; the last two install as `agentd-do` and `agentd-shell`. The prompt clients
-start the sibling `agentd` automatically. OCaml 5 and the
-libraries pinned in `agentd.opam` are the whole dependency set; do not add C code or a second
-language.
+The build-tree binaries are `_build/default/bin/agentd.exe` and `agentctl.exe`; they install as
+`agentd` and `agentctl`. The `agentctl` prompt subcommands start the sibling `agentd`
+automatically. OCaml 5 and the libraries pinned in `agentd.opam` are the whole dependency set; do
+not add C code or a second language.
 
 ## Architecture
 
-`agentd` is a per-directory daemon; `agentd-do` and `agentd-shell` are the prompt
-clients, while `agentctl` administers daemons, sessions, and runs. A daemon inhabits
+`agentd` is a per-directory daemon; `agentctl` is the user interface, whose `do`, `continue`,
+and `shell` subcommands run prompts and whose remaining subcommands administer daemons,
+sessions, and runs. A daemon inhabits
 one directory tree and every session, provider stream, tool execution, and background task for
 that tree. Clients talk to the closest daemon inhabiting the directory over a Unix socket using
 newline-delimited JSON. Daemons forward requests and file-tool calls to the daemon inhabiting
@@ -49,11 +49,11 @@ Modules under `lib/`:
   optional trace/transcript logs.
 
 The examples built on the CLI rather than on new core code live on their own branches rather
-than in this tree: `examples/mail` is an email front end that drives `agentd-do --json` and
+than in this tree: `examples/mail` is an email front end that drives `agentctl do --json` and
 `--resume` from IMAP and SMTP, `examples/tui` is a curses front end with a prompt queue built
-on `agentd-do --json`, `examples/web` is a local web interface with the same prompt queue,
+on `agentctl do --json`, `examples/web` is a local web interface with the same prompt queue,
 `examples/irc` is a local IRC server whose channels are agentd sessions, `examples/emacs`
-is an Emacs client, and `examples/todo` is an unattended TODO worker built on `agentd-do --json`.
+is an Emacs client, and `examples/todo` is an unattended TODO worker built on `agentctl do --json`.
 Each branch holds its example's files at the branch root so it can be
 checked out on its own; `make examples` blends them into this checkout as git worktrees under
 `etc/` (Git ignores them), and `make example-<name>` checks out one.

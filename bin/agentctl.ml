@@ -1,14 +1,18 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
 open Agentd_lib
-open Agentd_client
 open Cmdliner
 
-(* Agentctl is deliberately limited to inspecting and administering existing state. Prompting
-   lives in agentd-do and agentd-shell. *)
+(* Agentctl is the single user interface: it runs prompts one-shot ('do'), continues the
+   newest session ('continue'), starts the interactive REPL ('shell'), and administers daemons,
+   sessions, and runs. A symlink whose name ends in -do or -shell behaves like that prompt
+   subcommand, and the rest of the name suggests a provider or model. *)
 
 let subcommands =
   [
+    ("do", "run one prompt to completion and exit");
+    ("continue", "resume the most recent session for this directory");
+    ("shell", "run the interactive line-oriented read-eval-print loop");
     ("attach", "follow a run already executing in the daemon");
     ("sessions", "list recorded sessions for a directory");
     ("list", "list running daemons");
@@ -23,15 +27,27 @@ let subcommands =
   ]
 
 let allowed_options = function
+  | "do" -> [ "json"; "verbose"; "new"; "resume"; "provider"; "model"; "effort" ]
+  | "continue" -> [ "json"; "verbose"; "new"; "provider"; "model"; "effort" ]
+  | "shell" -> [ "verbose"; "new"; "resume"; "provider"; "model"; "effort" ]
   | "attach" -> [ "json"; "verbose" ]
-  | "sessions" | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" -> [ "json" ]
+  | "sessions" | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" ->
+      [ "json" ]
   | "help" | "version" -> []
   | _ -> []
 
 let supplied_options (opts : Client_ui.opts) =
   List.filter_map
     (fun (name, given) -> if given then Some name else None)
-    [ ("--json", opts.json); ("--verbose", opts.verbose) ]
+    [
+      ("--json", opts.json);
+      ("--verbose", opts.verbose);
+      ("--new", opts.new_daemon);
+      ("--resume", opts.resume <> None);
+      ("--provider", opts.provider <> None);
+      ("--model", opts.model <> None);
+      ("--effort", opts.effort <> None);
+    ]
 
 let validate_options ~command ~(opts : Client_ui.opts) =
   let rejected =
@@ -53,14 +69,128 @@ let validate_options ~command ~(opts : Client_ui.opts) =
       Error 2
 
 let json_doc =
-  "With 'attach', write a JSONL stream of conversation and result records; with 'sessions', \
-   'list', 'status', 'queue', 'providers', 'models', 'stop', and 'kill', write one JSON object per line."
+  "Write JSON output: with 'do', 'continue', and 'attach', a JSONL stream of conversation and \
+   result records; with the inspection subcommands, one JSON object per line."
 
 let verbose_doc =
   "Show the provider and model on separate lines, along with other diagnostics, on standard error."
 
+let new_doc =
+  "Start a sub-agent in the current directory instead of using the closest inhabiting daemon."
+
+let resume_doc =
+  "Resume a session by ID or unique prefix, or 'latest' for the most recent session. Use \
+   'agentctl sessions' to list recorded sessions."
+
+let provider_doc = "Select the provider for this run."
+
+let model_doc =
+  "Select the model (default: AGENTD_MODEL). Use 'auto' to infer one from the provider's \
+   /models listing."
+
+let effort_doc = "Select reasoning effort for this run."
+
 let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
 let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)
+let new_term = Arg.(value & flag & info [ "new" ] ~doc:new_doc)
+
+let resume_term =
+  Arg.(
+    value & opt (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc:resume_doc)
+
+let provider_term =
+  Arg.(
+    value & opt (some string) None
+    & info [ "p"; "provider" ] ~docv:"NAME" ~doc:provider_doc)
+
+let model_term =
+  Arg.(value & opt (some string) None & info [ "m"; "model" ] ~docv:"ID" ~doc:model_doc)
+
+let effort_term =
+  Arg.(
+    value & opt (some string) None & info [ "e"; "effort" ] ~docv:"LEVEL" ~doc:effort_doc)
+
+(* ---- Invocation name, aliases, and argv rewriting ---- *)
+
+let value_options = [ "-r"; "--resume"; "-p"; "--provider"; "-m"; "--model"; "-e"; "--effort" ]
+
+(* Strip the build and bytecode suffixes so the built and installed names compare equal. *)
+let invoked_name =
+  let name = Filename.basename Sys.argv.(0) in
+  let name =
+    if Filename.check_suffix name ".bc.exe" then Filename.chop_suffix name ".bc.exe"
+    else if Filename.check_suffix name ".exe" then Filename.chop_suffix name ".exe"
+    else name
+  in
+  String.lowercase_ascii name
+
+(* Any name other than [agentctl] is an alias: it picks the prompt interface from a -do or
+   -shell suffix (one-shot by default) and leaves the rest as a provider/model hint. *)
+let invoked_as_alias = invoked_name <> "" && invoked_name <> "agentctl"
+
+let alias_subcommand =
+  if String.ends_with ~suffix:"-shell" invoked_name then "shell" else "do"
+
+(* Return the requested subcommand, if the first positional argument names one, and whether
+   help or version output was requested. Options that take a separate value are skipped
+   together with that value. *)
+let scan_argv argv =
+  let n = Array.length argv in
+  let rec go i subcommand wants_help =
+    if i >= n || argv.(i) = "--" then (subcommand, wants_help)
+    else
+      match argv.(i) with
+      | "-h" | "--help" -> go (i + 1) subcommand true
+      | "--version" -> go (i + 1) subcommand wants_help
+      | arg when List.mem arg value_options -> go (i + 2) subcommand wants_help
+      | arg when String.length arg > 0 && arg.[0] = '-' -> go (i + 1) subcommand wants_help
+      | arg ->
+          let subcommand =
+            if invoked_as_alias then subcommand
+            else match subcommand with Some _ -> subcommand | None -> Some arg
+          in
+          go (i + 1) subcommand wants_help
+  in
+  let subcommand, wants_help = go 1 None false in
+  let subcommand =
+    match subcommand with
+    | Some _ -> subcommand
+    | None when invoked_as_alias -> Some alias_subcommand
+    | None -> None
+  in
+  (subcommand, wants_help)
+
+(* Rewrite -h to --help. When it follows a subcommand, show that subcommand's short help. *)
+let argv_with_short_help argv =
+  let subcommand, wants_help = scan_argv argv in
+  let translate () =
+    let rec rewrite i acc =
+      if i >= Array.length argv then Array.of_list (List.rev acc)
+      else if argv.(i) = "--" then
+        Array.of_list
+          (List.rev_append acc (Array.to_list (Array.sub argv i (Array.length argv - i))))
+      else
+        let arg = if argv.(i) = "-h" then "--help" else argv.(i) in
+        rewrite (i + 1) (arg :: acc)
+    in
+    rewrite 0 []
+  in
+  match (subcommand, wants_help) with
+  | Some name, true
+    when (not invoked_as_alias) && List.mem_assoc name subcommands && name <> "help" ->
+      [| argv.(0); "help"; name |]
+  | _ -> translate ()
+
+let asks_for_help_or_version argv =
+  let rec scan i =
+    if i >= Array.length argv then false
+    else
+      match argv.(i) with
+      | "--" -> false
+      | "-h" | "--help" | "--version" -> true
+      | _ -> scan (i + 1)
+  in
+  scan 1
 
 let print_command_help command =
   let description =
@@ -70,6 +200,9 @@ let print_command_help command =
   Client_ui.print_plain_line "";
   let synopsis =
     match command with
+    | "do" -> "agentctl do [OPTIONS] [PROMPT...]"
+    | "continue" -> "agentctl continue [OPTIONS] [PROMPT...]"
+    | "shell" -> "agentctl shell [OPTIONS]"
     | "attach" -> "agentctl attach [OPTIONS] [ID]"
     | "sessions" | "status" | "queue" | "stop" | "kill" ->
         Printf.sprintf "agentctl %s [OPTIONS] [DIR]" command
@@ -85,12 +218,15 @@ let print_command_help command =
     [
       ("json", "--json", json_doc);
       ("verbose", "-v, --verbose", verbose_doc);
+      ("new", "--new", new_doc);
+      ("resume", "-r, --resume=ID", resume_doc);
+      ("provider", "-p, --provider=NAME", provider_doc);
+      ("model", "-m, --model=ID", model_doc);
+      ("effort", "-e, --effort=LEVEL", effort_doc);
     ]
   in
   let applicable =
-    List.filter
-      (fun (key, _, _) -> List.mem key (allowed_options command))
-      option_docs
+    List.filter (fun (key, _, _) -> List.mem key (allowed_options command)) option_docs
   in
   if applicable <> [] then begin
     Client_ui.print_plain_line "";
@@ -101,21 +237,9 @@ let print_command_help command =
       applicable
   end
 
-let replacement_command = function
-  | "shell" -> Some "agentd-shell"
-  | "do" -> Some "agentd-do"
-  | "continue" -> Some "agentd-do --resume=latest"
-  | _ -> None
-
 let unknown_command name =
-  match replacement_command name with
-  | Some replacement ->
-      prerr_endline
-        (Printf.sprintf "agentctl: %s moved to %s; agentctl is for administration only"
-           name replacement)
-  | None ->
-      prerr_endline
-        (Printf.sprintf "agentctl: unknown command: %s (try 'agentctl --help')" name)
+  prerr_endline
+    (Printf.sprintf "agentctl: unknown command: %s (try 'agentctl --help')" name)
 
 let print_top_help = ref (fun () -> ())
 
@@ -143,34 +267,19 @@ let version_command rest =
       prerr_endline "usage: agentctl version";
       2
 
-(* Rewrite -h to --help. When it follows a subcommand, show that subcommand's short help. *)
-let argv_with_short_help argv =
-  let n = Array.length argv in
-  let rec scan i subcommand help_requested =
-    if i >= n || argv.(i) = "--" then (subcommand, help_requested)
-    else if argv.(i) = "-h" || argv.(i) = "--help" then
-      scan (i + 1) subcommand true
-    else if argv.(i) = "--version" then scan (i + 1) subcommand help_requested
-    else if String.length argv.(i) > 0 && argv.(i).[0] = '-' then
-      scan (i + 1) subcommand help_requested
-    else
-      let subcommand =
-        match subcommand with Some _ -> subcommand | None -> Some argv.(i)
-      in
-      scan (i + 1) subcommand help_requested
-  in
-  let subcommand, help_requested = scan 1 None false in
-  match (subcommand, help_requested) with
-  | Some name, true when List.mem_assoc name subcommands && name <> "help" ->
-      [| argv.(0); "help"; name |]
-  | _ -> Client_options.argv_with_short_help argv
-
 let run (opts : Client_ui.opts) =
-  match opts.prompt_args with
-  | [] ->
+  match (opts.prompt_args, invoked_as_alias) with
+  | [], false ->
       !print_top_help ();
       0
-  | subcommand :: rest ->
+  | _ ->
+      let subcommand, rest =
+        if invoked_as_alias then (alias_subcommand, opts.prompt_args)
+        else
+          match opts.prompt_args with
+          | first :: rest -> (first, rest)
+          | [] -> ("", [])
+      in
       if not (List.mem_assoc subcommand subcommands) then begin
         unknown_command subcommand;
         2
@@ -180,6 +289,12 @@ let run (opts : Client_ui.opts) =
         | Error code -> code
         | Ok () -> (
             match subcommand with
+            | "do" -> Client_ui.do_main ~continue:false opts rest
+            | "continue" -> Client_ui.do_main ~continue:true opts rest
+            | "shell" when rest = [] -> Client_ui.shell_main opts
+            | "shell" ->
+                prerr_endline "agentctl: shell takes no arguments";
+                2
             | "attach" -> Client_ui.attach_main opts rest
             | "sessions" -> Client_ui.sessions_command ~opts rest
             | "list" -> Client_ui.list_command ~opts rest
@@ -195,43 +310,92 @@ let run (opts : Client_ui.opts) =
                 unknown_command other;
                 2)
 
-let make_opts json verbose prompt_args =
-  Client_options.make_opts json verbose false None None None None prompt_args
+(* rlwrap gives the plain line reader arrow-key editing and a persistent history. The child
+   sees [rlwrap_marker] and keeps its plain reader instead of wrapping itself again. *)
+let rlwrap_marker = "AGENTD_SHELL_RLWRAP"
+
+(* History belongs with the other per-user state, not in the home directory. rlwrap cannot
+   create the parent directory itself, so only pass a path whose directory exists. *)
+let rlwrap_history () =
+  let path = Filename.concat (Paths.state_dir ()) "shell_history" in
+  try
+    Paths.mkdir_p (Filename.dirname path);
+    Some path
+  with _ -> None
+
+(* A dumb or absent TERM cannot drive readline, and redirected standard output or error must
+   keep receiving the transcript rather than being reopened on the terminal by rlwrap. *)
+let rlwrap_terminal_ok () =
+  match Sys.getenv_opt "TERM" with
+  | None | Some "" | Some "dumb" -> false
+  | Some _ -> Unix.isatty Unix.stdin && Unix.isatty Unix.stdout && Unix.isatty Unix.stderr
+
+let wants_shell () =
+  match fst (scan_argv Sys.argv) with Some "shell" -> true | _ -> false
+
+let reexec_under_rlwrap () =
+  if
+    wants_shell () && Sys.getenv_opt rlwrap_marker = None && rlwrap_terminal_ok ()
+    && not (asks_for_help_or_version Sys.argv)
+  then
+    match Paths.which "rlwrap" with
+    | None -> ()
+    | Some rlwrap ->
+        (* Keep the invocation name: it may carry a model hint. *)
+        let self = Sys.argv.(0) in
+        let extra = Array.to_list (Array.sub Sys.argv 1 (Array.length Sys.argv - 1)) in
+        let history =
+          match rlwrap_history () with
+          | Some path -> [ "-H"; path ]
+          | None -> []
+        in
+        let env = Array.append (Unix.environment ()) [| rlwrap_marker ^ "=1" |] in
+        let argv = Array.of_list ((rlwrap :: history) @ (self :: extra)) in
+        (try Unix.execve rlwrap argv env with Unix.Unix_error _ -> ())
+
+let make_opts json verbose new_daemon resume provider model effort prompt_args =
+  Client_ui.{ json; verbose; new_daemon; resume; provider; model; effort; prompt_args }
 
 let prompt_args_term =
   let doc =
-    "An administration command (attach, sessions, list, status, queue, providers, models, stop, \
-     kill, help, or version) followed by its arguments. Prompting is provided by agentd-do \
-     and agentd-shell."
+    "A subcommand (do, shell, continue, attach, sessions, list, status, queue, providers, \
+     models, stop, kill, help, or version) followed by its arguments. 'do' and 'continue' take \
+     the prompt text as their arguments (or on standard input); with no subcommand, agentctl \
+     prints help."
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
 let cmd =
   let info =
-    Cmd.info "agentctl" ~version:Version.version ~doc:"administer agentd daemons, sessions, and runs"
+    Cmd.info "agentctl" ~version:Version.version
+      ~doc:"administer agentd daemons, sessions, and runs, and run prompts"
       ~man:
         [
           `S Manpage.s_description;
           `P
-            "Inspects and controls the closest agentd daemon and its recorded state. 'agentctl \
-             attach [ID]' follows a run, 'agentctl sessions [DIR]' lists sessions, and 'agentctl \
-             list' / 'status [DIR]' / 'queue [DIR]' inspect daemons and runs. 'agentctl stop' and \
-             'kill' shut down a daemon tree. Use agentd-do or agentd-shell to submit \
-             work.";
+            "Runs prompts (one-shot with 'do', continuing the newest session with 'continue', \
+             and interactively with 'shell') and administers the closest agentd daemon. \
+             'agentctl attach [ID]' follows a run, 'agentctl sessions [DIR]' lists sessions, \
+             and 'agentctl list' / 'status [DIR]' / 'queue [DIR]' inspect daemons and runs. \
+             'agentctl providers' and 'models' inspect configuration. 'agentctl stop' and \
+             'kill' shut down a daemon tree.";
           `S Manpage.s_see_also;
-          `P "agentd-do(1), agentd-shell(1), agentd(1)";
+          `P "agentd(1)";
         ]
   in
   let opts_term =
-    Term.(const make_opts $ json_term $ verbose_term $ prompt_args_term)
+    Term.(
+      const make_opts $ json_term $ verbose_term $ new_term $ resume_term $ provider_term
+      $ model_term $ effort_term $ prompt_args_term)
   in
-  let term =
-    Term.(const (fun opts -> Client_options.protect (fun () -> run opts)) $ opts_term)
-  in
+  let protect f = try f () with Sys_error message when message = "Broken pipe" -> 0 in
+  let term = Term.(const (fun opts -> protect (fun () -> run opts)) $ opts_term) in
   Cmd.v info term
 
 let () = print_top_help := (fun () -> ignore (Cmd.eval' ~argv:[| "agentctl"; "--help" |] cmd))
 
 let () =
+  Child.handle_helper_mode ();
+  reexec_under_rlwrap ();
   let code = Cmd.eval' ~argv:(argv_with_short_help Sys.argv) cmd in
   exit (if code = Cmd.Exit.cli_error then 2 else code)

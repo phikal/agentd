@@ -7,11 +7,10 @@ make            # installs opam dependencies, then dune build
 make tests      # or: dune runtest
 ```
 
-Unit tests exercise pure modules; end-to-end tests spawn the built `agentd-do`, `agentd-shell`,
-`agentctl`, and `agentd` binaries with isolated temporary XDG directories and the
-scripted mock provider. Keep changes focused and
-add tests where the behavior lives. Record notable user-facing changes in `docs/CHANGELOG.md`
-under `[Unreleased]`.
+Unit tests exercise pure modules; end-to-end tests spawn the built `agentctl` and `agentd`
+binaries with isolated temporary XDG directories and the scripted mock provider. Keep changes
+focused and add tests where the behavior lives. Record notable user-facing changes in
+`docs/CHANGELOG.md` under `[Unreleased]`.
 
 GitHub Actions runs `dune build`, `dune runtest`, `make examples`, `python3 etc/mail/test_mail.py`,
 and `python3 etc/web/test_web.py` on every push and pull request (`.github/workflows/ci.yml`).
@@ -62,7 +61,7 @@ make example-mail                           # or just one
 python3 etc/mail/test_mail.py               # run an example's test from the checkout
 ```
 
-The example tests find the built `agentd-do` and `agentctl` in a build tree above their
+The example tests find the built `agentctl` and `agentd` in a build tree above their
 checkout or on `PATH`, so run `make` first.
 
 Do not open upstream issues or pull requests on a contributor's behalf; prepare code, tests, and

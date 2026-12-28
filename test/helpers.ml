@@ -88,20 +88,9 @@ let find_binaries () =
   | None -> failwith "agentctl.exe not found for integration tests"
   | Some agentctl ->
       let dir = Filename.dirname agentctl in
-      let binary name = Filename.concat dir (name ^ ".exe") in
-      let binaries = (agentctl, binary "agentd", binary "agentd_do", binary "agentd_shell") in
-      let missing =
-        List.filter
-          (fun (_, path) -> not (Sys.file_exists path))
-          [
-            ("agentd", binary "agentd");
-            ("agentd_do", binary "agentd_do");
-            ("agentd_shell", binary "agentd_shell");
-          ]
-      in
-      match missing with
-      | [] -> binaries
-      | (name, _) :: _ -> failwith (name ^ ".exe not found next to " ^ agentctl)
+      let agentd = Filename.concat dir "agentd.exe" in
+      if Sys.file_exists agentd then (agentctl, agentd)
+      else failwith ("agentd.exe not found next to " ^ agentctl)
 
 type proc_result = { status : Unix.process_status; stdout : string; stderr : string }
 
