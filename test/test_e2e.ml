@@ -308,6 +308,7 @@ print("second-exit=%s" % finish())
           in
           check int "five prompts resumed one session" 5 (count {|"kind":"user"|} 0 0))
   | _ -> ()
+
 (* A tool command runs with the default SIGPIPE disposition, so a pipeline whose consumer exits
    early behaves as it does in a terminal: the producer dies quietly instead of reporting a
    broken pipe or a traceback. *)
