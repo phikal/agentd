@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A small terminal front end for agentd.
 
-For each prompt it starts two client processes: `agentctl do --json` submits
-the prompt (and its own output is discarded), while `agentctl attach --json`
-streams the run's journal into a transcript pane above the input line. The
-run id is found through `agentctl queue --json`. Prompts typed while a run is
-working are queued and shown above the prompt, then sent one at a time when the
-run before them finishes, each resuming the same session. Plain curses and the
-standard library only.
+Like the Emacs client, it opens a transcript for the current directory: a new
+conversation, or a run known to the daemon replayed with `agentctl attach
+--json`.  A prompt is one `agentctl do --json` process whose record stream is
+rendered directly; prompts typed while a run is working are queued and can be
+edited, reordered, started, or deleted before they run.  The transcript uses
+plain text and semantic markers (`> `, `[tool] `, tab-indented tool output)
+instead of terminal attributes or backgrounds.  Plain curses and the standard
+library only.
 """
 
 import curses
@@ -21,32 +22,36 @@ import sys
 import threading
 import time
 
-RESULT_LINES = 8
+HISTORY_LIMIT = 100
 
 
 class App:
     def __init__(self, agentctl, cwd):
         self.agentctl = agentctl
         self.cwd = cwd
-        self.session = None
+        self.session = ""
         self.provider = ""
         self.model = ""
-        # Explicit selection passed to the next `agentctl do` as --provider/--model.
+        self.effort = ""
+        # Explicit selection passed to the next `agentctl do` as flags.
         self.selected_provider = ""
         self.selected_model = ""
-        self.picker = None  # {"kind", "title", "options": [(label, value)], "index"}
-        self.lines = []  # (tag, text) tagged transcript lines
+        self.selected_effort = ""
+        self.picker = self.startup_picker()
+        self.queue_view = None  # {"index": n} while the pending queue is shown
+        self.editing_queue_id = None
+        self.queue_resume_index = 0
+        self.entries = []  # (kind, text) transcript entries
         self.prompt = ""
         self.history = []  # submitted prompts, oldest first
         self.history_pos = None  # index while browsing history; None when editing fresh
-        self.queue = []
-        self.input_proc = None  # `agentctl do --json`: submits the prompt
-        self.output_proc = None  # `agentctl attach --json`: streams the run's records
-        self.command_active = False
-        self.input_finished = False
-        self.output_finished = False
-        self.run_found = False
-        self.attach_started = False
+        self.pending = []  # [{"id": n, "prompt": text}]
+        self.next_pending_id = 0
+        self.process = None  # running `agentctl do`/`agentctl attach` process
+        self.run_id = ""
+        self.local_prompt = None
+        self.stderr = []
+        self.fold_tool_output = True
         self.scroll = 0
         self.inbox = queue.Queue()
 
@@ -80,141 +85,108 @@ class App:
                 pass
         return records, None
 
-    def list_runs(self):
-        runs, _error = self.agentctl_json(["queue", "--json"])
-        return runs
+    def startup_picker(self):
+        """Choose a new transcript or a run known to the daemon, as in Emacs."""
+        runs, error = self.agentctl_json(["queue", "--json"])
+        if error or not runs:
+            return None
+        options = [("new transcript", ("new", None))]
+        for run in runs:
+            run_id = run.get("run_id")
+            if not run_id:
+                continue
+            label = "run %s  %s  %s/%s" % (run_id,
+                                           run.get("state", "?"),
+                                           run.get("provider", "?"),
+                                           run.get("model", "?"))
+            options.append((label, ("attach", run_id)))
+        if len(options) <= 1:
+            return None
+        return {
+            "kind": "transcript",
+            "title": "open transcript: Enter selects, Esc starts new",
+            "options": options,
+            "index": 0,
+        }
+
+    @property
+    def busy(self):
+        return self.process is not None
+
+    def read_records(self, stream):
+        try:
+            for line in stream:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    self.inbox.put(("record", json.loads(line)))
+                except ValueError:
+                    self.inbox.put(("notice", line))
+        except (OSError, ValueError):
+            pass
+
+    def read_stderr(self, stream):
+        try:
+            for line in stream:
+                if line.strip():
+                    self.inbox.put(("stderr", line.rstrip()))
+        except (OSError, ValueError):
+            pass
+
+    def pump(self, proc):
+        records = threading.Thread(target=self.read_records, args=(proc.stdout,), daemon=True)
+        errors = threading.Thread(target=self.read_stderr, args=(proc.stderr,), daemon=True)
+        records.start()
+        errors.start()
+        proc.wait()
+        records.join()
+        errors.join()
+        self.inbox.put(("done", proc.returncode))
+
+    def launch(self, args, kind):
+        try:
+            proc = subprocess.Popen(
+                [self.agentctl] + args,
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+        except OSError as error:
+            self.entries.append(("error", str(error)))
+            self.process = None
+            self.local_prompt = None
+            self.start_next()
+            return
+        self.process = proc
+        self.stderr = []
+        threading.Thread(target=self.pump, args=(proc,), daemon=True).start()
 
     def start(self, prompt):
-        self.lines.append(("user", "> " + prompt))
-        known = {run.get("run_id") for run in self.list_runs()}
-        command = [self.agentctl, "do", "--json"]
+        self.scroll = 0
+        self.run_id = ""
+        self.local_prompt = prompt
+        self.entries.append(("user", "> " + prompt))
+        command = ["do", "--json"]
         if self.session:
             command += ["--resume", self.session]
         if self.selected_provider:
             command += ["--provider", self.selected_provider]
         if self.selected_model:
             command += ["--model", self.selected_model]
+        if self.selected_effort:
+            command += ["--effort", self.selected_effort]
         command += ["--", prompt]
-        self.command_active = True
-        self.input_finished = False
-        self.output_finished = False
-        self.run_found = False
-        self.attach_started = False
-        try:
-            proc = subprocess.Popen(
-                command,
-                cwd=self.cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
-            )
-        except OSError as error:
-            self.lines.append(("error", str(error)))
-            self.fail_command()
-            return
-        self.input_proc = proc
-        # The prompt submitter's own record stream is not rendered; a second
-        # `agentctl attach --json` process will list the run's output below.
-        threading.Thread(target=self.discard, args=(proc,), daemon=True).start()
-        threading.Thread(target=self.read_errors, args=(proc,), daemon=True).start()
-        threading.Thread(target=self.wait_input, args=(proc,), daemon=True).start()
-        threading.Thread(target=self.find_run, args=(proc, known), daemon=True).start()
+        self.launch(command, "do")
 
-    def start_output(self, run_id):
-        self.attach_started = True
-        command = [self.agentctl, "attach", "--json", run_id]
-        try:
-            proc = subprocess.Popen(
-                command,
-                cwd=self.cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
-            )
-        except OSError as error:
-            self.lines.append(("error", str(error)))
-            self.output_finished = True
-            return
-        self.output_proc = proc
-        threading.Thread(target=self.read_records, args=(proc,), daemon=True).start()
-        threading.Thread(target=self.read_errors, args=(proc,), daemon=True).start()
-        threading.Thread(target=self.wait_output, args=(proc,), daemon=True).start()
-
-    def discard(self, proc):
-        try:
-            for _ in proc.stdout:
-                pass
-        except (OSError, ValueError):
-            pass
-
-    def read_records(self, proc):
-        for line in proc.stdout:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                self.inbox.put(("record", json.loads(line)))
-            except ValueError:
-                self.inbox.put(("notice", line))
-
-    def read_errors(self, proc):
-        try:
-            for line in proc.stderr:
-                if line.strip():
-                    self.inbox.put(("notice", line.rstrip()))
-        except (OSError, ValueError):
-            pass
-
-    def wait_input(self, proc):
-        proc.wait()
-        self.inbox.put(("input-done", proc.returncode))
-
-    def wait_output(self, proc):
-        proc.wait()
-        self.inbox.put(("output-done", proc.returncode))
-
-    def find_run(self, proc, known):
-        # Wait for the prompt submitter to create a run in the daemon, then
-        # take its id from `agentctl queue --json` so a separate `agentctl
-        # attach --json` can list its output. One last lookup after the
-        # submitter exits catches a run that finished almost immediately.
-        while proc.poll() is None:
-            for run in self.list_runs():
-                run_id = run.get("run_id")
-                if run_id and run_id not in known:
-                    self.inbox.put(("run", run_id))
-                    return
-            time.sleep(0.05)
-        for run in self.list_runs():
-            run_id = run.get("run_id")
-            if run_id and run_id not in known:
-                self.inbox.put(("run", run_id))
-                return
-        self.inbox.put(("run", None))
-
-    @property
-    def busy(self):
-        return self.command_active
-
-    def maybe_finish(self):
-        if not self.command_active or not self.run_found:
-            return
-        if not self.input_finished:
-            return
-        if self.attach_started and not self.output_finished:
-            return
-        self.command_active = False
-        if self.queue:
-            self.start(self.queue.pop(0))
-
-    def fail_command(self):
-        self.command_active = False
-        if self.queue:
-            self.start(self.queue.pop(0))
+    def start_attach(self, run_id):
+        self.scroll = 0
+        self.local_prompt = None
+        self.run_id = run_id
+        self.launch(["attach", "--json", run_id], "attach")
 
     # ---- applying what the run reported ----
 
@@ -227,88 +199,165 @@ class App:
             if kind == "record":
                 self.record(value)
             elif kind == "notice":
-                self.lines.append(("notice", value))
-            elif kind == "input-done":
-                self.input_proc = None
-                self.input_finished = True
-                self.maybe_finish()
-            elif kind == "output-done":
-                self.output_proc = None
-                self.output_finished = True
-                self.maybe_finish()
-            elif kind == "run":
-                self.run_found = True
-                if value:
-                    self.start_output(value)
-                self.maybe_finish()
+                self.entries.append(("notice", value))
+            elif kind == "stderr":
+                self.stderr.append(value)
+            elif kind == "done":
+                self.finish_process()
+
+    def finish_process(self):
+        self.process = None
+        self.local_prompt = None
+        stderr = "\n".join(self.stderr).strip()
+        self.stderr = []
+        if stderr:
+            self.entries.append(("notice", stderr))
+        self.start_next()
+
+    def start_next(self):
+        if self.process is not None or not self.pending:
+            return
+        entry = self.pending.pop(0)
+        if self.queue_view is not None:
+            if self.pending:
+                self.queue_view["index"] = min(self.queue_view["index"],
+                                               len(self.pending) - 1)
+            else:
+                self.queue_view = None
+        self.start(entry["prompt"])
 
     def record(self, record):
         kind = record.get("kind")
-        if record.get("type") == "session":
-            self.session = record.get("id") or self.session
-            provider, model = record.get("provider", ""), record.get("model", "")
-            if (provider, model) != (self.provider, self.model):
-                self.lines.append(("notice", "agentctl do: %s | %s" % (provider, model)))
-            self.provider, self.model = provider, model
-            if self.selected_model == "auto" and model:
-                self.selected_model = model
-        elif record.get("type") == "result":
-            outcome = record.get("outcome", "error")
+        record_type = record.get("type")
+        if record_type == "session":
+            session = record.get("id") or ""
+            if session:
+                self.session = session
+            self.provider = record.get("provider") or ""
+            self.model = record.get("model") or ""
+            self.effort = record.get("effort") or ""
+        elif record_type == "result":
+            outcome = record.get("outcome") or "error"
+            if record.get("run_id"):
+                self.run_id = record["run_id"]
+            if record.get("session_id"):
+                self.session = record["session_id"]
+            if record.get("provider"):
+                self.provider = record["provider"]
+            if record.get("model"):
+                self.model = record["model"]
+            self.local_prompt = None
             if outcome not in ("complete", "running"):
-                self.lines.append(("error", "[%s] %s" % (outcome, record.get("error", ""))))
+                if outcome == "interrupted":
+                    self.entries.append(("warning", "[interrupted]"))
+                elif outcome == "max_turns":
+                    self.entries.append(("warning", "[max_turns]"))
+                else:
+                    self.entries.append(("error", "error: " +
+                                         (record.get("error") or "run failed")))
+        elif record_type == "queued":
+            ahead = record.get("ahead", 1)
+            self.entries.append(("notice", "queued (%d %s ahead)" %
+                                 (ahead, "run" if ahead == 1 else "runs")))
+        elif record_type == "retry":
+            self.entries.append(("notice", "retrying (attempt %s/%s in %sms): %s" %
+                                 (record.get("attempt", 0),
+                                  record.get("max_attempts", 0),
+                                  record.get("delay_ms", 0),
+                                  record.get("message", ""))))
+        elif kind == "user":
+            self.render_user(record)
         elif kind == "assistant":
-            self.lines.append(("assistant", record.get("text", "")))
+            text = record.get("text") or ""
+            if text:
+                self.entries.append(("assistant", text))
         elif kind == "tool_call":
-            self.lines.append(("tool", "[%s] %s" % (self.tool_name(record), self.tool_detail(record))))
+            name = record.get("tool_name") or "tool"
+            detail = self.tool_detail(name, record.get("arguments") or "")
+            self.entries.append(("tool_call", "[%s] %s" % (name, detail)))
         elif kind == "tool_result":
-            output = record.get("output", "").rstrip()
+            output = record.get("output") or ""
             if output:
-                self.lines.extend(self.shorten(output))
+                self.entries.append(("tool_result", self.gutter(output)))
+
+    def render_user(self, record):
+        origin = record.get("origin")
+        text = record.get("text") or ""
+        if origin == "task_note":
+            newline = text.find("\n")
+            head = text if newline < 0 else text[:newline]
+            body = "" if newline < 0 else text[newline + 1:]
+            self.entries.append(("warning", "[task] " + head))
+            if body.strip():
+                self.entries.append(("warning", self.gutter(body)))
+        elif origin == "compact_seed":
+            self.entries.append(("warning", "[compacted]"))
+        elif origin == "continuation":
+            pass
+        elif self.local_prompt is not None and text == self.local_prompt:
+            self.local_prompt = None
+        elif text.strip():
+            self.entries.append(("user", "> " + text))
 
     @staticmethod
-    def tool_name(record):
-        return record.get("tool_name") or "tool"
+    def tool_detail(name, arguments):
+        parsed = None
+        if isinstance(arguments, str):
+            try:
+                parsed = json.loads(arguments)
+            except ValueError:
+                parsed = None
+        elif isinstance(arguments, dict):
+            parsed = arguments
+        value = None
+        if isinstance(parsed, dict):
+            if name == "bash":
+                value = parsed.get("command")
+            elif name in ("read", "write", "edit"):
+                value = parsed.get("path")
+            elif name == "wait":
+                value = parsed.get("id")
+        if not isinstance(value, str):
+            value = arguments if isinstance(arguments, str) else json.dumps(arguments)
+        return value.replace("\r", " ").replace("\n", " ")
 
     @staticmethod
-    def tool_detail(record):
-        arguments = record.get("arguments") or ""
-        try:
-            parsed = json.loads(arguments)
-        except ValueError:
-            return arguments
-        for field in ("command", "path"):
-            if parsed.get(field):
-                return str(parsed[field]).split("\n")[0]
-        return arguments
-
-    @staticmethod
-    def shorten(output):
-        lines = output.split("\n")
-        shown = [("output", "  " + line) for line in lines[:RESULT_LINES]]
-        if len(lines) > RESULT_LINES:
-            shown.append(("notice", "  ... %d more lines" % (len(lines) - RESULT_LINES)))
-        return shown
+    def gutter(text):
+        """Prefix every line of tool output with a tab, like agentctl shell."""
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        return "\n".join("\t" + line for line in lines)
 
     # ---- submitting prompts ----
 
     def submit(self):
-        prompt = self.prompt.strip()
-        if not prompt:
+        text = self.prompt.strip()
+        if not text:
             return
         self.prompt = ""
         self.history_pos = None
-        if prompt.startswith("/"):
-            self.command(prompt)
+        if self.editing_queue_id is not None:
+            self.save_queue_edit(text)
             return
-        if not self.history or self.history[-1] != prompt:
-            self.history.append(prompt)
+        if text.startswith("/"):
+            self.command(text)
+            return
+        if not self.history or self.history[-1] != text:
+            self.history.append(text)
+            if len(self.history) > HISTORY_LIMIT:
+                self.history.pop(0)
         self.scroll = 0
-        if self.busy or self.queue:
-            self.queue.append(prompt)
+        if self.busy or self.pending:
+            self.enqueue(text)
         else:
-            self.start(prompt)
+            self.start(text)
 
-    # ---- provider and model selection ----
+    def enqueue(self, prompt):
+        self.next_pending_id += 1
+        self.pending.append({"id": self.next_pending_id, "prompt": prompt})
+
+    # ---- provider, model, and effort selection ----
 
     def command(self, line):
         parts = line[1:].split(None, 1)
@@ -316,28 +365,42 @@ class App:
         argument = parts[1].strip() if len(parts) > 1 else ""
         if name == "provider":
             if argument:
-                self.selected_provider = "" if argument in ("auto", "default", "-") else argument
-                # A model id from the previous provider rarely exists on the new one, so let
-                # the picker (or /models inference) choose one.
-                self.selected_model = "auto" if self.selected_provider else ""
-                self.lines.append(("notice", "provider: %s" % (self.selected_provider or "auto")))
+                automatic = argument.lower() in ("auto", "default", "-")
+                self.selected_provider = "" if automatic else argument
+                # A model id from the previous provider rarely exists on the new
+                # one, so let the picker (or /models inference) choose one.
+                self.selected_model = "" if automatic else "auto"
+                self.entries.append(("notice", "provider: %s" %
+                                     (self.selected_provider or "auto")))
             else:
                 self.open_provider_picker()
         elif name == "model":
             if argument:
-                self.selected_model = argument
-                self.lines.append(("notice", "model: %s" % argument))
+                self.selected_model = ("auto" if argument.lower() in ("auto", "default", "-")
+                                       else argument)
+                self.entries.append(("notice", "model: %s" % self.selected_model))
             else:
                 self.open_model_picker()
+        elif name == "effort":
+            if argument:
+                self.selected_effort = ("" if argument.lower() in ("auto", "default", "-")
+                                        else argument)
+                self.entries.append(("notice", "effort: %s" %
+                                     (self.selected_effort or "default")))
+            else:
+                self.open_effort_picker()
+        elif name == "queue":
+            self.open_queue_view()
         else:
-            self.lines.append(("notice", "unknown command /%s; try /provider or /model" % name))
+            self.entries.append(("notice", "unknown command /%s; try /provider, "
+                                 "/model, /effort, or /queue" % name))
 
     def open_provider_picker(self):
         providers, error = self.agentctl_json(["providers", "--json"])
         if error:
-            self.lines.append(("error", error))
+            self.entries.append(("error", error))
             return
-        options = []
+        options = [("auto  (configuration/session default)", "")]
         for provider in providers:
             if provider.get("internal"):
                 continue
@@ -345,14 +408,16 @@ class App:
             if not provider.get("available"):
                 label += "  (unavailable: %s)" % provider.get("reason", "unknown reason")
             options.append((label, provider.get("id", "")))
-        if not options:
-            self.lines.append(("notice", "no providers configured"))
+        if len(options) == 1:
+            self.entries.append(("notice", "no providers configured"))
             return
+        index = next((position for position, (_, value) in enumerate(options)
+                      if value == self.selected_provider), 0)
         self.picker = {
             "kind": "provider",
             "title": "provider: Enter selects, Esc cancels",
             "options": options,
-            "index": 0,
+            "index": index,
         }
 
     def open_model_picker(self):
@@ -360,31 +425,130 @@ class App:
         args = ["models", "--json"] + ([provider] if provider else [])
         records, error = self.agentctl_json(args)
         if error:
-            self.lines.append(("error", error))
+            self.entries.append(("error", error))
             return
         options = [("auto  (infer from the provider's /models)", "auto")]
         options += [(record.get("model", "?"), record.get("model", "")) for record in records]
+        current = self.selected_model or "auto"
+        index = next((position for position, (_, value) in enumerate(options)
+                      if value == current), 0)
         self.picker = {
             "kind": "model",
             "title": "model for %s: Enter selects, Esc cancels" % (provider or "the default provider"),
             "options": options,
-            "index": 0,
+            "index": index,
+        }
+
+    def open_effort_picker(self):
+        options = [
+            ("default  (session/config)", ""),
+            ("low", "low"),
+            ("medium", "medium"),
+            ("high", "high"),
+            ("max", "max"),
+        ]
+        index = next((position for position, (_, value) in enumerate(options)
+                      if value == self.selected_effort), 0)
+        self.picker = {
+            "kind": "effort",
+            "title": "effort: Enter selects, Esc cancels",
+            "options": options,
+            "index": index,
         }
 
     def pick(self, value):
-        if self.picker["kind"] == "provider":
-            self.selected_provider = value
-            self.selected_model = "auto"
-            self.lines.append(("notice", "provider: %s" % value))
-        else:
-            self.selected_model = value
-            self.lines.append(("notice", "model: %s" % value))
+        kind = self.picker["kind"]
         self.picker = None
+        if kind == "provider":
+            self.selected_provider = value
+            self.selected_model = "auto" if value else ""
+            self.entries.append(("notice", "provider: %s" % (value or "auto")))
+        elif kind == "model":
+            self.selected_model = value
+            self.entries.append(("notice", "model: %s" % value))
+        elif kind == "effort":
+            self.selected_effort = "" if value == "" else value
+            self.entries.append(("notice", "effort: %s" % (value or "default")))
+        elif kind == "transcript":
+            choice, data = value
+            if choice == "attach" and data:
+                self.start_attach(data)
+
+    # ---- the pending queue ----
+
+    def pending_entry(self, entry_id):
+        for entry in self.pending:
+            if entry["id"] == entry_id:
+                return entry
+        return None
+
+    def open_queue_view(self):
+        if not self.pending:
+            self.entries.append(("notice", "queue is empty"))
+            self.queue_view = None
+            return
+        self.queue_view = {"index": 0}
+
+    def begin_queue_edit(self, index):
+        entry = self.pending[index]
+        self.queue_resume_index = index
+        self.queue_view = None
+        self.editing_queue_id = entry["id"]
+        self.prompt = entry["prompt"]
+        self.history_pos = None
+
+    def save_queue_edit(self, prompt):
+        entry = self.pending_entry(self.editing_queue_id)
+        self.editing_queue_id = None
+        if entry is not None:
+            entry["prompt"] = prompt
+        self.restore_queue_view()
+
+    def cancel_queue_edit(self):
+        self.editing_queue_id = None
+        self.prompt = ""
+        self.history_pos = None
+        self.restore_queue_view()
+
+    def restore_queue_view(self):
+        if self.pending:
+            self.queue_view = {"index": min(self.queue_resume_index, len(self.pending) - 1)}
+        else:
+            self.queue_view = None
+
+    def start_queue_entry(self, index):
+        if self.busy:
+            self.entries.append(("notice",
+                                 "queued prompt remains queued while a prompt is running"))
+            return
+        entry = self.pending.pop(index)
+        self.queue_view = None
+        self.start(entry["prompt"])
+
+    def delete_queue_entry(self, index):
+        self.pending.pop(index)
+        if not self.pending:
+            self.queue_view = None
+        else:
+            self.queue_view["index"] = min(index, len(self.pending) - 1)
+
+    def move_queue_entry(self, index, delta):
+        other = index + delta
+        if other < 0 or other >= len(self.pending):
+            return
+        self.pending[index], self.pending[other] = self.pending[other], self.pending[index]
+        self.queue_view["index"] = other
 
     def drop_queued(self):
-        if not self.queue:
+        if not self.pending:
             return False
-        self.queue.pop()
+        self.pending.pop()
+        if self.queue_view is not None:
+            if self.pending:
+                self.queue_view["index"] = min(self.queue_view["index"],
+                                               len(self.pending) - 1)
+            else:
+                self.queue_view = None
         return True
 
     def recall(self, step):
@@ -407,40 +571,54 @@ class App:
         self.prompt = self.history[self.history_pos]
 
     def interrupt(self):
-        # Cancelling either the submitter or the attached stream cancels the
-        # same run in the daemon; signal the submitter when it is present.
-        proc = self.input_proc if self.input_proc is not None else self.output_proc
-        if proc is not None:
+        if self.process is not None:
             try:
-                proc.send_signal(signal.SIGINT)
+                self.process.send_signal(signal.SIGINT)
             except OSError:
                 pass
 
     # ---- drawing ----
 
     def wrap(self, text, width):
+        width = max(1, width)
         rows = []
         for raw in text.split("\n"):
             raw = raw.replace("\t", "    ")
-            if not raw:
+            if raw == "":
                 rows.append("")
+                continue
             while len(raw) > width:
                 rows.append(raw[:width])
                 raw = raw[width:]
-            if raw or not rows:
-                rows.append(raw)
+            rows.append(raw)
+        return rows or [""]
+
+    def visual_lines(self, width):
+        rows = []
+        for kind, text in self.entries:
+            if self.fold_tool_output and kind == "tool_result":
+                continue
+            rows.extend(self.wrap(text, width))
         return rows
 
     def queue_lines(self, height):
-        # The pending prompts are drawn at the bottom of the screen, directly
-        # above the input line, leaving one row for the transcript and one for
-        # the prompt and status bar.
-        visible = self.queue[: max(0, height - 3)]
-        lines = [("queue", "  queued: " + prompt.replace("\n", " ")) for prompt in visible]
-        if len(self.queue) > len(visible):
-            hidden = len(self.queue) - len(visible)
-            if lines:
-                lines[-1] = ("queue", lines[-1][1] + "  (+%d more)" % hidden)
+        # The pending prompts are drawn directly above the input line.
+        visible = self.pending[:max(0, height - 3)]
+        lines = ["  queued: " + entry["prompt"].replace("\n", " ") for entry in visible]
+        if len(self.pending) > len(visible) and lines:
+            lines[-1] += "  (+%d more)" % (len(self.pending) - len(visible))
+        return lines
+
+    def queue_view_lines(self, height):
+        total = max(1, height - 3)
+        visible = max(1, total - 1)
+        count = len(self.pending)
+        index = max(0, min(self.queue_view["index"], count - 1))
+        start = max(0, min(index - visible // 2, max(0, count - visible)))
+        lines = ["  queue: Enter/e edit, s start, k delete, u/d move, q close"]
+        for position in range(start, min(count, start + visible)):
+            prefix = "> " if position == index else "  "
+            lines.append(prefix + self.pending[position]["prompt"].replace("\n", " "))
         return lines
 
     def picker_lines(self, height):
@@ -449,142 +627,200 @@ class App:
         options = self.picker["options"]
         index = self.picker["index"]
         start = max(0, min(index - visible // 2, max(0, len(options) - visible)))
-        lines = [("picker", "  " + self.picker["title"])]
+        lines = ["  " + self.picker["title"]]
         for position in range(start, min(len(options), start + visible)):
-            label = options[position][0]
-            tag = "picked" if position == index else "picker"
-            lines.append((tag, "  " + label))
+            prefix = "> " if position == index else "  "
+            lines.append(prefix + options[position][0])
         return lines
 
-    def draw(self, screen, attrs):
+    def status_line(self, width):
+        provider = self.selected_provider or self.provider or "-"
+        model = self.selected_model or self.model or "-"
+        effort = self.selected_effort or self.effort
+        left = " %s | %s" % (provider, model)
+        if effort:
+            left += " | %s" % effort
+        left += " | %s" % ("running" if self.busy else "idle")
+        right = []
+        if self.pending:
+            right.append("queued %d" % len(self.pending))
+        if self.run_id:
+            right.append("run %s" % self.run_id[:8])
+        suffix = (" " + " | ".join(right) + " ") if right else ""
+        gap = max(0, width - len(suffix) - len(left))
+        return left + " " * gap + suffix
+
+    def draw(self, screen):
         height, width = screen.getmaxyx()
-        pending = self.picker_lines(height) if self.picker is not None else self.queue_lines(height)
-        body_height = max(1, height - 2 - len(pending))
-        visual = []
-        for tag, text in self.lines:
-            for row in self.wrap(text, max(1, width - 1)):
-                visual.append((tag, row))
+        if self.picker is not None:
+            overlay = self.picker_lines(height)
+        elif self.queue_view is not None:
+            overlay = self.queue_view_lines(height)
+        else:
+            overlay = self.queue_lines(height)
+        body_height = max(1, height - 2 - len(overlay))
+        visual = self.visual_lines(max(1, width - 1))
         self.scroll = max(0, min(self.scroll, max(0, len(visual) - body_height)))
         end = len(visual) - self.scroll
         start = max(0, end - body_height)
         screen.erase()
-        for row, (tag, text) in enumerate(visual[start:end]):
-            screen.addnstr(row, 0, text, width - 1, attrs[tag])
-        queue_top = height - 2 - len(pending)
-        for offset, (tag, text) in enumerate(pending):
-            screen.addnstr(queue_top + offset, 0, text, width - 1, attrs[tag])
-        prompt = "> " + self.prompt
+        for row, text in enumerate(visual[start:end]):
+            screen.addnstr(row, 0, text, width - 1)
+        top = height - 2 - len(overlay)
+        for offset, text in enumerate(overlay):
+            screen.addnstr(top + offset, 0, text, width - 1)
+        prefix = "edit> " if self.editing_queue_id is not None else "> "
+        prompt = prefix + self.prompt
         screen.addnstr(height - 2, 0, prompt[-max(1, width - 1):], width - 1)
-        left = " %s | %s | %s" % (self.selected_provider or self.provider or "-",
-                                  self.selected_model or self.model or "-",
-                                  "working" if self.busy else "idle")
-        right = "queued %d " % len(self.queue) if self.queue else ""
-        status = left.ljust(max(0, width - len(right) - len(left))) + right
-        screen.addnstr(height - 1, 0, status, width - 1,
-                       curses.A_REVERSE | attrs["status"])
+        screen.addnstr(height - 1, 0, self.status_line(width), width - 1)
         screen.refresh()
 
+    # ---- keys ----
+
+    @staticmethod
+    def swallow_escape(screen):
+        while screen.getch() != -1:
+            pass
+
+    def handle_picker_key(self, screen, key):
+        options = self.picker["options"]
+        if key == curses.KEY_UP:
+            self.picker["index"] = (self.picker["index"] - 1) % len(options)
+        elif key == curses.KEY_DOWN:
+            self.picker["index"] = (self.picker["index"] + 1) % len(options)
+        elif key in (curses.KEY_ENTER, 10, 13):
+            self.pick(options[self.picker["index"]][1])
+        elif key in (27, 3):
+            self.picker = None
+            if key == 27:
+                self.swallow_escape(screen)
+
+    def handle_queue_key(self, screen, key):
+        if not self.pending:
+            self.queue_view = None
+            return
+        count = len(self.pending)
+        index = max(0, min(self.queue_view["index"], count - 1))
+        self.queue_view["index"] = index
+        if key == curses.KEY_UP:
+            self.queue_view["index"] = (index - 1) % count
+        elif key == curses.KEY_DOWN:
+            self.queue_view["index"] = (index + 1) % count
+        elif key in (curses.KEY_ENTER, 10, 13, ord("e")):
+            self.begin_queue_edit(index)
+        elif key == ord("s"):
+            self.start_queue_entry(index)
+        elif key == ord("k"):
+            self.delete_queue_entry(index)
+        elif key == ord("u"):
+            self.move_queue_entry(index, -1)
+        elif key == ord("d"):
+            self.move_queue_entry(index, 1)
+        elif key in (27, ord("q")):
+            self.queue_view = None
+            if key == 27:
+                self.swallow_escape(screen)
+
+    def handle_main_key(self, screen, key):
+        if key in (curses.KEY_ENTER, 10, 13):
+            self.submit()
+        elif key in (curses.KEY_BACKSPACE, 8, 127):
+            self.prompt = self.prompt[:-1]
+            self.history_pos = None
+        elif key == curses.KEY_UP:
+            if self.editing_queue_id is None:
+                self.recall(-1)
+        elif key == curses.KEY_DOWN:
+            if self.editing_queue_id is None:
+                self.recall(1)
+        elif key == 9:  # Tab: show or hide tool output
+            self.fold_tool_output = not self.fold_tool_output
+        elif key == 21:  # C-u: clear the input line, else drop the newest queued prompt
+            if self.prompt:
+                self.prompt = ""
+                self.history_pos = None
+            else:
+                self.drop_queued()
+        elif key == curses.KEY_PPAGE:
+            self.scroll += max(1, screen.getmaxyx()[0] - 3)
+        elif key == curses.KEY_NPAGE:
+            self.scroll = max(0, self.scroll - max(1, screen.getmaxyx()[0] - 3))
+        elif key == 3:  # C-c: stop the run, or quit when nothing is running
+            if self.busy:
+                self.interrupt()
+            else:
+                return False
+        elif key == 4:  # C-d: quit when idle with nothing typed
+            if (not self.prompt and not self.busy and not self.pending
+                    and self.editing_queue_id is None):
+                return False
+        elif key == 27:
+            if self.editing_queue_id is not None:
+                self.cancel_queue_edit()
+            else:
+                self.swallow_escape(screen)
+        elif 32 <= key < 127:
+            self.prompt += chr(key)
+        return True
+
     def loop(self, screen):
+        # Leave the terminal's own foreground and background alone rather than
+        # initialising colour pair 0 to white on black.
+        try:
+            curses.use_default_colors()
+        except curses.error:
+            pass
         curses.curs_set(1)
         screen.keypad(True)
         screen.nodelay(True)
         # Raw input so C-c and C-d reach the key loop instead of signalling the process.
         curses.raw()
-        attrs = {
-            "user": curses.A_BOLD,
-            "assistant": curses.A_NORMAL,
-            "tool": curses.A_DIM,
-            "output": curses.A_NORMAL,
-            "notice": curses.A_DIM,
-            "error": curses.A_BOLD | curses.A_UNDERLINE,
-            "queue": curses.A_DIM,
-            "picker": curses.A_DIM,
-            "picked": curses.A_REVERSE | curses.A_BOLD,
-            "status": curses.A_NORMAL,
-        }
         try:
             while True:
                 self.drain()
-                self.draw(screen, attrs)
+                self.draw(screen)
                 key = screen.getch()
                 if key == -1:
                     time.sleep(0.05)
                     continue
                 if self.picker is not None:
-                    options = self.picker["options"]
-                    if key == curses.KEY_UP:
-                        self.picker["index"] = (self.picker["index"] - 1) % len(options)
-                    elif key == curses.KEY_DOWN:
-                        self.picker["index"] = (self.picker["index"] + 1) % len(options)
-                    elif key in (curses.KEY_ENTER, 10, 13):
-                        self.pick(options[self.picker["index"]][1])
-                    elif key in (27, 3):
-                        self.picker = None
-                        if key == 27:
-                            while screen.getch() != -1:
-                                pass
-                elif key in (curses.KEY_ENTER, 10, 13):
-                    self.submit()
-                elif key in (curses.KEY_BACKSPACE, 8, 127):
-                    self.prompt = self.prompt[:-1]
-                    self.history_pos = None
-                elif key == curses.KEY_UP:
-                    self.recall(-1)
-                elif key == curses.KEY_DOWN:
-                    self.recall(1)
-                elif key == 21:  # C-u: clear the input line, else drop the newest queued prompt
-                    if self.prompt:
-                        self.prompt = ""
-                        self.history_pos = None
-                    else:
-                        self.drop_queued()
-                elif key == curses.KEY_PPAGE:
-                    self.scroll += max(1, screen.getmaxyx()[0] - 3)
-                elif key == curses.KEY_NPAGE:
-                    self.scroll = max(0, self.scroll - max(1, screen.getmaxyx()[0] - 3))
-                elif key == 3:  # C-c: stop the run, or quit when nothing is running
-                    if self.busy:
-                        self.interrupt()
-                    else:
-                        return
-                elif key == 4:  # C-d: quit when idle with nothing typed
-                    if not self.prompt and not self.busy and not self.queue:
-                        return
-                elif key == 27:  # swallow arrow and other escape sequences
-                    while screen.getch() != -1:
-                        pass
-                elif 32 <= key < 127:
-                    self.prompt += chr(key)
+                    self.handle_picker_key(screen, key)
+                elif self.queue_view is not None:
+                    self.handle_queue_key(screen, key)
+                elif not self.handle_main_key(screen, key):
+                    return
         finally:
-            for proc in (self.input_proc, self.output_proc):
-                if proc is not None:
-                    try:
-                        proc.send_signal(signal.SIGINT)
-                    except OSError:
-                        pass
-            for proc in (self.input_proc, self.output_proc):
-                if proc is not None:
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
+            proc = self.process
+            if proc is not None:
+                try:
+                    proc.send_signal(signal.SIGINT)
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
 
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
-        print("usage: agentd-tui\n\nType a prompt and press Enter. Prompts typed while "
-              "the agent is\nworking are queued; C-u drops the newest queued prompt or clears "
-              "the input\nline, and Up/Down recall earlier prompts. PgUp/PgDn scroll, "
-              "C-c interrupts a\nrun or quits, C-d quits when idle.\n\n"
-              "/provider opens a provider picker (or /provider ID selects one), and /model "
-              "opens a\nmodel picker for the current provider (or /model ID selects one; "
-              "/model auto\ninfers a model from /models).")
+        print("usage: agentd-tui\n\n"
+              "Type a prompt and press Enter. On startup, choose a new transcript or a run\n"
+              "known to the daemon to attach to. Prompts typed while the agent is working\n"
+              "are queued; Enter sends or queues, Up/Down recall earlier prompts, C-u clears\n"
+              "the input line or drops the newest queued prompt when it is empty, Tab shows\n"
+              "or hides tool output, and /queue edits, starts, deletes, or moves queued\n"
+              "prompts. PgUp/PgDn scroll, C-c interrupts a run or quits, C-d quits when\n"
+              "idle.\n\n"
+              "/provider opens a provider picker (or /provider ID selects one), /model opens a\n"
+              "model picker for the provider (or /model ID selects one; /model auto\n"
+              "infers a model from /models), and /effort chooses the reasoning effort.")
         return 0
     agentctl = os.environ.get("AGENTD_TUI_AGENTCTL", "agentctl")
-    app = App(agentctl, os.getcwd())
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("agentd-tui: a terminal is required", file=sys.stderr)
         return 1
+    app = App(agentctl, os.getcwd())
     try:
         curses.wrapper(app.loop)
     except KeyboardInterrupt:
