@@ -234,7 +234,9 @@ project without changing the project's default conversation."
 (defun agentd--lock-file (conversation path)
   "Temporarily lock the buffer visiting PATH for CONVERSATION.
 PATH is relative to the conversation root unless absolute.  The buffer's
-contents are never changed: it is made read-only and marked with an overlay."
+contents are never changed: it is made read-only and marked with an overlay.
+A buffer with unsaved user edits is left unlocked so the user can keep
+editing it."
   (let* ((root (agentd--conversation-root conversation))
          (file (expand-file-name path root))
          (buffer (find-buffer-visiting file)))
@@ -244,6 +246,9 @@ contents are never changed: it is made read-only and marked with an overlay."
        ((buffer-local-value 'agentd--locked buffer)
         (error "%s is already locked by another agentd conversation"
                (buffer-name buffer)))
+       ((buffer-modified-p buffer)
+        (message "agentd: %s has unsaved changes; leaving it unlocked"
+                 (buffer-name buffer)))
        (t
         (with-current-buffer buffer
           (let ((read-only buffer-read-only)

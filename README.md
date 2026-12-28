@@ -48,7 +48,7 @@ Transcript and queue buffers show the conversation status in the mode line: runn
 the current model, and the run id.
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
 `write` or `edit` tool call targets that file, and reverts clean external changes once the run
-finishes.
+finishes. A buffer with unsaved user edits is left unlocked so the user can keep editing it.
 
 ## Commands
 

@@ -1176,6 +1176,30 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
         (when (buffer-live-p buffer) (kill-buffer buffer))
         (when (file-exists-p file) (delete-file file))))))
 
+(ert-deftest agentd-lock-file-skips-buffers-with-unsaved-changes ()
+  (agentd-test--with-conversation
+    (let* ((file (expand-file-name "notes.txt" root))
+           (buffer (find-file-noselect file)))
+      (unwind-protect
+          (progn
+            (with-current-buffer buffer
+              (insert "unsaved draft\n"))
+            (agentd--record conversation
+                            (list (cons 'kind "tool_call")
+                                  (cons 'tool_name "write")
+                                  (cons 'arguments "{\"path\":\"notes.txt\"}")))
+            (with-current-buffer buffer
+              (should-not buffer-read-only)
+              (should-not agentd--locked)
+              (should (buffer-modified-p))
+              (should (equal "unsaved draft\n" (buffer-string))))
+            (should-not (agentd--find-lock conversation buffer))
+            (should (null (agentd--conversation-locks conversation))))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (set-buffer-modified-p nil))
+          (kill-buffer buffer))
+        (when (file-exists-p file) (delete-file file))))))
+
 (ert-deftest agentd-commands-declare-their-modes ()
   (should (equal '(agentd-queue-mode)
                  (command-modes #'agentd-kill-entry)))
