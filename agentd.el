@@ -38,6 +38,7 @@
 (require 'outline)
 (require 'project)
 (require 'seq)
+(require 'shr)
 (require 'subr-x)
 (require 'tabulated-list)
 
@@ -69,6 +70,23 @@ Like `rcirc-prompt', it is read-only and visually distinct from the log."
 When non-nil, the output of each tool call is hidden behind the tool call
 line; expand it with `outline-cycle'."
   :type 'boolean)
+
+(defcustom agentd-fill-column 80
+  "Column at which model output is filled in transcripts.
+Text is wrapped to this column so model prose does not run the full width
+of the buffer.  A value of nil uses the buffer's `fill-column'."
+  :type '(choice (integer :tag "Column")
+                 (const :tag "Use fill-column" nil)))
+
+(defcustom agentd-markdown-command 'auto
+  "Command used to render model Markdown before inserting it into a transcript.
+The value can be `auto', to prefer pandoc and fall back to cmark when
+available; a list of the program followed by its arguments, expecting
+Markdown on standard input and an HTML fragment on standard output; or nil
+to disable Markdown rendering and only fill the text."
+  :type '(choice (const :tag "Use pandoc or cmark when available" auto)
+                 (repeat :tag "Command and arguments" string)
+                 (const :tag "Disable Markdown rendering" nil)))
 
 
 ;;;; Directories
@@ -284,7 +302,7 @@ contents are never changed: it is made read-only and marked with an overlay."
   :group 'agentd)
 
 (defface agentd-assistant
-  '((t :inherit italic :extend t))
+  '((t :inherit variable-pitch :extend t))
   "Face for assistant text in agentd transcripts."
   :group 'agentd)
 
@@ -307,6 +325,158 @@ contents are never changed: it is made read-only and marked with an overlay."
   '((t :inherit font-lock-keyword-face :weight bold))
   "Face for the input prompt at the end of an agentd transcript."
   :group 'agentd)
+
+(defun agentd--markdown-command ()
+  "Return the command list to convert Markdown to HTML, or nil."
+  (let ((command agentd-markdown-command))
+    (cond
+     ((eq command 'auto)
+      (let ((pandoc (executable-find "pandoc"))
+            (cmark (executable-find "cmark")))
+        (cond
+         (pandoc (list pandoc "-f" "markdown" "-t" "html"))
+         (cmark (list cmark)))))
+     ((and (consp command) (stringp (car command)))
+      command))))
+
+(defun agentd--markdown-to-html (text command)
+  "Convert Markdown TEXT to HTML using COMMAND, or return nil."
+  (let ((output (generate-new-buffer " *agentd-markdown*")))
+    (unwind-protect
+        (condition-case nil
+            (with-temp-buffer
+              (insert text)
+              (let ((coding-system-for-write 'utf-8-unix)
+                    (coding-system-for-read 'utf-8-unix)
+                    (status (apply #'call-process-region
+                                   (point-min) (point-max)
+                                   (car command) nil (list output nil) nil
+                                   (cdr command))))
+                (and (eql status 0)
+                     (with-current-buffer output
+                       (and (> (point-max) (point-min))
+                            (buffer-string))))))
+          (error nil))
+      (when (buffer-live-p output)
+        (kill-buffer output)))))
+
+(defun agentd--render-html (html width)
+  "Render HTML at WIDTH columns with `shr' and return the propertized text."
+  (with-temp-buffer
+    (insert html)
+    (let ((dom (libxml-parse-html-region (point-min) (point-max))))
+      (erase-buffer)
+      (let ((shr-width width)
+            (shr-max-width nil)
+            (shr-inhibit-images t)
+            (shr-use-colors nil)
+            (shr-use-fonts (and (display-graphic-p) shr-use-fonts)))
+        (shr-insert-document dom))
+      (buffer-string))))
+
+(defun agentd--render-markdown (text width)
+  "Return TEXT rendered as Markdown at WIDTH columns, or nil if unavailable."
+  (when-let* ((command (agentd--markdown-command)))
+    (when (fboundp 'libxml-parse-html-region)
+      (when-let* ((html (agentd--markdown-to-html text command)))
+        (condition-case nil
+            (let ((rendered (agentd--render-html html width)))
+              (and (not (string-empty-p rendered)) rendered))
+          (error nil))))))
+
+(defun agentd--fill-buffer (width)
+  "Fill the current buffer's prose to WIDTH columns.
+Leave fenced and indented code, headings, list items, and blockquotes
+readable as Markdown without joining their lines into prose paragraphs."
+  (let ((fill-column width)
+        (adaptive-fill-mode t)
+        (inhibit-read-only t))
+    (goto-char (point-min))
+    (while (not (eobp))
+      (cond
+       ((looking-at "^[ \t]*$")
+        (forward-line 1))
+       ((looking-at "^[ \t]*\\(```\\|~~~\\)")
+        (let ((fence (match-string 1)))
+          (forward-line 1)
+          (while (and (not (eobp))
+                      (not (looking-at
+                            (concat "^[ \t]*" (regexp-quote fence)))))
+            (forward-line 1))
+          (unless (eobp)
+            (forward-line 1))))
+       ((looking-at "^[ \t]+\\S-")
+        (while (and (not (eobp)) (looking-at "^[ \t]+\\S-"))
+          (forward-line 1)))
+       ((looking-at "^#")
+        (forward-line 1))
+       ((looking-at "^[ \t]*>")
+        (let ((start (point))
+              (prefix (save-excursion
+                        (beginning-of-line)
+                        (when (looking-at "^[ \t]*\\(?:>[ \t]*\\)+")
+                          (match-string 0)))))
+          (forward-line 1)
+          (while (and (not (eobp)) (looking-at "^[ \t]*>"))
+            (forward-line 1))
+          (save-excursion
+            (let ((fill-prefix prefix))
+              (fill-region start (point))))))
+       ((looking-at "^[ \t]*\\(?:[-*+]\\|[0-9]+\\.\\)[ \t]+")
+        (let ((start (point)))
+          (forward-line 1)
+          (while (and (not (eobp))
+                      (not (looking-at "^[ \t]*$"))
+                      (not (looking-at
+                            "^[ \t]*\\(?:[-*+]\\|[0-9]+\\.\\)[ \t]+"))
+                      (not (looking-at "^#")))
+            (forward-line 1))
+          (save-excursion
+            (fill-region start (point)))))
+       (t
+        (let ((start (point)))
+          (forward-line 1)
+          (while (and (not (eobp))
+                      (not (looking-at "^[ \t]*$"))
+                      (not (looking-at
+                            "^[ \t]*\\(?:[-*+]\\|[0-9]+\\.\\)[ \t]+"))
+                      (not (looking-at "^[ \t]*>"))
+                      (not (looking-at "^#"))
+                      (not (looking-at "^[ \t]*\\(```\\|~~~\\)"))
+                      (not (looking-at "^[ \t]+\\S-")))
+            (forward-line 1))
+          (save-excursion
+            (fill-region start (point)))))))))
+
+(defun agentd--fill-text (text width)
+  "Fill TEXT to WIDTH columns and return the result."
+  (let ((buffer (generate-new-buffer " *agentd-fill*")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (insert text)
+          (agentd--fill-buffer width)
+          (buffer-string))
+      (kill-buffer buffer))))
+
+(defun agentd--add-face (string face)
+  "Return STRING with FACE added below any existing faces."
+  (if (string-empty-p string)
+      string
+    (with-temp-buffer
+      (insert string)
+      (add-face-text-property (point-min) (point-max) face t)
+      (buffer-string))))
+
+(defun agentd--render-assistant (text)
+  "Render assistant TEXT for insertion into a transcript.
+Wrap it to `agentd-fill-column' and render its Markdown through `shr'
+when `agentd-markdown-command' names a usable processor, falling back to
+filling the plain text.  The `agentd-assistant' face is applied below
+Markdown faces."
+  (let* ((width (or agentd-fill-column fill-column))
+         (rendered (or (agentd--render-markdown text width)
+                       (agentd--fill-text text width))))
+    (agentd--add-face rendered 'agentd-assistant)))
 
 (defun agentd--one-line (text)
   "Return TEXT with its line breaks replaced by spaces."
@@ -531,7 +701,7 @@ tool output is tab-indented and foldable."
        ("assistant"
         (let ((text (or (alist-get 'text record) "")))
           (unless (string-empty-p text)
-            (agentd--line conversation text 'agentd-assistant))))
+            (agentd--line conversation (agentd--render-assistant text)))))
        ("tool_call"
         (let* ((name (or (alist-get 'tool_name record) "tool"))
                (arguments-json (or (alist-get 'arguments record) ""))
@@ -956,7 +1126,9 @@ The log can be edited in place, and the prompt composed after the read-only
 Tool calls are highlighted and their tab-indented output can be folded with
 outline-minor-mode (\\[outline-cycle] on a tool call line).  Tool calls,
 bracketed notices, user prompts, and single-line status messages are
-outline headings; model prose and tool output are body.
+outline headings; model prose and tool output are body.  Model prose is
+filled to `agentd-fill-column' and rendered from Markdown through `shr'
+when `agentd-markdown-command' names a usable processor.
 
 The mode deliberately does not derive from `text-mode' so that prose modes
 installed in `text-mode-hook' (for example `auto-fill-mode',

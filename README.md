@@ -10,6 +10,8 @@ Emacs-aware; each prompt is one `agentctl do` process, and `agentctl` supplies p
 model lists, the run queue, and run attachment.
 
 It is a single file that requires only Emacs 28.1 or newer, `compat`, and `project`.
+If `pandoc` or `cmark` is on `exec-path`, model prose is converted from Markdown
+to HTML and rendered with `shr`; otherwise it is filled as plain text.
 
 ## Setup
 
@@ -31,6 +33,15 @@ repeating them.
 and daemon state are the user's usual XDG directories, so the daemon it starts is shared with
 the other clients for that directory. The client is local: it talks to daemons on the same
 machine and does not support Tramp directories.
+
+## Model output
+
+Assistant text is filled to `agentd-fill-column` (80 by default; nil uses the buffer's
+`fill-column`) so prose stays readable instead of spanning the whole buffer.
+`agentd-markdown-command` defaults to `auto`: `pandoc`, when present, converts Markdown to
+HTML, or `cmark` otherwise, and `shr` renders it with emphasis, headings, lists, links, and
+code faces on top of `agentd-assistant`. Set it to a command list to choose a processor, or to
+nil to only fill plain text. Graphical frames may show model prose in a variable-pitch font.
 
 ## Mode line and file locking
 
