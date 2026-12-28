@@ -15,7 +15,9 @@
   the single client executable, so prompt options and administration subcommands share one
   command and `agentctl help COMMAND` lists only the options that subcommand accepts. The
   separate `agentd-do` and `agentd-shell` executables, their manual pages, and their completion
-  files are removed.
+  files are removed. The example front ends invoke `agentctl do` and take a single
+  `AGENTD_<NAME>_AGENTCTL` executable setting in place of their old `-do` and administration
+  settings.
 
 - `agentd` now accepts `-p`/`--provider`, `-m`/`--model`, and `-e`/`--effort` when started by
   hand. The selection is that daemon's configuration for every run it serves, overriding its
