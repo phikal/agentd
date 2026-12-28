@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- `agentd-tui` opens a transcript like the Emacs client: on startup it offers a new transcript
+  or a run known to the daemon, replayed through `agentctl attach --json`, and a prompt
+  afterwards continues that session. Its transcript is plain text with semantic markers instead
+  of colours or backgrounds, `Tab` shows or hides tool output, `/effort` selects reasoning
+  effort, and `/queue` edits, starts, deletes, or reorders queued prompts.
+
 - Waiting runs can be changed before they start. `agentctl queue hold ID`,
   `agentctl queue release ID`, `agentctl queue move ID POSITION`, and
   `agentctl queue edit ID [PROMPT...]` hold a queued run so the worker skips it at the head of

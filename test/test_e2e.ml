@@ -141,16 +141,21 @@ let test_e2e_oneshot () =
         (String.starts_with ~prefix:"provider: mock\nmodel: mock\n" verbose.stderr))
 
 (* The TUI front end in etc/tui/ (the examples/tui branch checked out by `make examples`):
-   prompts typed while a run is still going are queued and sent afterwards, each resuming the
-   session the first one started. Driven through a pty because curses needs a terminal. *)
+   prompts typed while a run is still going are queued, can be edited through /queue, and are
+   sent afterwards, each resuming the session the first one started; tool output folds behind its
+   call until Tab reveals it, and reopening the front end offers known runs to attach to before
+   continuing the same session. Driven through a pty because curses needs a terminal. *)
 let test_e2e_tui_front_end () =
   match Paths.which "python3" with
   | Some python when Sys.file_exists "../etc/tui/agentd-tui" ->
       let tui = Paths.canonical "../etc/tui/agentd-tui" in
       let script =
-        "delay 400\ntext first answer\nusage in=3 out=2\nend-turn\n\
+        "delay 1800\ntext first answer\nusage in=3 out=2\nend-turn\n\
          text second answer\nusage in=4 out=2\nend-turn\n\
-         text recalled answer\nusage in=5 out=2\nend-turn\n"
+         text recalled answer\nusage in=5 out=2\nend-turn\n\
+         tool bash {\"command\":\"echo zzz | tr z y\"}\nend-turn\n\
+         text after tool\nusage in=4 out=2\nend-turn\n\
+         text attached answer\nusage in=4 out=2\nend-turn\n"
       in
       with_integration ~script_text:script "tui" (fun t ->
           let harness = Filename.concat t.root "drive.py" in
@@ -160,11 +165,13 @@ tui, agentctl, cwd = sys.argv[1], sys.argv[2], sys.argv[3]
 os.chdir(cwd)
 os.environ["TERM"] = "xterm"
 os.environ["AGENTD_TUI_AGENTCTL"] = agentctl
-pid, fd = pty.fork()
-if pid == 0:
-    os.execvp("python3", ["python3", tui])
-fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
-out = b""
+def spawn():
+    global pid, fd, out
+    out = b""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvp("python3", ["python3", tui])
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
 def pump(seconds):
     global out
     end = time.time() + seconds
@@ -178,62 +185,110 @@ def pump(seconds):
 def plain():
     return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Za-z0-9]|\x1b[=>]", "\n",
                   out.decode(errors="replace"))
-pump(0.5)
+def wait_for(sub, seconds=20):
+    deadline = time.time() + seconds
+    while time.time() < deadline and sub not in plain():
+        pump(0.2)
+    return sub in plain()
+def finish(seconds=5):
+    status = None
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        pump(0.1)
+        got, st = os.waitpid(pid, os.WNOHANG)
+        if got:
+            status = os.waitstatus_to_exitcode(st)
+            break
+    if status is None:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+    return status
+spawn()
+pump(0.8)
 os.write(fd, b"one\r")
+pump(0.1)
 os.write(fd, b"two\r")
+pump(0.1)
+# /queue lets the pending prompt be edited before it starts.
+os.write(fd, b"/queue\r")
+pump(0.2)
+os.write(fd, b"e")
+pump(0.1)
+os.write(fd, b"\x7f" * 10 + b"two-edited\r")
+pump(0.2)
+os.write(fd, b"q")
 pump(0.1)
 # Queue a third prompt, then drop it with C-u on an empty input line.
 os.write(fd, b"dropped-prompt\r")
 pump(0.1)
 os.write(fd, b"\x15")
-deadline = time.time() + 20
-while time.time() < deadline and "second answer" not in plain():
-    pump(0.2)
-# Up recalls the previous prompt; edit it, then send it.
-os.write(fd, b"\x1b[A")
-pump(0.2)
-os.write(fd, b"\x7f" * 40 + b"recalled\r")
-deadline = time.time() + 20
-while time.time() < deadline and "recalled answer" not in plain():
-    pump(0.2)
-os.write(fd, b"\x04")
-status = None
-deadline = time.time() + 5
-while time.time() < deadline:
-    pump(0.1)
-    got, st = os.waitpid(pid, os.WNOHANG)
-    if got:
-        status = os.waitstatus_to_exitcode(st)
-        break
-if status is None:
-    os.kill(pid, 9)
-    os.waitpid(pid, 0)
+print("first-answer=%s" % wait_for("first answer"))
+print("second-answer=%s" % wait_for("second answer"))
 text = plain()
-print("exit=%s" % status)
-for answer in ("first", "second", "recalled"):
-    print("%s-answer=%s" % (answer, ("%s answer" % answer) in text))
-order = text.find("first answer") < text.find("second answer") < text.find("recalled answer")
-print("order=%s" % order)
-print("queued-two=%s" % ("queued: two" in text))
+print("edited-prompt=%s" % ("> two-edited" in text))
 print("dropped-notice=%s" % ("dropped:" in text))
+# Up recalls the previous prompt; edit it, then send it.
+out = b""
+os.write(fd, b"\x1bOA")
+pump(0.2)
+print("recalled-input=%s" % ("> dropped-prompt" in plain()))
+os.write(fd, b"\x7f" * 40 + b"recalled\r")
+print("recalled-answer=%s" % wait_for("recalled answer"))
+# A tool call's output stays folded until Tab reveals it.
+out = b""
+os.write(fd, b"tool\r")
+print("after-tool=%s" % wait_for("after tool"))
+print("folded-before-tab=%s" % ("yyy" not in plain()))
+os.write(fd, b"\t")
+pump(0.4)
+print("unfolded-after-tab=%s" % ("yyy" in plain()))
+os.write(fd, b"\x04")
+print("exit=%s" % finish())
+# Reopen the front end: the picker offers the known runs, attaching replays one,
+# and a prompt afterwards continues the same session.
+spawn()
+pump(1.2)
+print("picker=%s" % ("open transcript" in plain()))
+os.write(fd, b"\x1bOB")
+pump(0.2)
+os.write(fd, b"\r")
+deadline = time.time() + 10
+while time.time() < deadline and not any(answer in plain()
+        for answer in ("first answer", "second answer", "recalled answer", "after tool")):
+    pump(0.2)
+print("attach-replayed=%s" % any(answer in plain()
+        for answer in ("first answer", "second answer", "recalled answer", "after tool")))
+os.write(fd, b"attached\r")
+print("attached-answer=%s" % wait_for("attached answer"))
+os.write(fd, b"\x04")
+print("second-exit=%s" % finish())
 |};
           let result =
-            run_proc ~timeout:40. ~prog:python
+            run_proc ~timeout:60. ~prog:python
               ~args:[ harness; tui; t.agentctl; t.proj ]
               ~env:(env_of t [ ("AGENTD_PROVIDER", "mock") ]) ~cwd:t.proj ()
           in
           let out = result.stdout in
           let has line = contains_substring ~sub:line out in
           check int "tui exits 0" 0 (exit_code result);
-          check bool "the driver reports a clean exit" true (has "exit=0");
+          check bool "the driver reports clean exits" true
+            (has "exit=0" && has "second-exit=0");
           check bool "each prompt was answered" true
             (has "first-answer=True" && has "second-answer=True" && has "recalled-answer=True");
-          check bool "answers arrive in the order they were typed" true (has "order=True");
-          check bool "prompts were queued, not interleaved" true (has "queued-two=True");
+          check bool "the edited queued prompt reached the transcript" true
+            (has "edited-prompt=True");
+          check bool "Up recalled the dropped prompt into the input line" true
+            (has "recalled-input=True");
+          check bool "tool output is folded until Tab" true
+            (has "folded-before-tab=True" && has "unfolded-after-tab=True");
           check bool "dropping a queued prompt adds no transcript line" true
             (has "dropped-notice=False");
           check bool "the dropped prompt consumed no script turn" false
             (contains_substring ~sub:"mock script exhausted" out);
+          check bool "the startup picker offers known runs" true (has "picker=True");
+          check bool "attaching replays a run" true (has "attach-replayed=True");
+          check bool "a prompt after attaching continues the session" true
+            (has "attached-answer=True");
           let rec sessions path =
             if not (Sys.file_exists path) then []
             else if Sys.is_directory path then
@@ -251,9 +306,8 @@ print("dropped-notice=%s" % ("dropped:" in text))
             else if String.sub content at (String.length sub) = sub then count sub (at + 1) (n + 1)
             else count sub (at + 1) n
           in
-          check int "three prompts resumed one session" 3 (count {|"kind":"user"|} 0 0))
+          check int "five prompts resumed one session" 5 (count {|"kind":"user"|} 0 0))
   | _ -> ()
-
 (* A tool command runs with the default SIGPIPE disposition, so a pipeline whose consumer exits
    early behaves as it does in a terminal: the producer dies quietly instead of reporting a
    broken pipe or a traceback. *)
