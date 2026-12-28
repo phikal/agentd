@@ -65,6 +65,8 @@ finishes.
 | `agentd-stop` | `k` | gracefully stop the daemon owning a directory, prompting with the current project's daemon as default |
 | `agentd-queue-edit` | `e` / `RET` in queue | edit the queued prompt at point |
 | `agentd-queue-start` | `s` in queue | start the queued prompt at point now |
+| `agentd-queue-add-dependency` | `a` in queue | make the entry at point wait for another entry |
+| `agentd-queue-remove-dependency` | `r` in queue | drop a dependency of the entry at point |
 | `agentd-kill-entry` | `k` in queue | delete the queue entry at point |
 | `agentd-queue-move-up` | `M-<up>` in queue | move the entry at point up |
 | `agentd-queue-move-down` | `M-<down>` in queue | move the entry at point down |
@@ -90,7 +92,14 @@ shown directly above the transcript buffer's input prompt as `queued:` notice li
 in the tabulated queue buffer; they start in that order as the current run finishes, each
 resuming the conversation's session so the whole transcript is one agentd session. Edits and
 reordering in the queue buffer update the pending list and the transcript's queue lines, and
-hidden entry ids keep rows stable while they move.
+entry ids keep rows stable while they move.
+
+The queue buffer's ID column names each entry. An entry can wait for other entries before it
+starts: `a` makes the entry at point wait for another entry, `r` removes one of its
+dependencies, and dependency cycles are refused. A queued prompt with dependencies shows
+`(after ID...)` in the transcript, and the first ready entry in queue order starts when the
+current run finishes, so a blocked entry does not hold up entries that come after it. Starting
+or deleting an entry drops the dependency edges touching it.
 
 ## Tests
 

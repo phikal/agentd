@@ -794,6 +794,166 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
     (should (equal '((2 . "second") (3 . "third") (1 . "first"))
                    (agentd--conversation-pending conversation)))))
 
+(ert-deftest agentd-enqueue-records-dependencies ()
+  (agentd-test--with-conversation
+    (should (= 1 (agentd--enqueue conversation "first")))
+    (should (= 2 (agentd--enqueue conversation "second")))
+    (should (= 3 (agentd--enqueue conversation "third" nil '(1 2))))
+    (should (equal '(1 2)
+                   (agentd--queue-entry-dependencies conversation 3)))
+    (should-error (agentd--enqueue conversation "fourth" nil 9)
+                  :type 'user-error)
+    (should (= 3 (agentd--conversation-next-queue-id conversation)))))
+
+(ert-deftest agentd-start-next-skips-blocked-entries ()
+  (agentd-test--with-conversation
+    (agentd--enqueue conversation "first")
+    (agentd--enqueue conversation "second")
+    (agentd--queue-add-dependency conversation 1 2)
+    (let (started)
+      (cl-letf (((symbol-function 'agentd--start-run)
+                 (lambda (_conversation prompt &optional _context)
+                   (setq started prompt))))
+        (agentd--start-next conversation))
+      (should (equal "second" started))
+      (should (equal '((1 . "first"))
+                     (agentd--conversation-pending conversation)))
+      ;; Starting the dependency satisfies the wait.
+      (should-not (agentd--queue-entry-dependencies conversation 1))
+      (let (started)
+        (cl-letf (((symbol-function 'agentd--start-run)
+                   (lambda (_conversation prompt &optional _context)
+                     (setq started prompt))))
+          (agentd--start-next conversation))
+        (should (equal "first" started))
+        (should (null (agentd--conversation-pending conversation)))))))
+
+(ert-deftest agentd-start-next-drops-blank-entries-with-dependencies ()
+  (agentd-test--with-conversation
+    (setf (agentd--conversation-pending conversation)
+          '((1 . "   ") (2 . "second")))
+    (agentd--queue-set-dependencies conversation 2 '(1))
+    (let (started)
+      (cl-letf (((symbol-function 'agentd--start-run)
+                 (lambda (_conversation prompt &optional _context)
+                   (setq started prompt))))
+        (agentd--start-next conversation))
+      (should (equal "second" started))
+      (should (null (agentd--conversation-pending conversation)))
+      (should (null (agentd--conversation-pending-dependencies
+                     conversation))))))
+
+(ert-deftest agentd-start-next-keeps-queued-context-with-dependencies ()
+  (agentd-test--with-conversation
+    (agentd--enqueue conversation "first")
+    (agentd--enqueue conversation "second" "context body" 1)
+    (let (started)
+      (cl-letf (((symbol-function 'agentd--start-run)
+                 (lambda (_conversation prompt &optional context)
+                   (setq started (list prompt context)))))
+        (agentd--start-next conversation))
+      (should (equal '("first" nil) started))
+      (should (equal '((2 . "second"))
+                     (agentd--conversation-pending conversation)))
+      (should (equal "context body"
+                     (agentd--queue-entry-context conversation 2))))))
+
+(ert-deftest agentd-queue-add-dependency-rejects-cycles-and-unknown-ids ()
+  (agentd-test--with-conversation
+    (agentd--enqueue conversation "first")
+    (agentd--enqueue conversation "second")
+    (should (equal '(2) (agentd--queue-add-dependency conversation 1 2)))
+    (should-error (agentd--queue-add-dependency conversation 2 1)
+                  :type 'user-error)
+    (should-error (agentd--queue-add-dependency conversation 1 1)
+                  :type 'user-error)
+    (should-error (agentd--queue-add-dependency conversation 1 9)
+                  :type 'user-error)
+    (should (equal '(2) (agentd--queue-entry-dependencies conversation 1)))
+    (should (equal nil
+                   (agentd--queue-remove-dependency conversation 1 2)))
+    (should-error (agentd--queue-remove-dependency conversation 1 2)
+                  :type 'user-error)))
+
+(ert-deftest agentd-queue-shows-entry-ids-and-dependencies ()
+  (agentd-test--with-conversation
+    (agentd--enqueue conversation "first")
+    (agentd--enqueue conversation "second" nil 1)
+    (with-current-buffer transcript
+      (should (equal "  queued: first\n  queued: second (after 1)\n> "
+                     (buffer-string))))
+    (with-current-buffer queue
+      (should (equal '("ID" "After" "Prompt")
+                     (mapcar #'car tabulated-list-format)))
+      (should (string-match-p "^1 +first$" (buffer-string)))
+      (should (string-match-p "^2 +1 +second$" (buffer-string))))))
+
+(ert-deftest agentd-queue-commands-add-and-remove-dependency ()
+  (agentd-test--with-conversation
+    (agentd--enqueue conversation "first")
+    (agentd--enqueue conversation "second")
+    (with-current-buffer queue
+      (should (eq (key-binding (kbd "a")) #'agentd-queue-add-dependency))
+      (should (eq (key-binding (kbd "r")) #'agentd-queue-remove-dependency))
+      (agentd-test--goto-queue-entry "second")
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt collection &rest _arguments)
+                   (caar collection))))
+        (call-interactively #'agentd-queue-add-dependency)))
+    (should (equal '(1) (agentd--queue-entry-dependencies conversation 2)))
+    (with-current-buffer transcript
+      (should (equal "  queued: first\n  queued: second (after 1)\n> "
+                     (buffer-string))))
+    (with-current-buffer queue
+      (agentd-test--goto-queue-entry "second")
+      (call-interactively #'agentd-queue-remove-dependency))
+    (should-not (agentd--queue-entry-dependencies conversation 2))))
+
+(ert-deftest agentd-queue-kill-drops-dependency-references ()
+  (agentd-test--with-conversation
+    (agentd--enqueue conversation "first")
+    (agentd--enqueue conversation "second")
+    (agentd--queue-add-dependency conversation 2 1)
+    (with-current-buffer queue
+      (agentd-test--goto-queue-entry "first")
+      (call-interactively #'agentd-kill-entry))
+    (should (equal '((2 . "second"))
+                   (agentd--conversation-pending conversation)))
+    (should-not (agentd--queue-entry-dependencies conversation 2))
+    (should-not (agentd--conversation-pending-dependencies conversation))))
+
+(ert-deftest agentd-queue-start-clears-dependencies ()
+  (agentd-test--with-conversation
+    (agentd--enqueue conversation "first")
+    (agentd--enqueue conversation "second")
+    (agentd--queue-add-dependency conversation 2 1)
+    (let (started)
+      (cl-letf (((symbol-function 'agentd--start-run)
+                 (lambda (_conversation prompt &optional _context)
+                   (setq started prompt))))
+        (with-current-buffer queue
+          (agentd-test--goto-queue-entry "first")
+          (call-interactively #'agentd-queue-start)))
+      (should (equal "first" started))
+      (should (equal '((2 . "second"))
+                     (agentd--conversation-pending conversation)))
+      (should-not (agentd--queue-entry-dependencies conversation 2)))))
+
+(ert-deftest agentd-submit-or-edit-idle-waits-for-dependency ()
+  (agentd-test--with-conversation
+    (let ((agentd--history nil)
+          started)
+      (agentd--enqueue conversation "first")
+      (cl-letf (((symbol-function 'agentd--start-run)
+                 (lambda (_conversation prompt &optional _context)
+                   (setq started prompt))))
+        (should (= 2 (agentd--submit-or-edit conversation "second" nil 1)))
+        (should (equal "first" started))
+        (should (equal '((2 . "second"))
+                       (agentd--conversation-pending conversation)))
+        (should-error (agentd--submit-or-edit conversation "third" nil 9)
+                      :type 'user-error)))))
+
 (ert-deftest agentd-submit-or-edit-queues-while-running ()
   (agentd-test--with-conversation
     (let ((agentd--history nil)
