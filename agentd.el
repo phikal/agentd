@@ -559,6 +559,14 @@ its tool call line; disabling reveals all tool output.  Toggle with
       (outline-flag-region (point-min) (point-max) t)
     (outline-flag-region (point-min) (point-max) nil)))
 
+(define-minor-mode agentd-quiet-mode
+  "Hide tool calls in transcript buffers."
+  :init-value nil
+  :lighter " Quiet"
+  (if agentd-tool-output-mode
+      (push 'agentd-tool buffer-invisibility-spec)
+    (cl-callf2 delq 'agentd-tool buffer-invisibility-spec)))
+
 (defun agentd--record (conversation record)
   "Render one agentd JSON RECORD in CONVERSATION.
 The transcript mirrors agentctl shell: assistant text is highlighted, user
@@ -654,7 +662,8 @@ tool output is tab-indented and foldable."
         (let* ((name (or (alist-get 'tool_name record) "tool"))
                (arguments-json (or (alist-get 'arguments record) ""))
                (arguments (agentd--tool-arguments arguments-json))
-               (detail (agentd--tool-detail name arguments arguments-json)))
+               (detail (agentd--tool-detail name arguments arguments-json))
+               (start (point)))
           (agentd--line conversation (format "[%s] %s" name detail)
                          'agentd-tool-call)
           (when (and agentd-lock-file-buffers
@@ -662,7 +671,8 @@ tool output is tab-indented and foldable."
                      arguments)
             (let ((path (gethash "path" arguments)))
               (when (and (stringp path) (not (string-empty-p path)))
-                (agentd--lock-file conversation path))))))
+                (agentd--lock-file conversation path))))
+          (put-text-property start (point) 'invisible 'agentd-tool)))
        ("tool_result"
         (let ((output (or (alist-get 'output record) "")))
           (unless (string-empty-p output)
@@ -673,7 +683,9 @@ tool output is tab-indented and foldable."
                 (with-current-buffer (agentd--conversation-buffer conversation)
                   (let ((inhibit-read-only t))
                     (put-text-property (car bounds) (cadr bounds)
-                                       'agentd-foldable t))
+                                       'agentd-foldable t)
+                    (put-text-property (car bounds) (cadr bounds)
+                                       'invisible 'agentd-tool))
                   (when agentd-tool-output-mode
                     (agentd--fold-tool-output conversation))))))))
        (_ nil)))))
