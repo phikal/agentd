@@ -46,7 +46,7 @@ nil to only fill plain text. Graphical frames may show model prose in a variable
 ## Mode line and file locking
 
 Transcript and queue buffers show the conversation status in the mode line: running or idle,
-the current model, the number of queued prompts, and the run id.
+the current model, and the run id.
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
 `write` or `edit` tool call targets that file, and reverts clean external changes once the run
 finishes.
@@ -87,10 +87,11 @@ any `special-mode` buffer.
 ## Queueing
 
 While a run is in flight, submitted prompts are appended to the conversation's pending list and
-shown in the queue buffer; they start in that order as the current run finishes, each resuming
-the conversation's session so the whole transcript is one agentd session. Edits and reordering
-in the queue buffer update the pending list, and hidden entry ids keep rows stable while they
-move.
+shown directly above the transcript buffer's input prompt as `queued:` notice lines, as well as
+in the tabulated queue buffer; they start in that order as the current run finishes, each
+resuming the conversation's session so the whole transcript is one agentd session. Edits and
+reordering in the queue buffer update the pending list and the transcript's queue lines, and
+hidden entry ids keep rows stable while they move.
 
 ## Tests
 

@@ -131,8 +131,9 @@ transcript buffer and QUEUE-BUFFER the tabulated prompt queue.  SESSION,
 PROVIDER, MODEL, and EFFORT hold the session values from the last agentd
 record; SELECTED-PROVIDER, -MODEL, and -EFFORT hold explicit choices for the
 next prompt.  PROCESS is the running client process, RUN-ID the last run
-id, PENDING an ordered list of (ID . PROMPT) queue entries, PENDING-CONTEXTS
-an alist of (ID . CONTEXT) for queued prompts that carry context,
+id, PENDING an ordered list of (ID . PROMPT) queue entries shown above the
+transcript prompt and in the queue buffer, PENDING-CONTEXTS an alist of
+(ID . CONTEXT) for queued prompts that carry context,
 NEXT-QUEUE-ID the next hidden queue id, STDERR accumulated diagnostics,
 LOCAL-PROMPT the user message already rendered for the current run while
 the daemon's matching user record is pending, and LOCKS the file buffers
@@ -167,10 +168,15 @@ listed here once so commands treat them alike.")
 Set in agentd transcript and queue buffers so commands work even when the
 buffer's `default-directory' is not the conversation root.")
 
+(defvar-local agentd--log-end-marker nil
+  "Marker at the end of the log in a transcript buffer.
+Log output is inserted here, before the pending queue block that is shown
+above the input prompt.")
+
 (defvar-local agentd--prompt-start-marker nil
   "Marker at the start of the read-only input prompt in a transcript buffer.
-Log output is inserted before this marker, keeping the prompt and any text
-being composed at the end of the buffer.")
+The pending queue block, when nonempty, lies between `agentd--log-end-marker'
+and this marker.")
 
 (defvar-local agentd--prompt-marker nil
   "Marker at the start of the editable input in a transcript buffer.
@@ -217,14 +223,12 @@ project without changing the project's default conversation."
   "Return the mode-line status string for CONVERSATION."
   (if (not conversation)
       ""
-    (let ((pending (length (agentd--conversation-pending conversation)))
-          (run-id (agentd--conversation-run-id conversation))
+    (let ((run-id (agentd--conversation-run-id conversation))
           (model (agentd--conversation-model conversation)))
       (concat (if (process-live-p (agentd--conversation-process conversation))
                   ":running"
                 ":idle")
               (if model (concat " " model) "")
-              (if (> pending 0) (format " queued:%d" pending) "")
               (if run-id
                   (format " run:%s"
                           (substring run-id 0 (min 8 (length run-id))))
@@ -494,11 +498,11 @@ A single trailing newline in OUTPUT is not turned into an empty row."
 (defun agentd--insert (conversation text &optional face)
   "Append TEXT to CONVERSATION's transcript with FACE and return its bounds.
 Return (START END) when TEXT was inserted, otherwise nil.  When FACE is
-non-nil it is applied to all of TEXT.  TEXT is inserted before the
-transcript's input prompt, so a prompt being composed stays at the end of
-the buffer; a window showing the transcript follows the new output only
-when its point was already at the end, so reading earlier output is not
-disturbed."
+non-nil it is applied to all of TEXT.  TEXT is inserted at the end of the
+log, before the pending queue block and the transcript's input prompt, so a
+prompt being composed stays at the end of the buffer; a window showing the
+transcript follows the new output only when its point was already at the
+end, so reading earlier output is not disturbed."
   (let ((buffer (agentd--conversation-buffer conversation))
         bounds)
     (when (and (buffer-live-p buffer) (not (string-empty-p text)))
@@ -507,24 +511,24 @@ disturbed."
                (window (get-buffer-window buffer))
                (follow (and window (= (window-point window) (point-max)))))
           (save-excursion
-            (let ((start-marker agentd--prompt-start-marker)
-                  (end-marker agentd--prompt-marker))
-              (goto-char (or start-marker (point-max)))
-              ;; Advance both prompt markers past the inserted log so the
-              ;; prompt and anything being composed stay at the end.
-              (when (markerp start-marker)
-                (set-marker-insertion-type start-marker t))
-              (when (markerp end-marker)
-                (set-marker-insertion-type end-marker t))
+            (let ((insert-marker (or agentd--log-end-marker
+                                     agentd--prompt-start-marker))
+                  (prompt-start agentd--prompt-start-marker)
+                  (prompt-end agentd--prompt-marker))
+              (goto-char (or insert-marker (point-max)))
+              ;; Advance the markers past the inserted log so the log stays
+              ;; before the queue block, the prompt, and the composed text.
+              (dolist (marker (list insert-marker prompt-start prompt-end))
+                (when (markerp marker)
+                  (set-marker-insertion-type marker t)))
               (let ((start (point)))
                 (insert text)
                 (when face
                   (put-text-property start (point) 'face face))
                 (setq bounds (list start (point))))
-              (when (markerp start-marker)
-                (set-marker-insertion-type start-marker nil))
-              (when (markerp end-marker)
-                (set-marker-insertion-type end-marker nil))))
+              (dolist (marker (list insert-marker prompt-start prompt-end))
+                (when (markerp marker)
+                  (set-marker-insertion-type marker nil)))))
           (when (and window follow)
             (set-window-point window (point-max)))))
       bounds)))
@@ -594,15 +598,16 @@ visible."
 (defun agentd--fold-tool-output (conversation)
   "Fold the tool output just appended to CONVERSATION's transcript.
 The output is the body of the preceding tool call heading; hide it so tool
-results arrive collapsed.  Only the log is folded, never the input prompt
-after `agentd--prompt-start-marker'.  The fold keeps the body's trailing
-newline visible so later log lines insert on a line of their own instead of
-running together with the heading."
+results arrive collapsed.  Only the log is folded, never the pending queue
+block or the input prompt after `agentd--log-end-marker'.  The fold keeps
+the body's trailing newline visible so later log lines insert on a line of
+their own instead of running together with the heading."
   (let ((buffer (agentd--conversation-buffer conversation)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (save-excursion
-          (let ((end (or (marker-position agentd--prompt-start-marker)
+          (let ((end (or (marker-position agentd--log-end-marker)
+                         (marker-position agentd--prompt-start-marker)
                          (point-max))))
             ;; Start from the log's last character, not the prompt, since the
             ;; prompt line is itself an outline heading.
@@ -950,8 +955,41 @@ When CONTEXT is non-nil, pass it to the model as prompt context."
             (list (car entry) (vector (cdr entry))))
           (agentd--conversation-pending agentd--buffer-conversation)))
 
+(defun agentd--queue-block-text (conversation)
+  "Return the transcript text showing CONVERSATION's pending queue.
+Each pending prompt is one notice line directly above the input prompt,
+with its internal line breaks folded to spaces like the TUI front end."
+  (mapconcat (lambda (entry)
+               (concat "  queued: " (agentd--one-line (cdr entry)) "\n"))
+             (agentd--conversation-pending conversation)
+             ""))
+
+(defun agentd--refresh-queue-block (conversation)
+  "Draw CONVERSATION's pending queue between its log and input prompt."
+  (let ((buffer (agentd--conversation-buffer conversation)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (when (and (markerp agentd--log-end-marker)
+                   (eq (marker-buffer agentd--log-end-marker) buffer)
+                   (markerp agentd--prompt-start-marker)
+                   (eq (marker-buffer agentd--prompt-start-marker) buffer))
+          (let ((inhibit-read-only t)
+                (buffer-undo-list t))
+            (save-excursion
+              (goto-char agentd--log-end-marker)
+              (delete-region agentd--log-end-marker
+                             agentd--prompt-start-marker)
+              (goto-char agentd--log-end-marker)
+              ;; The queue block sits before the prompt, so the prompt marker
+              ;; advances past the inserted text while the log end stays put.
+              (set-marker-insertion-type agentd--prompt-start-marker t)
+              (insert (propertize (agentd--queue-block-text conversation)
+                                  'face 'agentd-notice))
+              (set-marker-insertion-type agentd--prompt-start-marker nil))))))))
+
 (defun agentd--queue-refresh (conversation)
-  "Reprint CONVERSATION's queue buffer from its pending list."
+  "Redraw CONVERSATION's pending queue in its transcript and queue buffers."
+  (agentd--refresh-queue-block conversation)
   (let ((buffer (agentd--conversation-queue-buffer conversation)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
@@ -1182,6 +1220,8 @@ face."
   "Editable transcript of an agentd conversation.
 The log can be edited in place, and the prompt composed after the read-only
 `agentd-prompt' indicator is submitted with \\[agentd-transcript-send].
+Pending prompts are shown as `queued:' notice lines directly above the
+prompt.
 Tool calls are highlighted and their tab-indented output can be folded with
 outline-minor-mode (\\[outline-cycle] on a tool call line), or all tool
 output can be shown or hidden together with `agentd-tool-output-mode'
@@ -1202,6 +1242,8 @@ faces applied to transcript lines.
     (setq-local agentd--prompt-start-marker (point-max-marker))
     (setq-local agentd--prompt-marker (point-max-marker))
     (agentd--update-prompt)
+    (setq-local agentd--log-end-marker
+                (copy-marker (marker-position agentd--prompt-start-marker)))
     (goto-char (point-max)))
   (setq-local outline-regexp agentd--outline-regexp)
   (setq-local outline-level (lambda () 1))
@@ -1249,18 +1291,22 @@ With point in the log, move to the prompt.  With point after
         (agentd--make-transcript-buffer conversation)
         (agentd--conversation-queue-buffer conversation)
         (agentd--make-queue-buffer conversation))
+  (agentd--queue-refresh conversation)
   conversation)
 
 (defun agentd--ensure-transcript-buffer (conversation)
   "Return CONVERSATION's live transcript buffer, creating it if needed."
   (unless (buffer-live-p (agentd--conversation-buffer conversation))
-    (agentd--make-transcript-buffer conversation))
+    (setf (agentd--conversation-buffer conversation)
+          (agentd--make-transcript-buffer conversation))
+    (agentd--queue-refresh conversation))
   (agentd--conversation-buffer conversation))
 
 (defun agentd--ensure-queue-buffer (conversation)
   "Return CONVERSATION's live queue buffer, creating it if needed."
   (unless (buffer-live-p (agentd--conversation-queue-buffer conversation))
-    (agentd--make-queue-buffer conversation))
+    (setf (agentd--conversation-queue-buffer conversation)
+          (agentd--make-queue-buffer conversation)))
   (agentd--conversation-queue-buffer conversation))
 
 (defun agentd--ensure-conversation (root &optional create)
@@ -1702,7 +1748,9 @@ With a prefix argument, prompt for a project."
   (interactive (list (agentd--default-root nil current-prefix-arg)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
          (conversation (agentd--conversation-for-command root)))
-    (display-buffer (agentd--ensure-queue-buffer conversation))
+    (agentd--ensure-queue-buffer conversation)
+    (agentd--queue-refresh conversation)
+    (display-buffer (agentd--conversation-queue-buffer conversation))
     conversation))
 
 (defun agentd-interrupt ()

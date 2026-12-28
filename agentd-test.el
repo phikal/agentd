@@ -675,6 +675,79 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
         (setf (agentd--conversation-process conversation) nil)
         (delete-process process)))))
 
+(ert-deftest agentd-transcript-shows-pending-queue ()
+  (agentd-test--with-conversation
+    (let ((agentd--history nil)
+          (process (make-pipe-process :name "agentd-test-busy" :noquery t)))
+      (unwind-protect
+          (progn
+            (setf (agentd--conversation-process conversation) process)
+            (agentd--submit-or-edit conversation "first prompt")
+            (agentd--submit-or-edit conversation "second\nprompt")
+            (with-current-buffer transcript
+              (should (equal "  queued: first prompt\n  queued: second prompt\n> "
+                             (buffer-string)))
+              (should (eq 'agentd-notice
+                          (get-text-property (point-min) 'face))))
+            ;; New log output is inserted above the pending queue block.
+            (agentd--record conversation
+                            '((kind . "assistant") (text . "log line")))
+            (with-current-buffer transcript
+              (should (equal (concat "log line\n"
+                                     "  queued: first prompt\n"
+                                     "  queued: second prompt\n"
+                                     "> ")
+                             (buffer-string))))
+            ;; Starting an entry removes it from the transcript queue.
+            (delete-process process)
+            (setf (agentd--conversation-process conversation) nil)
+            (cl-letf (((symbol-function 'agentd--start-run)
+                       (lambda (_conversation _prompt &optional _context)
+                         nil)))
+              (agentd--start-next conversation))
+            (with-current-buffer transcript
+              (should (equal "log line\n  queued: second prompt\n> "
+                             (buffer-string)))))
+        (when (process-live-p process) (delete-process process))))))
+
+(ert-deftest agentd-mode-line-omits-the-queue-count ()
+  (agentd-test--with-conversation
+    (setf (agentd--conversation-pending conversation) '((1 . "queued prompt")))
+    (let ((status (agentd--conversation-status conversation)))
+      (should (string-match-p ":idle" status))
+      (should-not (string-match-p "queued" status)))))
+
+(ert-deftest agentd-queue-recreates-a-killed-queue-buffer ()
+  (agentd-test--with-conversation
+    (agentd--enqueue conversation "queued prompt")
+    (let ((displayed nil))
+      (kill-buffer queue)
+      (cl-letf (((symbol-function 'display-buffer)
+                 (lambda (buffer &rest _) (setq displayed buffer))))
+        (let ((agentd--buffer-conversation conversation))
+          (agentd-queue root)))
+      (unwind-protect
+          (progn
+            (should (buffer-live-p displayed))
+            (should (eq displayed
+                        (agentd--conversation-queue-buffer conversation)))
+            (with-current-buffer displayed
+              (should (string-match-p "queued prompt" (buffer-string)))))
+        (when (buffer-live-p displayed) (kill-buffer displayed))))))
+
+(ert-deftest agentd-ensure-transcript-buffer-recreates-a-killed-transcript ()
+  (agentd-test--with-conversation
+    (agentd--enqueue conversation "queued prompt")
+    (kill-buffer transcript)
+    (let ((buffer (agentd--ensure-transcript-buffer conversation)))
+      (unwind-protect
+          (progn
+            (should (buffer-live-p buffer))
+            (should (eq buffer (agentd--conversation-buffer conversation)))
+            (with-current-buffer buffer
+              (should (equal "  queued: queued prompt\n> " (buffer-string)))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
 (ert-deftest agentd-queue-q-keeps-special-mode-quit ()
   (agentd-test--with-conversation
     (with-current-buffer queue
