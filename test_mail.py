@@ -3,11 +3,11 @@
 """End-to-end test for agentd-mail.
 
 Runs the poller against a fake IMAP server and a fake SMTP server, with the
-real `agentd-do` binary and the scripted mock provider, and checks that replies
+real `agentctl do --json` client and the scripted mock provider, and checks that replies
 are threaded and that one agentd session is reused per mail thread.
 
 Usage: python3 test_mail.py   (after building agentd with `make`, or with
-agentd-do and agentctl on PATH)
+agentctl on PATH)
 """
 
 import email
@@ -41,7 +41,6 @@ def find_binary(name):
     return shutil.which(name.replace("_", "-")) or name
 
 
-AGENTD_DO = find_binary("agentd_do")
 AGENTCTL = find_binary("agentctl")
 
 
@@ -208,7 +207,7 @@ def check(condition, message):
 
 
 def main():
-    for binary in (AGENTD_DO, AGENTCTL):
+    for binary in (AGENTCTL,):
         if not os.path.exists(binary) and not shutil.which(binary):
             sys.exit(f"missing {binary}; run `make` in agentd first")
 
@@ -251,7 +250,7 @@ def main():
         "AGENTD_MAIL_SMTP_AUTH": "none",
         "AGENTD_MAIL_ALLOW": "bob@example.com",
         "AGENTD_MAIL_DIR": work,
-        "AGENTD_MAIL_AGENTD_DO": AGENTD_DO,
+        "AGENTD_MAIL_AGENTCTL": AGENTCTL,
         "AGENTD_MAIL_PROVIDER": "mock",
         "AGENTD_MAIL_STATE_FILE": os.path.join(state, "threads.json"),
     }

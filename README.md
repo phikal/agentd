@@ -11,17 +11,17 @@ reply continues the same conversation. A dry run against a fake mail server illu
 flowchart LR
   client["mail client"] -->|SMTP| mailbox
   mailbox -->|IMAP| mail["agentd-mail"]
-  mail -->|"agentd-do --json"| agentd
+  mail -->|"agentctl do --json"| agentd
   agentd --> provider
   mail -->|SMTP| reply["threaded reply<br>Re: subject, In-Reply-To, References"]
 ```
 
 The script is Python 3 with the standard library only (`imaplib`, `smtplib`, `email`); agentd
 itself and its dependencies are unchanged. Nothing in the core is email-aware: this is the
-`agentd-do --json` + `--resume` extension point described in
+`agentctl do --json` + `--resume` extension point described in
 [docs/philosophy.md](https://github.com/phikal/agentd/blob/master/docs/philosophy.md) and
 documented in
-[docs/man/agentd-do.1](https://github.com/phikal/agentd/blob/master/docs/man/agentd-do.1).
+[docs/man/agentctl.1](https://github.com/phikal/agentd/blob/master/docs/man/agentctl.1).
 
 ## Setup
 
@@ -103,8 +103,8 @@ All settings are environment variables with the `AGENTD_MAIL_` prefix; see
 | `AGENTD_MAIL_ALLOW` | `*` | Comma-separated sender patterns (`bob@example.com`, `*@example.com`). |
 | `AGENTD_MAIL_POLL_SECONDS` | `30` | Delay between polls. |
 | `AGENTD_MAIL_MAX_ATTEMPTS` | `3` | Tries per message before giving up. |
-| `AGENTD_MAIL_AGENTD_DO` | `agentd-do` | Prompt client binary to run. |
-| `AGENTD_MAIL_PROVIDER`, `AGENTD_MAIL_MODEL`, `AGENTD_MAIL_PRESET` | - | Passed to `agentd-do` for every run. |
+| `AGENTD_MAIL_AGENTCTL` | `agentctl` | Client binary to run (`agentctl do`). |
+| `AGENTD_MAIL_PROVIDER`, `AGENTD_MAIL_MODEL`, `AGENTD_MAIL_PRESET` | - | Passed to `agentctl do` for every run. |
 | `AGENTD_MAIL_STATE_FILE` | `$XDG_STATE_HOME/agentd/mail/threads.json` | Thread, session, and seen-id state. |
 
 Flags: `--once` checks the mailbox once and exits (for cron or a systemd timer), `--dry-run`
@@ -122,7 +122,7 @@ prints replies instead of sending them, and `--verbose` logs each step to stderr
 3. The prompt is the incoming `From`, `Subject`, and `Date` headers plus the decoded text body
    (the first `text/plain` part, or `text/html` with tags stripped), followed by one line saying
    the final answer is mailed back verbatim.
-4. `agentd-do --json [--resume=SESSION]` runs in `AGENTD_MAIL_DIR` with the prompt on stdin.
+4. `agentctl do --json [--resume=SESSION]` runs in `AGENTD_MAIL_DIR` with the prompt on stdin.
    The poller reads the JSONL stream: the `session` record (or the closing `result` record's
    `session_id`) gives the resume handle, and `result.text` is the answer. Provider errors or a
    nonzero exit leave the message unseen for another attempt, up to `AGENTD_MAIL_MAX_ATTEMPTS`.
@@ -158,7 +158,7 @@ Treat the mailbox as a remote control for the directory in `AGENTD_MAIL_DIR`:
 - Replies are plain text; attachments, HTML formatting, and inline images are ignored.
 - Deliveries are at-least-once: if the process dies after the agent answered but before the
   reply was sent, the message is retried and the thread advances one more turn.
-- Compaction, sessions, and background tasks work as usual through `agentd-do`; run
+- Compaction, sessions, and background tasks work as usual through `agentctl do`; run
   `agentctl sessions` in `AGENTD_MAIL_DIR` to inspect the sessions the poller created.
 - Polling (`AGENTD_MAIL_POLL_SECONDS`) is used instead of IMAP IDLE so the script stays small
   and works with every server.
@@ -166,12 +166,12 @@ Treat the mailbox as a remote control for the directory in `AGENTD_MAIL_DIR`:
 ## Testing
 
 `test_mail.py` runs the poller end to end against a fake IMAP and SMTP server with the real
-`agentd-do` and the scripted mock provider, checking threading headers, session reuse, the
+`agentctl do` and the scripted mock provider, checking threading headers, session reuse, the
 sender/automation filters, and `--dry-run`:
 
 ```sh
 python3 test_mail.py
 ```
 
-The test finds the `agentd-do` and `agentctl` binaries in a build tree above this checkout
+The test finds the `agentctl` binary in a build tree above this checkout
 (for example `etc/mail/` inside a checkout of `master` after `make examples`), or on `PATH`.
