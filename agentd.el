@@ -1493,7 +1493,11 @@ directory it contains.  Preserve the newest-first order of
 The choices are a new transcript, a close-by transcript buffer, or a run
 known to the daemon for ROOT.  Return a list (KIND DATA)."
   (let* ((root (agentd--canonical root))
-         (transcripts (agentd--close-transcripts root))
+         (transcripts
+          (cl-remove-if-not
+           (lambda (conversation)
+             (buffer-live-p (agentd--conversation-buffer conversation)))
+           (agentd--close-transcripts root)))
          (runs (agentd--runs root))
          (entries
           (append
