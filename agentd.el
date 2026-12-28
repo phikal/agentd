@@ -311,6 +311,81 @@ contents are never changed: it is made read-only and marked with an overlay."
   "Face for the input prompt at the end of an agentd transcript."
   :group 'agentd)
 
+(defun agentd--fill-buffer (width)
+  "Fill the current buffer's prose to WIDTH columns.
+Leave fenced and indented code, headings, list items, and blockquotes
+readable as Markdown without joining their lines into prose paragraphs."
+  (let ((fill-column width)
+        (adaptive-fill-mode t)
+        (inhibit-read-only t))
+    (goto-char (point-min))
+    (while (not (eobp))
+      (cond
+       ((looking-at "^[ \t]*$")
+        (forward-line 1))
+       ((looking-at "^[ \t]*\\(```\\|~~~\\)")
+        (let ((fence (match-string 1)))
+          (forward-line 1)
+          (while (and (not (eobp))
+                      (not (looking-at
+                            (concat "^[ \t]*" (regexp-quote fence)))))
+            (forward-line 1))
+          (unless (eobp)
+            (forward-line 1))))
+       ((looking-at "^[ \t]+\\S-")
+        (while (and (not (eobp)) (looking-at "^[ \t]+\\S-"))
+          (forward-line 1)))
+       ((looking-at "^#")
+        (forward-line 1))
+       ((looking-at "^[ \t]*>")
+        (let ((start (point))
+              (prefix (save-excursion
+                        (beginning-of-line)
+                        (when (looking-at "^[ \t]*\\(?:>[ \t]*\\)+")
+                          (match-string 0)))))
+          (forward-line 1)
+          (while (and (not (eobp)) (looking-at "^[ \t]*>"))
+            (forward-line 1))
+          (save-excursion
+            (let ((fill-prefix prefix))
+              (fill-region start (point))))))
+       ((looking-at "^[ \t]*\\(?:[-*+]\\|[0-9]+\\.\\)[ \t]+")
+        (let ((start (point)))
+          (forward-line 1)
+          (while (and (not (eobp))
+                      (not (looking-at "^[ \t]*$"))
+                      (not (looking-at
+                            "^[ \t]*\\(?:[-*+]\\|[0-9]+\\.\\)[ \t]+"))
+                      (not (looking-at "^#")))
+            (forward-line 1))
+          (save-excursion
+            (fill-region start (point)))))
+       (t
+        (let ((start (point)))
+          (forward-line 1)
+          (while (and (not (eobp))
+                      (not (looking-at "^[ \t]*$"))
+                      (not (looking-at
+                            "^[ \t]*\\(?:[-*+]\\|[0-9]+\\.\\)[ \t]+"))
+                      (not (looking-at "^[ \t]*>"))
+                      (not (looking-at "^#"))
+                      (not (looking-at "^[ \t]*\\(```\\|~~~\\)"))
+                      (not (looking-at "^[ \t]+\\S-")))
+            (forward-line 1))
+          (save-excursion
+            (fill-region start (point)))))))))
+
+(defun agentd--fill-text (text width)
+  "Fill TEXT to WIDTH columns and return the result."
+  (let ((buffer (generate-new-buffer " *agentd-fill*")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (insert text)
+          (agentd--fill-buffer width)
+          (buffer-string))
+      (kill-buffer buffer))))
+
+
 (defun agentd--add-face (string face)
   "Return STRING with FACE added below any existing faces."
   (if (string-empty-p string)
