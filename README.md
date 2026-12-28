@@ -1,10 +1,10 @@
 # TODO worker
 
-`agentd-todo` is a small unattended front end for agentd, built on `agentd-do --json`. It scans
+`agentd-todo` is a small unattended front end for agentd, built on `agentctl do --json`. It scans
 TODO files and TODO comments under the current directory, sends new or changed notes to the
 agent in one prompt, resumes the same session for later batches, and waits for file changes
 while idle. Nothing in the core is TODO-aware: the script decides what to ask and when, and
-every batch is an ordinary `agentd-do` run. An example session is on the
+every batch is an ordinary `agentctl do` run. An example session is on the
 [TODO example](https://phikal.github.io/agentd/examples/todo.html).
 
 It is Python 3 with the standard library only (`argparse`, `json`, `subprocess`).
@@ -17,10 +17,9 @@ agentd-todo                    # in the directory the agent should work on
 ```
 
 `-p`/`--provider`, `-m`/`--model`, `-e`/`--effort`, `--new`, and `-v`/`--verbose` are passed to
-`agentd-do`; provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read by
-`agentd-do` as usual. `AGENTD_TODO_AGENTD_DO` overrides the prompt executable (default
-`agentd-do` on `PATH`) and `AGENTD_TODO_AGENTCTL` the administration executable used to check
-for the daemon (default `agentctl` on `PATH`).
+`agentctl do`; provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read
+by `agentctl do` as usual. `AGENTD_TODO_AGENTCTL` overrides the client executable (default
+`agentctl` on `PATH`), which both runs the prompts and checks for the daemon.
 
 ## What counts as a note
 
@@ -44,13 +43,13 @@ confirmation.
 
 ## Session, daemon, and interruption
 
-The script takes the session id from the leading `type=session` record of `agentd-do --json` and
+The script takes the session id from the leading `type=session` record of `agentctl do --json` and
 passes `--resume=ID` for every later batch, so the whole session is one conversation unless
 `--new` asks for a sub-agent. `--json` passes the record stream through unchanged; without it
-the script renders the same line-oriented annotations `agentd-do` prints.
+the script renders the same line-oriented annotations `agentctl do` prints.
 
-The first batch lets `agentd-do` start the daemon owning the directory; later batches never
-start a replacement. If that daemon has exited in the meantime — its idle timeout, say — the
+The first batch lets `agentctl do` start the daemon inhabiting the directory; later batches
+never start a replacement. If that daemon has exited in the meantime — its idle timeout, say — the
 script reports `agentd-todo: no agentd running for DIR` and exits nonzero, and `agentctl list`
 still shows no daemon.
 
@@ -90,9 +89,9 @@ another batch.
 python3 test_todo.py
 ```
 
-The test finds the `agentd-do` and `agentctl` binaries in a build tree above this checkout (for
+The test finds the `agentctl` binary in a build tree above this checkout (for
 example `etc/todo/` inside a checkout of `master` after `make examples`), or on `PATH`. It drives
-the real `agentd-do` with the scripted mock provider and checks rescans after a file change,
+the real `agentctl do` with the scripted mock provider and checks rescans after a file change,
 that unchanged notes are not retried, that a vanished daemon is reported without starting a
 replacement, that an interrupted batch takes a correction in the same session, and the JSON
 record stream. The script uses `inotifywait` when it is installed and polls otherwise; the test

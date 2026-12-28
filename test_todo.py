@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """End-to-end checks for agentd-todo.
 
-Runs the script with the real `agentd-do` and `agentctl` binaries and the
-scripted mock provider, and checks that it rescans for changes, keeps one
-session, stops when its daemon is gone, and resumes after an correction.
+Runs the script with the real `agentctl` binary and the scripted mock
+provider, and checks that it rescans for changes, keeps one session, stops
+when its daemon is gone, and resumes after a correction.
 
 Usage: python3 test_todo.py   (after building agentd with `make`, or with
-agentd-do and agentctl on PATH)
+agentctl on PATH)
 """
 
 import json
@@ -37,7 +37,6 @@ def find_binary(name):
     return shutil.which(name.replace("_", "-")) or name
 
 
-AGENTD_DO = find_binary("agentd_do")
 AGENTCTL = find_binary("agentctl")
 
 
@@ -72,7 +71,6 @@ class Case:
             "XDG_STATE_HOME": self.state,
             "XDG_RUNTIME_DIR": self.run,
             "AGENTD_MOCK_SCRIPT": self.script,
-            "AGENTD_TODO_AGENTD_DO": AGENTD_DO,
             "AGENTD_TODO_AGENTCTL": AGENTCTL,
         }
         self.process = None
@@ -269,7 +267,7 @@ def test_json_stream():
 
 
 def main():
-    for binary in (AGENTD_DO, AGENTCTL):
+    for binary in (AGENTCTL,):
         if not os.path.exists(binary):
             raise SystemExit(f"missing {binary}; run `make` first")
     test_rescans()
