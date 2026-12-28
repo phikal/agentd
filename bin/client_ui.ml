@@ -968,15 +968,8 @@ let models_command ~(opts : opts) rest =
 let argv0_hint =
   let name = String.lowercase_ascii program_name in
   match name with
-  | "agentctl" | "agentd-do" | "agentd-shell" -> None
-  | _ ->
-      let suffixes = [ "-do"; "-shell" ] in
-      let hint =
-        match List.find_opt (fun suffix -> String.ends_with ~suffix name) suffixes with
-        | Some suffix -> Filename.chop_suffix name suffix
-        | None -> name
-      in
-      if Model_catalog.model_tokens hint = [] then None else Some hint
+  | "agentctl" -> None
+  | _ -> if Model_catalog.model_tokens name = [] then None else Some name
 
 (* Consult the bounded run journals, not conversation contents. A stale socket
    must not hold up a prompt, and looking for hints must never start a daemon. *)

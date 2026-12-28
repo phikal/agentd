@@ -28,8 +28,8 @@ The user interface starts the daemon that inhabits the directory on demand.
 `agentctl list`, `agentctl status`, and `agentctl stop` inspect and manage it.
 Use `agentctl continue` (or `agentctl do --resume=latest`) to continue the
 newest session and `agentctl attach` to follow the directory's active run.
-A symbolic link to `agentctl` whose name ends in `-do` or `-shell` behaves as
-that prompt subcommand, and its name can suggest a provider or model.
+A symbolic link to `agentctl` under another name can suggest a provider or
+model for new sessions.
 
 Examples
 ========

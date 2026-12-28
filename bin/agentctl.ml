@@ -5,8 +5,8 @@ open Cmdliner
 
 (* Agentctl is the single user interface: it runs prompts one-shot ('do'), continues the
    newest session ('continue'), starts the interactive REPL ('shell'), and administers daemons,
-   sessions, and runs. A symlink whose name ends in -do or -shell behaves like that prompt
-   subcommand, and the rest of the name suggests a provider or model. *)
+   sessions, and runs. Invoking it through a symlink under another name suggests a provider or
+   model for a new session. *)
 
 let subcommands =
   [
@@ -110,26 +110,9 @@ let effort_term =
   Arg.(
     value & opt (some string) None & info [ "e"; "effort" ] ~docv:"LEVEL" ~doc:effort_doc)
 
-(* ---- Invocation name, aliases, and argv rewriting ---- *)
+(* ---- Invocation name and argv rewriting ---- *)
 
 let value_options = [ "-r"; "--resume"; "-p"; "--provider"; "-m"; "--model"; "-e"; "--effort" ]
-
-(* Strip the build and bytecode suffixes so the built and installed names compare equal. *)
-let invoked_name =
-  let name = Filename.basename Sys.argv.(0) in
-  let name =
-    if Filename.check_suffix name ".bc.exe" then Filename.chop_suffix name ".bc.exe"
-    else if Filename.check_suffix name ".exe" then Filename.chop_suffix name ".exe"
-    else name
-  in
-  String.lowercase_ascii name
-
-(* Any name other than [agentctl] is an alias: it picks the prompt interface from a -do or
-   -shell suffix (one-shot by default) and leaves the rest as a provider/model hint. *)
-let invoked_as_alias = invoked_name <> "" && invoked_name <> "agentctl"
-
-let alias_subcommand =
-  if String.ends_with ~suffix:"-shell" invoked_name then "shell" else "do"
 
 (* Return the requested subcommand, if the first positional argument names one, and whether
    help or version output was requested. Options that take a separate value are skipped
@@ -146,19 +129,11 @@ let scan_argv argv =
       | arg when String.length arg > 0 && arg.[0] = '-' -> go (i + 1) subcommand wants_help
       | arg ->
           let subcommand =
-            if invoked_as_alias then subcommand
-            else match subcommand with Some _ -> subcommand | None -> Some arg
+            match subcommand with Some _ -> subcommand | None -> Some arg
           in
           go (i + 1) subcommand wants_help
   in
-  let subcommand, wants_help = go 1 None false in
-  let subcommand =
-    match subcommand with
-    | Some _ -> subcommand
-    | None when invoked_as_alias -> Some alias_subcommand
-    | None -> None
-  in
-  (subcommand, wants_help)
+  go 1 None false
 
 (* Rewrite -h to --help. When it follows a subcommand, show that subcommand's short help. *)
 let argv_with_short_help argv =
@@ -176,8 +151,7 @@ let argv_with_short_help argv =
     rewrite 0 []
   in
   match (subcommand, wants_help) with
-  | Some name, true
-    when (not invoked_as_alias) && List.mem_assoc name subcommands && name <> "help" ->
+  | Some name, true when List.mem_assoc name subcommands && name <> "help" ->
       [| argv.(0); "help"; name |]
   | _ -> translate ()
 
@@ -268,18 +242,11 @@ let version_command rest =
       2
 
 let run (opts : Client_ui.opts) =
-  match (opts.prompt_args, invoked_as_alias) with
-  | [], false ->
+  match opts.prompt_args with
+  | [] ->
       !print_top_help ();
       0
-  | _ ->
-      let subcommand, rest =
-        if invoked_as_alias then (alias_subcommand, opts.prompt_args)
-        else
-          match opts.prompt_args with
-          | first :: rest -> (first, rest)
-          | [] -> ("", [])
-      in
+  | subcommand :: rest ->
       if not (List.mem_assoc subcommand subcommands) then begin
         unknown_command subcommand;
         2

@@ -414,17 +414,17 @@ picks the first available public hosted provider in that order; local providers
 are used only when selected explicitly, and an explicitly selected provider
 that cannot start is an error.
 .Pp
-For a new session, a symbolic link to
+For a new session, invoking
 .Xr agentctl 1
-can suggest a provider or model.
+through a symbolic link under another name can suggest a provider or model.
 For example, link
-.Pa deepseek-do
+.Pa deepseek
 or
-.Pa flash-shell
+.Pa flash
 to
 .Xr agentctl 1 .
-The client strips the command suffix and compares the remaining name without
-regard to case against available provider names and model identifiers.
+The client compares the invocation name without regard to case against
+available provider names and model identifiers.
 A hint can match part of a model name, such as a family or variant.
 For equally good matches, the client prefers recent runs on live daemons,
 starting with the current directory, then provider defaults.

@@ -5,12 +5,9 @@
 - `agentd-do` and `agentd-shell` are folded into `agentctl` as `agentctl do`,
   `agentctl shell`, and `agentctl continue` for resuming the newest session. `agentctl` is now
   the single client executable, so prompt options and administration subcommands share one
-  command and `agentctl help COMMAND` lists only the options that subcommand accepts. A
-  symbolic link to `agentctl` whose name ends in `-do` or `-shell` behaves as that prompt
-  subcommand, and the rest of the link name still suggests a provider or model for a new
-  session. The separate `agentd-do` and `agentd-shell` executables, their manual pages, and
-  their completion files are removed; link the old names to `agentctl` if existing scripts
-  call them.
+  command and `agentctl help COMMAND` lists only the options that subcommand accepts. The
+  separate `agentd-do` and `agentd-shell` executables, their manual pages, and their completion
+  files are removed.
 
 - `agentd` now accepts `-p`/`--provider`, `-m`/`--model`, and `-e`/`--effort` when started by
   hand. The selection is that daemon's configuration for every run it serves, overriding its
@@ -100,7 +97,7 @@
   results now include provider and model attribution, including `served_model` when it differs
   from the requested model; verbose one-shot output reports that served model on standard error.
 
-- Symlinks such as `deepseek-do` and `flash-shell` hint at a provider
+- Symlinks to `agentctl` such as `deepseek` and `flash` hint at a provider
   or model for new sessions. The client considers recent runs on live daemons,
   configured defaults, and partial matches in the selected provider's chat catalog.
 

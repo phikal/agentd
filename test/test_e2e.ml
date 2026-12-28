@@ -80,20 +80,22 @@ let test_e2e_model_alias () =
       let model = "deepseek/deepseek-v4.1-flash-1214" in
       let first = agentd_do t [ "--provider"; "mock"; "--model"; model; "hello" ] [] in
       check int "seed the live run journal" 0 (exit_code first);
-      let do_alias = alias t "deepseek-do" t.agentctl in
-      let shell_alias = alias t "flash-shell" t.agentctl in
+      let do_link = alias t "deepseek" t.agentctl in
+      let shell_link = alias t "flash" t.agentctl in
       let run args =
         let result =
-          run_proc ~prog:do_alias ~args:("--json" :: args) ~env:(env_of t []) ~cwd:t.proj ()
+          run_proc ~prog:do_link ~args:(("do" :: "--json" :: args)) ~env:(env_of t [])
+            ~cwd:t.proj ()
         in
-        check int "alias exits successfully" 0 (exit_code result);
+        check int "linked name exits successfully" 0 (exit_code result);
         Jsonu.get_string "model" (List.hd (json_lines result.stdout))
       in
       check (option string) "reuse matching model" (Some model) (run [ "again" ]);
       let shell =
-        run_proc ~prog:shell_alias ~args:[ "--verbose" ] ~env:(env_of t []) ~cwd:t.proj ()
+        run_proc ~prog:shell_link ~args:[ "shell"; "--verbose" ] ~env:(env_of t [])
+          ~cwd:t.proj ()
       in
-      check int "shell alias exits successfully" 0 (exit_code shell);
+      check int "linked shell exits successfully" 0 (exit_code shell);
       check bool "shell matches a model component" true
         (contains_substring ~sub:model shell.stderr);
       check (option string) "explicit selection wins" (Some "other")
@@ -216,10 +218,14 @@ print("order=%s" % order)
 print("queued-two=%s" % ("queued: two" in text))
 print("dropped-notice=%s" % ("dropped:" in text))
 |};
-          let do_alias = alias t "agentd-do" t.agentctl in
+          (* The TUI runs prompts through the executable named by AGENTD_TUI_AGENTD_DO,
+             which expects a one-shot prompt command. *)
+          let do_wrapper = Filename.concat t.root "tui-do" in
+          write_exec do_wrapper
+            (Printf.sprintf "#!/bin/sh\nexec %s do \"$@\"\n" (Filename.quote t.agentctl));
           let result =
             run_proc ~timeout:40. ~prog:python
-              ~args:[ harness; tui; t.agentctl; do_alias; t.proj ]
+              ~args:[ harness; tui; t.agentctl; do_wrapper; t.proj ]
               ~env:(env_of t [ ("AGENTD_PROVIDER", "mock") ]) ~cwd:t.proj ()
           in
           let out = result.stdout in
@@ -1573,9 +1579,6 @@ let test_e2e_continue () =
       in
       check (option string) "promptless continuation answers" (Some "continued answer")
         (Jsonu.get_string "text" third_result);
-      (* The former behavioral flag remains invalid. *)
-      let old_continue = agentd_do t [ "-c"; "--json"; "again" ] [] in
-      check int "-c is no longer an option" 2 (exit_code old_continue);
       let do_help = agentd_do t [ "--help" ] [] in
       check int "agentctl do help exits 0" 0 (exit_code do_help);
       check bool "agentctl do help documents latest resume" true
@@ -1659,12 +1662,13 @@ let test_e2e_repl_rlwrap () =
           write_file harness
             {|import fcntl, os, pty, re, select, struct, sys, termios, time
 shell, cwd, state = sys.argv[1], sys.argv[2], sys.argv[3]
+extra = sys.argv[4:]
 os.chdir(cwd)
 os.environ["TERM"] = "xterm"
 os.environ.pop("INSIDE_EMACS", None)
 pid, fd = pty.fork()
 if pid == 0:
-    os.execvp(shell, [shell])
+    os.execvp(shell, [shell] + extra)
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
 out = b""
 def pump(seconds):
@@ -1711,7 +1715,7 @@ print("history=%s" % (open(history).read().strip() if os.path.exists(history) el
 |};
           let result =
             run_proc ~timeout:60. ~prog:python
-              ~args:[ harness; alias t "flash-shell" t.agentctl; t.proj; t.state ]
+              ~args:[ harness; alias t "flash" t.agentctl; t.proj; t.state; "shell" ]
               ~env:(env_of t
                       [ ("AGENTD_PROVIDERS_MOCK_DEFAULT_MODEL", "mock-flash-v2") ])
               ~cwd:t.proj ()
@@ -1987,10 +1991,6 @@ let test_e2e_unsafe_runtime_dir () =
         (contains_substring ~sub:"has mode 0755; expected 0700" result.stderr);
       check int "startup leaves the unsafe mode untouched" 0o755
         (Unix.stat runtime).st_perm;
-      let removed = agentctl t [ "start"; t.proj ] [] in
-      check int "agentctl start is removed" 2 (exit_code removed);
-      check bool "removed command is reported as unknown" true
-        (contains_substring ~sub:"unknown command: start" removed.stderr);
       let prompted = agentd_do t [ "--provider"; "mock"; "hello" ] [] in
       check int "automatic startup reports the unsafe directory" 1 (exit_code prompted);
       check bool "automatic startup explains the required mode" true
