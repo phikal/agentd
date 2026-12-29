@@ -129,11 +129,11 @@ let environment_with ~cfg overrides =
   Array.of_list (inherited @ List.map (fun (k, v) -> k ^ "=" ^ v) overrides)
 
 (* Resolve the executable and argv for a shell command, wrapping it in the configured
-   filesystem sandbox when available. *)
-let prepare_command ~(cfg : Config.t) ~cwd ~command =
+   filesystem sandbox when available. [root] is the sandbox boundary and defaults to [cwd]. *)
+let prepare_command ~root ~(cfg : Config.t) ~cwd ~command =
   let shell, argv_prefix = shell_command () in
   let argv = Array.to_list argv_prefix @ [ command ] in
-  Sandbox.command cfg ~cwd ~shell ~argv
+  Sandbox.command ~root cfg ~cwd ~shell ~argv
 
 let launch ~cfg ~env_overrides ~(env : Eio_unix.Stdenv.base) ~(daemon_sw : Switch.t) ~cwd
     ~executable ~argv ~(task : t) =

@@ -254,6 +254,7 @@ let start_run (st : state) (run : Runs.run) ~cwd ~params =
   let run_request inherited_session_id : Agent.run_request =
     {
       cwd;
+      root = st.daemon.root;
       prompt = Runs.prompt run;
       selection = selection_of_params params;
       resume_id = Jsonu.get_string "resume_id" params;
@@ -474,6 +475,7 @@ let handle_tool (st : state) conn ~id ~params =
           env = st.env;
           sw = st.sw;
           cwd = st.daemon.root;
+          root = st.daemon.root;
           session_id = "remote-tool";
           tasks = st.tasks;
           cfg;

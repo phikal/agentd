@@ -116,7 +116,7 @@ let current_time () =
   let tm = Unix.localtime (Unix.time ()) in
   Printf.sprintf "%02d:%02d" tm.Unix.tm_hour tm.Unix.tm_min
 
-let environment_section ~cwd ~model ~shell ~cfg =
+let environment_section ~cwd ~root ~model ~shell ~cfg =
   let buf = Buffer.create 512 in
   let line label value = Buffer.add_string buf (Printf.sprintf "- %s: %s\n" label value) in
   line "Working directory" (Paths.display_path cwd);
@@ -128,7 +128,7 @@ let environment_section ~cwd ~model ~shell ~cfg =
      line "Filesystem sandbox"
        (Printf.sprintf "writes confined to %s%s; reads limited to it, system directories, and \
                         sandbox.unveil"
-          (Paths.display_path cwd)
+          (Paths.display_path root)
           (match Sandbox.resolve cfg with
           | Some (mechanism, _) -> " with " ^ Sandbox.mechanism_name mechanism
           | None -> "")));
@@ -300,7 +300,8 @@ let skills_section ~cwd =
       skills;
     Buffer.contents buf
 
-let build ~(cfg : Config.t) ~cwd ~model () =
+let build ?root ~(cfg : Config.t) ~cwd ~model () =
+  let root = Option.value root ~default:cwd in
   let base_value = Config.string_opt cfg "system_prompt" in
   match base_value with
   | Some "(none)" -> None
@@ -329,7 +330,7 @@ let build ~(cfg : Config.t) ~cwd ~model () =
       Option.iter add_part append;
       if not (Config.bool cfg "no_env") then
         add_part
-          (environment_section ~cwd ~model:(if model = "" then None else Some model)
+          (environment_section ~cwd ~root ~model:(if model = "" then None else Some model)
              ~shell:(Paths.shell ()) ~cfg);
       if not (Config.bool cfg "no_agents_md") then begin
         let files = agents_files ~cwd in

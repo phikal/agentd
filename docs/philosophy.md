@@ -36,8 +36,8 @@ than being loaded into the daemon.
 
 agentd has no per-command approval gate and is not a security boundary. Where a sandbox
 mechanism is available -- `bwrap` on Linux or `sandbox-exec` on macOS -- tool reads and writes
-are confined to the session directory by default (see the `sandbox` setting), but this is a
-guardrail rather than a hardened container. Use the operating system
+are confined to the directory tree inhabited by the serving daemon by default (see the
+`sandbox` setting), but this is a guardrail rather than a hardened container. Use the operating system
 (container or VM) for isolation when working on untrusted input. The base prompt tells the model
 to preserve existing work and ask before destructive actions, and `max_turns` bounds unattended
 runs.

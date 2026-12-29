@@ -604,6 +604,20 @@ let test_sandbox () =
                     (contains_substring ~sub:"--remount-ro /" joined);
                   check bool "cwd bound writable" true
                     (contains_substring ~sub:("--bind " ^ Paths.canonical cwd) joined);
+                  (match Sandbox.command cfg ~root ~cwd ~shell ~argv with
+                  | Ok (_, root_args) ->
+                      let root_joined = String.concat " " root_args in
+                      check bool "daemon root bound writable" true
+                        (contains_substring ~sub:("--bind " ^ Paths.canonical root)
+                           root_joined);
+                      check bool "session cwd still bound" true
+                        (contains_substring ~sub:("--bind " ^ Paths.canonical cwd)
+                           root_joined);
+                      check bool "command still chdirs to session cwd" true
+                        (contains_substring
+                           ~sub:("--chdir " ^ Paths.canonical cwd)
+                           root_joined)
+                  | Error e -> fail ("unexpected rooted bwrap error: " ^ e));
                   check bool "command preserved after separator" true
                     (match List.rev args with
                     | "echo hi" :: "-c" :: s :: _ -> s = shell
@@ -758,6 +772,24 @@ let test_sandbox () =
                            ~sub:("(allow file-write*\n  (subpath "
                                  ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical cwd))
                            profile);
+                      (match Sandbox.command cfg ~root ~cwd ~shell ~argv with
+                      | Ok (_, root_args) -> (
+                          match root_args with
+                          | _ :: "-p" :: rooted_profile :: _ ->
+                              check bool "daemon root readable under seatbelt" true
+                                (contains_substring
+                                   ~sub:("(subpath "
+                                         ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical root)
+                                         ^ ")")
+                                   rooted_profile);
+                              check bool "daemon root writable under seatbelt" true
+                                (contains_substring
+                                   ~sub:("(subpath "
+                                         ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical root)
+                                         ^ ")")
+                                   rooted_profile)
+                          | _ -> fail "expected sandbox-exec -p PROFILE COMMAND")
+                      | Error e -> fail ("unexpected rooted seatbelt error: " ^ e));
                       check bool "device writes allowed" true
                         (contains_substring ~sub:"(literal \"/dev/null\")" profile)
                   | _ -> fail "expected sandbox-exec -p PROFILE COMMAND")
@@ -845,6 +877,12 @@ let test_sandbox () =
             (Sandbox.write_allowed on ~cwd (Filename.concat outside "x.txt"));
           check bool "parent traversal denied" false
             (Sandbox.write_allowed on ~cwd (Filename.concat cwd "../outside/x.txt"));
+          (* Wider daemon root allows writes elsewhere under that root. *)
+          check bool "sibling under root allowed" true
+            (Sandbox.write_allowed on ~root ~cwd (Filename.concat outside "x.txt"));
+          check bool "outside root denied" false
+            (Sandbox.write_allowed on ~root:(Filename.concat cwd "sub") ~cwd
+               (Filename.concat outside "x.txt"));
           let link = Filename.concat cwd "link" in
           Unix.symlink outside link;
           check bool "symlinked parent denied" false
@@ -1167,6 +1205,7 @@ let test_tools () =
           env;
           sw;
           cwd = dir;
+          root = dir;
           session_id = "test";
           tasks;
           cfg;
@@ -1887,6 +1926,7 @@ let test_discovery_cancellation () =
       let request : Agent.run_request =
         {
           cwd = dir;
+          root = dir;
           prompt = "hello";
           selection =
             Selection.normalize

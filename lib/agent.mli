@@ -42,6 +42,7 @@ type event =
 
 type run_request = {
   cwd : string;
+  root : string;
   prompt : string;
   selection : Selection.t;
   resume_id : string option;

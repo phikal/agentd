@@ -902,6 +902,47 @@ let test_e2e_sandbox () =
             (contains_substring ~sub:"sandbox confines writes" combined);
           check bool "daemon communication works inside sandbox" true
             (contains_substring ~sub:"ipc-ok" combined));
+      (* A daemon inhabiting a higher directory keeps its whole root accessible even when a
+         client starts in a subdirectory. *)
+      let rooted_script =
+        "tool bash {\"command\": \"printf ok > ../root-file.txt; cat ../root-file.txt\"}\n\
+         end-turn\n\
+         tool write {\"path\": \"../root-native.txt\", \"content\": \"ok\"}\n\
+         end-turn\n\
+         tool write {\"path\": \"../../escape-native.txt\", \"content\": \"no\"}\n\
+         end-turn\n\
+         text done\nend-turn\n"
+      in
+      with_integration ~script_text:"text seed\nend-turn\n" "sandbox-root" (fun t ->
+          let seed = agentd_do t [ "--provider"; "mock"; "--json"; "seed" ] [] in
+          check int "seed daemon at project root" 0 (exit_code seed);
+          write_file t.script rooted_script;
+          let sub = Filename.concat t.proj "sub" in
+          Unix.mkdir sub 0o755;
+          let result =
+            run_proc ~prog:t.agentctl
+              ~args:[ "do"; "--provider"; "mock"; "--json"; "write" ]
+              ~env:(env_of t []) ~cwd:sub ()
+          in
+          check int "subdirectory run exit 0" 0 (exit_code result);
+          let records = json_lines result.stdout in
+          let outputs =
+            List.filter_map
+              (fun j ->
+                if Jsonu.get_string "kind" j = Some "tool_result" then
+                  Jsonu.get_string "output" j
+                else None)
+              records
+          in
+          let combined = String.concat "\n" outputs in
+          check bool "bash can write under daemon root from a subdirectory" true
+            (Sys.file_exists (Filename.concat t.proj "root-file.txt"));
+          check bool "bash output under daemon root shown" true
+            (contains_substring ~sub:"ok" combined);
+          check bool "native write under daemon root allowed" true
+            (Sys.file_exists (Filename.concat t.proj "root-native.txt"));
+          check bool "write outside daemon root denied" false
+            (Sys.file_exists (Filename.concat t.root "escape-native.txt")));
       (* The sandbox can be disabled explicitly. *)
       let disabled_script =
         "tool bash {\"command\": \"printf out > ../escape.txt && echo escaped\"}\n\

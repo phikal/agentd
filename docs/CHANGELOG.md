@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- The filesystem sandbox now applies to the directory tree inhabited by the daemon serving a
+  run instead of only the session working directory. A prompt client such as `agentctl shell`
+  started in a subdirectory of a daemon's root can read and write anywhere under that root,
+  while paths outside it stay denied.
+
 - `agentd-tui` opens a transcript like the Emacs client: on startup it offers a new transcript
   or a run known to the daemon, replayed through `agentctl attach --json`, and a prompt
   afterwards continues that session. Its transcript is plain text with semantic markers instead
@@ -53,9 +58,10 @@
   mechanism is active.
 
 - The bubblewrap sandbox now confines reads as well as writes: `bash` commands and background
-  tasks see only the session working directory, the writable directories, a small default set of
-  system directories (`/usr`, `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc`), the agentd runtime and
-  executable directories, and any directories in the new `sandbox.unveil` setting
+  tasks see only the directory tree inhabited by the serving daemon, the writable directories, a
+  small default set of system directories (`/usr`, `/bin`, `/lib`, `/lib64`, `/sbin`, `/etc`),
+  the agentd runtime and executable directories, and any directories in the new
+  `sandbox.unveil` setting
   (`AGENTD_SANDBOX_UNVEIL`); everything else, including `$HOME`, is invisible unless explicitly
   unveiled. The daemon, provider connections, and client/daemon sockets stay outside the sandbox.
   In a linked Git worktree, the metadata directories named by `.git` and `commondir` are bound

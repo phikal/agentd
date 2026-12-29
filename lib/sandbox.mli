@@ -1,8 +1,9 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
 (* Optional filesystem sandbox for tool execution. When active, shell commands and background
-   tasks run with most of the filesystem inaccessible except the session working directory, so
-   the agent cannot read or write outside the directory it was started in. Only a small default
+   tasks run with most of the filesystem inaccessible except the directory inhabited by the
+   daemon serving the run, so the agent cannot read or write outside that directory tree even
+   when the session working directory is a subdirectory of it. Only a small default
    set of system directories is exposed read-only; everything else, including /home, is
    inaccessible unless listed in [sandbox.unveil]. The daemon itself, its provider connections,
    and the client/daemon Unix sockets stay outside the sandbox. [sandbox] (AGENTD_SANDBOX)
@@ -34,10 +35,11 @@ module type MECHANISM = sig
   val extra_writable_dirs : unit -> string list
 
   (* The executable and argv that run [argv] confined, given the resolved read-only and writable
-     directories. *)
+     directories. [root] is the directory tree kept accessible; [cwd] is where it starts. *)
   val command :
     program:string ->
     cwd:string ->
+    root:string ->
     read_only:string list ->
     writable:string list ->
     argv:string list ->
@@ -65,13 +67,16 @@ val resolve : Config.t -> (mechanism * string) option
 val enabled : Config.t -> bool
 
 (* Build the executable and argv for one shell command, wrapping it in the configured sandbox
-   when a mechanism is available. *)
+   when a mechanism is available. [root] defaults to [cwd] and names the directory whose tree
+   stays accessible inside the sandbox. *)
 val command :
+  ?root:string ->
   Config.t ->
   cwd:string ->
   shell:string ->
   argv:string list ->
   (string * string list, string) result
 
-(* Whether the native write and edit tools may write [path] under [cwd]. *)
-val write_allowed : Config.t -> cwd:string -> string -> bool
+(* Whether the native write and edit tools may write [path], resolving relative paths against
+   [cwd] and confining writes to [root] (which defaults to [cwd]). *)
+val write_allowed : ?root:string -> Config.t -> cwd:string -> string -> bool

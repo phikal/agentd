@@ -204,8 +204,8 @@ Shell used by the bash tool; default
 else
 .Cm sh .
 .It Ev AGENTD_SANDBOX
-Confine tool reads and writes to the session directory with a sandbox
-mechanism;
+Confine tool reads and writes to the directory tree inhabited by the serving daemon
+with a sandbox mechanism;
 default
 .Cm auto .
 See
@@ -236,7 +236,7 @@ on
 .Ev PATH .
 .It Ev AGENTD_SANDBOX_WRITABLE
 Colon-separated directories kept writable inside the sandbox in addition to the
-session directory;
+directory tree inhabited by the serving daemon;
 .Pa /tmp
 is always included; default
 .Cm /tmp .
@@ -470,14 +470,16 @@ fields of the turn's
 record.
 .Sh SANDBOX
 When a sandbox mechanism is available, tool reads and writes are confined to
-the session working directory:
+the directory tree inhabited by the daemon serving the run:
 .Cm bash
-commands and background tasks run under the mechanism, and the session
-directory,
+commands and background tasks run under the mechanism, and the daemon's root,
+the session working directory,
 .Pa /tmp ,
 and any directories in
 .Ev AGENTD_SANDBOX_WRITABLE
 stay writable.
+A client started in a subdirectory of the daemon's root therefore keeps access
+to the whole inhabited tree rather than only that subdirectory.
 Only a small default set of system directories, the agentd runtime
 directory, and the directory holding the agentd executable are exposed
 read-only; everything else, including
@@ -485,9 +487,9 @@ read-only; everything else, including
 is inaccessible unless listed in
 .Ev AGENTD_SANDBOX_UNVEIL .
 The native
-write and edit tools refuse paths outside the session directory, including
+write and edit tools refuse paths outside the daemon's root, including
 symlinked parents.
-When the session directory is the root of a linked Git worktree, the worktree
+When the daemon's root is the root of a linked Git worktree, the worktree
 and common Git directories named by its
 .Pa .git
 file and

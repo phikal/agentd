@@ -41,6 +41,7 @@ type event =
 
 type run_request = {
   cwd : string;
+  root : string;
   prompt : string;
   selection : Selection.t;
   resume_id : string option;
@@ -246,7 +247,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                     match !prompt_cache with
                     | Some (cached, text) when cached = label -> text
                     | _ ->
-                        let text = Prompt.build ~cfg ~cwd:req.cwd ~model:label () in
+                        let text = Prompt.build ~root:req.root ~cfg ~cwd:req.cwd ~model:label () in
                         prompt_cache := Some (label, text);
                         text
                   in
@@ -536,6 +537,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                                           env;
                                           sw;
                                           cwd = req.cwd;
+                                          root = req.root;
                                           session_id = owner_id;
                                           tasks;
                                           cfg;

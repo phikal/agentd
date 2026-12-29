@@ -1,8 +1,9 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
 (* Optional filesystem sandbox for tool execution. When active, shell commands and background
-   tasks run with most of the filesystem inaccessible except the session working directory, so
-   the agent cannot read or write outside the directory it was started in. Only a small default
+   tasks run with most of the filesystem inaccessible except the directory inhabited by the
+   daemon serving the run, so the agent cannot read or write outside that directory tree even
+   when the session working directory is a subdirectory of it. Only a small default
    set of system directories is exposed read-only; everything else, including /home, is
    inaccessible unless listed in [sandbox.unveil]. The daemon itself, its provider connections,
    and the client/daemon Unix sockets stay outside the sandbox, keeping model requests and client
@@ -47,6 +48,7 @@ module type MECHANISM = sig
   val command :
     program:string ->
     cwd:string ->
+    root:string ->
     read_only:string list ->
     writable:string list ->
     argv:string list ->
@@ -94,19 +96,23 @@ module Bwrap : MECHANISM = struct
   let system_read_only_dirs = [ "/usr"; "/bin"; "/lib"; "/lib64"; "/sbin"; "/etc" ]
   let extra_writable_dirs () = []
 
-  (* Only the default and unveiled directories are exposed read-only, and the session directory
-     and writable directories are bound writable; Unix socket connections keep working because the
-     runtime directory and the system libraries are available, and everything else is inaccessible.
-     bwrap starts with a writable tmpfs root; remount the root read-only without recursion after
-     the writable bindings so they keep their own permissions. Doing this after the bindings lets
-     bwrap create their mount points first. *)
-  let command ~program ~cwd ~read_only ~writable ~argv =
+  (* Only the default and unveiled directories are exposed read-only, and the daemon root, the
+     session working directory, and writable directories are bound writable; Unix socket
+     connections keep working because the runtime directory and the system libraries are
+     available, and everything else is inaccessible. bwrap starts with a writable tmpfs root;
+     remount the root read-only without recursion after the writable bindings so they keep their
+     own permissions. Doing this after the bindings lets bwrap create their mount points first. *)
+  let command ~program ~cwd ~root ~read_only ~writable ~argv =
     let read_only_args = List.concat_map (fun dir -> [ "--ro-bind"; dir; dir ]) read_only in
     let writable_args = List.concat_map (fun dir -> [ "--bind"; dir; dir ]) writable in
+    let session_args =
+      if root = cwd then [ "--bind"; cwd; cwd ]
+      else [ "--bind"; root; root; "--bind"; cwd; cwd ]
+    in
     let args =
       [ program; "--dev"; "/dev"; "--proc"; "/proc" ]
       @ read_only_args
-      @ [ "--bind"; cwd; cwd ]
+      @ session_args
       @ writable_args
       @ [ "--remount-ro"; "/" ]
       @ [ "--chdir"; cwd; "--die-with-parent"; "--" ]
@@ -192,10 +198,10 @@ end = struct
     String.concat "\n" lines ^ "\n"
 
   (* The profile is passed inline to sandbox-exec, which then runs the shell unchanged. *)
-  let command ~program ~cwd ~read_only ~writable ~argv =
+  let command ~program ~cwd ~root ~read_only ~writable ~argv =
     let profile =
-      seatbelt_profile ~read_only:(dedup [] (cwd :: read_only))
-        ~writable:(dedup [] (cwd :: writable))
+      seatbelt_profile ~read_only:(dedup [] (root :: cwd :: read_only))
+        ~writable:(dedup [] (root :: cwd :: writable))
     in
     (program, [ program; "-p"; profile ] @ argv)
 end
@@ -320,17 +326,20 @@ let unveil_dirs cfg ~canonical =
   String.split_on_char ':' (Config.string cfg "sandbox.unveil")
   |> List.filter_map (bindable_dir ~canonical)
 
-(* Build the executable and argv for one shell command with the chosen mechanism. *)
-let build mechanism program cfg ~cwd ~argv =
+(* Build the executable and argv for one shell command with the chosen mechanism. [root] is the
+   directory the sandbox confines it to (the daemon's inhabited root); [cwd] is the directory the
+   command starts in. *)
+let build mechanism program cfg ~cwd ~root ~argv =
   let (module M) = spec mechanism in
   let cwd = Paths.canonical cwd in
+  let root = Paths.canonical root in
   let read_only =
     dedup [] (default_read_only_dirs mechanism @ unveil_dirs cfg ~canonical:M.canonical_paths)
   in
   let writable =
-    dedup [] (writable_dirs cfg @ git_worktree_dirs ~cwd @ extra_writable_dirs mechanism)
+    dedup [] (writable_dirs cfg @ git_worktree_dirs ~cwd:root @ extra_writable_dirs mechanism)
   in
-  M.command ~program ~cwd ~read_only ~writable ~argv
+  M.command ~program ~cwd ~root ~read_only ~writable ~argv
 
 let missing_message cfg =
   match requested_mechanism cfg with
@@ -342,13 +351,15 @@ let missing_message cfg =
        sandbox.mechanism, or disable the sandbox with sandbox=off"
 
 (* Build the executable and argv for one shell command, wrapping it in the configured sandbox
-   when a mechanism is available. *)
-let command cfg ~cwd ~shell ~argv =
+   when a mechanism is available. [root] defaults to [cwd] and names the directory whose tree
+   stays accessible inside the sandbox. *)
+let command ?root cfg ~cwd ~shell ~argv =
+  let root = Option.value root ~default:cwd in
   match mode cfg with
   | Off -> Ok (shell, argv)
   | mode -> (
       match resolve cfg with
-      | Some (mechanism, program) -> Ok (build mechanism program cfg ~cwd ~argv)
+      | Some (mechanism, program) -> Ok (build mechanism program cfg ~cwd ~root ~argv)
       | None -> if mode = On then Error (missing_message cfg) else Ok (shell, argv))
 
 let rec real_path path =
@@ -369,8 +380,8 @@ let resolved_write_target ~cwd path =
   let parent = Filename.dirname path in
   Filename.concat (real_path parent) (Filename.basename path)
 
-let write_allowed cfg ~cwd path =
+let write_allowed ?root cfg ~cwd path =
   if not (enabled cfg) then true
   else
-    let root = Paths.canonical cwd in
+    let root = Paths.canonical (Option.value root ~default:cwd) in
     Paths.is_subpath ~root (resolved_write_target ~cwd path)

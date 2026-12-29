@@ -31,6 +31,7 @@ and ctx = {
   env : Eio_unix.Stdenv.base;
   sw : Eio.Switch.t;
   cwd : string;
+  root : string;
   session_id : string;
   tasks : Task.registry;
   cfg : Config.t;
@@ -237,12 +238,12 @@ let read_params =
 (* ---- write ---- *)
 
 let sandbox_write_denied ctx action path =
-  if Sandbox.write_allowed ctx.cfg ~cwd:ctx.cwd path then None
+  if Sandbox.write_allowed ctx.cfg ~root:ctx.root ~cwd:ctx.cwd path then None
   else
     Some
       (Printf.sprintf "%s: %s: write denied: sandbox confines writes to %s" action
          (display_tool_path ctx path)
-         (display_tool_path ctx (Paths.canonical ctx.cwd)))
+         (display_tool_path ctx (Paths.canonical ctx.root)))
 
 let write_denied ctx action path =
   match sandbox_write_denied ctx action path with
@@ -562,7 +563,7 @@ let bash_tool ctx args =
                       if max_ms > 0 && requested > max_ms then max_ms else requested
                   | None -> Config.duration_ms ctx.cfg "bash.timeout"
                 in
-                (match Task.prepare_command ~cfg:ctx.cfg ~cwd:ctx.cwd ~command with
+                (match Task.prepare_command ~root:ctx.root ~cfg:ctx.cfg ~cwd:ctx.cwd ~command with
                 | Error message -> message
                 | Ok (executable, argv) ->
                 let task = Task.create_task ~registry:ctx.tasks ~session_id:ctx.session_id ?name ~command () in
@@ -635,10 +636,11 @@ let bash_description ?(sandbox = false) ~tasks () =
   in
   if sandbox then
     body
-    ^ "\n- The filesystem sandbox keeps the session working directory, /tmp, and any directories \
-       listed in `sandbox.writable` (plus the Git metadata of a linked worktree) writable; only \
-       system directories and any listed in `sandbox.unveil` are readable, so commands that \
-       read or write elsewhere fail."
+    ^ "\n- The filesystem sandbox keeps the directory tree inhabited by the daemon (which \
+       contains the session working directory), /tmp, and any directories listed in \
+       `sandbox.writable` (plus the Git metadata of a linked worktree) writable; only system \
+       directories and any listed in `sandbox.unveil` are readable, so commands that read or \
+       write elsewhere fail."
   else body
 
 let bash_params ~tasks =
