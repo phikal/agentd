@@ -19,7 +19,7 @@
 
 - `agentctl continue` is now `agentctl do --resume=latest` end to end: the client resolves the
   newest session for the directory itself and sends its id as `resume_id`, and the daemon
-  protocol no longer carries a `continue` parameter (generation 6). A missing session is
+  protocol no longer carries a `continue` parameter (generation 7). A missing session is
   therefore reported before the run starts, the same way for `continue` and `--resume=latest`.
 
 - The filesystem sandbox can be turned off without changing configuration:
@@ -62,14 +62,6 @@
   afterwards continues that session. Its transcript is plain text with semantic markers instead
   of colours or backgrounds, `Tab` shows or hides tool output, `/effort` selects reasoning
   effort, and `/queue` edits, starts, deletes, or reorders queued prompts.
-
-- Waiting runs can be changed before they start. `agentctl queue hold ID`,
-  `agentctl queue release ID`, `agentctl queue move ID POSITION`, and
-  `agentctl queue edit ID [PROMPT...]` hold a queued run so the worker skips it at the head of
-  the queue, release it again, move it to another place in its directory queue, or replace its
-  prompt, reporting the updated run summary (one JSON object with `--json`). A new daemon
-  method `run_update` carries the same edits over the protocol, which bumped it to generation 5, and
-  run summaries and `agentctl queue` report each run's prompt and whether it is held.
 
 - `agentd-do` and `agentd-shell` are folded into `agentctl` as `agentctl do`,
   `agentctl shell`, and `agentctl continue` for resuming the newest session. `agentctl` is now

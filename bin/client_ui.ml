@@ -918,16 +918,6 @@ let status_command ~(opts : opts) rest =
       prerr_endline "usage: agentctl status [DIR]";
       2
 
-(* Request parameters for editing a waiting run; omitted fields leave that part unchanged. *)
-let run_update_params ~cwd ~run_id ~prompt ~position ~held =
-  Jsonu.obj
-    ([ Jsonu.field "cwd" (`String cwd); Jsonu.field "run_id" (`String run_id) ]
-    @ (match prompt with Some text -> [ Jsonu.field "prompt" (`String text) ] | None -> [])
-    @ (match position with
-      | Some position -> [ Jsonu.field "position" (`Int position) ]
-      | None -> [])
-    @ match held with Some held -> [ Jsonu.field "held" (`Bool held) ] | None -> [])
-
 let print_run_summary (run : Jsonu.t) =
   let state = Option.value (Jsonu.get_string "state" run) ~default:"?" in
   let position =
@@ -935,63 +925,22 @@ let print_run_summary (run : Jsonu.t) =
     | Some position when state = "queued" -> Printf.sprintf "  q%d" position
     | _ -> ""
   in
-  let held = if Jsonu.get_bool "held" run = Some true then "  held" else "" in
   print_plain_line
-    (Printf.sprintf "%s  %s  %s/%s  session %s%s%s"
+    (Printf.sprintf "%s  %s  %s/%s  session %s%s"
        (Option.value (Jsonu.get_string "run_id" run) ~default:"?")
        state
        (Option.value (Jsonu.get_string "provider" run) ~default:"?")
        (Option.value (Jsonu.get_string "model" run) ~default:"?")
        (Option.value (Jsonu.get_string "session_id" run) ~default:"(none)")
-       position held)
+       position)
 
-let run_update_command ~(opts : opts) ~cwd ~run_id ~prompt ~position ~held =
-  Mirage_crypto_rng_unix.use_default ();
-  Eio_main.run @@ fun env ->
-  match
-    Client.with_daemon ~auto_spawn:false ~env ~cwd (fun conn _daemon ->
-        Client.call ~env conn ~method_name:"run_update"
-          ~params:(run_update_params ~cwd ~run_id ~prompt ~position ~held))
-  with
-  | Error e | Ok (Error e) ->
-      prerr_plain_line (error_prefix ^ e);
-      1
-  | Ok (Ok result) ->
-      let summary = Option.value (Jsonu.get_obj "run" result) ~default:result in
-      if opts.json then print_record ~mode:Json summary else print_run_summary summary;
-      0
-
-let queue_usage =
-  "usage: agentctl queue [DIR]\n\
-  \       agentctl queue hold ID\n\
-  \       agentctl queue release ID\n\
-  \       agentctl queue move ID POSITION\n\
-  \       agentctl queue edit ID [PROMPT...]"
+let queue_usage = "usage: agentctl queue [DIR]"
 
 (* 'agentctl queue': list the runs the daemon inhabiting a directory knows about, so a run id
-   can be found later for 'agentctl attach', and change a waiting run before it starts: replace
-   its prompt, move it to another queue position, or hold and release it. Never starts a
-   daemon. *)
+   can be found later for 'agentctl attach' or 'agentctl cancel'. Never starts a daemon. *)
 let runs_command ~(opts : opts) rest =
   let cwd = Paths.canonical (Sys.getcwd ()) in
   match rest with
-  | "hold" :: [ run_id ] ->
-      run_update_command ~opts ~cwd ~run_id ~prompt:None ~position:None ~held:(Some true)
-  | "release" :: [ run_id ] ->
-      run_update_command ~opts ~cwd ~run_id ~prompt:None ~position:None ~held:(Some false)
-  | "move" :: [ run_id; position ] -> (
-      match int_of_string_opt position with
-      | Some position when position >= 1 ->
-          run_update_command ~opts ~cwd ~run_id ~prompt:None ~position:(Some position)
-            ~held:None
-      | _ ->
-          prerr_endline queue_usage;
-          2)
-  | "edit" :: run_id :: prompt_args ->
-      let prompt =
-        if prompt_args = [] then read_all_stdin () else String.concat " " prompt_args
-      in
-      run_update_command ~opts ~cwd ~run_id ~prompt:(Some prompt) ~position:None ~held:None
   | [] | [ _ ] ->
       let dir = match rest with [] -> cwd | d :: _ -> Paths.canonical d in
       Mirage_crypto_rng_unix.use_default ();

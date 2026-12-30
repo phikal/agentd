@@ -167,7 +167,7 @@ _agentctl_completion()
 {
     local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
     local commands='do continue shell repl attach sessions list status queue providers models stop kill help version'
-    local command='' positional=0 first_positional='' i word
+    local command='' positional=0 i word
     COMPREPLY=()
 
     for ((i = 1; i < COMP_CWORD; i++)); do
@@ -180,9 +180,6 @@ _agentctl_completion()
                 if [[ -z $command ]]; then
                     command=$word
                 else
-                    if ((positional == 0)); then
-                        first_positional=$word
-                    fi
                     ((positional += 1))
                 fi
                 ;;
@@ -221,23 +218,9 @@ _agentctl_completion()
     if ((positional == 0)); then
         case $command in
             attach) _agentd_runs "$current" ;;
-            queue)
-                local directory
-                _agentd_words $'hold\nrelease\nmove\nedit' "$current"
-                while IFS= read -r directory; do
-                    [[ -n $directory ]] && COMPREPLY+=("$directory")
-                done < <(compgen -d -- "$current")
-                compopt -o filenames 2>/dev/null || true
-                ;;
-            sessions|status|stop|kill) _agentd_directories "$current" ;;
+            sessions|status|stop|kill|queue) _agentd_directories "$current" ;;
             models) _agentd_providers "$current" ;;
             help) _agentd_words "$commands" "$current" ;;
-        esac
-    fi
-
-    if ((positional == 1)) && [[ $command == queue ]]; then
-        case $first_positional in
-            hold|release|move|edit) _agentd_runs "$current" ;;
         esac
     fi
 }

@@ -27,8 +27,6 @@
                                                streams events, then a result
      attach          cwd, run_id, after?        streams events after [after], then the result
      runs            cwd?                       run summaries for the directory or daemon
-     run_update      cwd?, run_id, prompt?,     run: the updated run summary
-                     position?, held?
      compact         cwd, session_id, focus?    streams item events, then compacted
      tasks           session_id                 tasks: id, name, command, status, running
      task_kill       session_id, id             killed
@@ -58,13 +56,7 @@
    finishes it as interrupted, or requests cancellation of an executing run; without one it
    cancels every active run.
 
-   [run_update] edits a waiting run before it starts: [prompt] replaces its text, [position]
-   moves it to that 1-based place in its directory queue, and [held] holds it (true) so the
-   worker will not claim it even at the head of the queue, or releases it (false). The prompt
-   and position of a run that has already started cannot be changed; a hold on such a run is
-   ignored. The result carries the run's updated summary in [run].
-
-   [runs] summaries carry run_id, cwd, session_id, provider, model, prompt, held, started,
+   [runs] summaries carry run_id, cwd, session_id, provider, model, prompt, started,
    last_seq, state (queued, running, or finished), active, and queue_position when queued.
    Finished runs are pruned once a daemon keeps more than sixteen; live runs are never pruned.
 
@@ -90,7 +82,7 @@ type conn = {
 
 (* Wire protocol generation reported by [hello] and [status] and checked by every client before it
    sends a request. Daemons built before the field existed report nothing, which reads as 0. *)
-let version = 6
+let version = 7
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
   let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in

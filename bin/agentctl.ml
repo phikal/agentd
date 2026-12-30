@@ -17,7 +17,7 @@ let subcommands =
     ("sessions", "list recorded sessions for a directory");
     ("list", "list running daemons");
     ("status", "show the daemon inhabiting a directory");
-    ("queue", "list the runs a daemon knows about and edit waiting ones");
+    ("queue", "list the runs a daemon knows about");
     ("providers", "list configured providers");
     ("models", "list a provider's available models");
     ("stop", "gracefully stop a daemon and its sub-daemons");
@@ -199,12 +199,7 @@ let print_command_help command =
     | "continue" -> "agentctl continue [OPTIONS] [PROMPT...]"
     | "shell" -> "agentctl shell [OPTIONS]"
     | "attach" -> "agentctl attach [OPTIONS] [ID]"
-    | "queue" ->
-        "agentctl queue [OPTIONS] [DIR]\n\
-        \       agentctl queue hold ID\n\
-        \       agentctl queue release ID\n\
-        \       agentctl queue move ID POSITION\n\
-        \       agentctl queue edit ID [PROMPT...]"
+    | "queue" -> "agentctl queue [OPTIONS] [DIR]"
     | "sessions" | "status" | "stop" | "kill" ->
         Printf.sprintf "agentctl %s [OPTIONS] [DIR]" command
     | "providers" -> "agentctl providers [OPTIONS]"

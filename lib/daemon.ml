@@ -134,7 +134,6 @@ let run_summary_json (summary : Runs.summary) =
       Jsonu.f_string "provider" summary.provider;
       Jsonu.f_string "model" summary.model;
       Jsonu.field "prompt" (`String summary.prompt);
-      Jsonu.field "held" (`Bool summary.held);
       Jsonu.field "started" (`Float summary.started);
       Jsonu.field "last_seq" (`Int summary.last_seq);
       Jsonu.field "state" (`String (Runs.status_text summary.status));
@@ -401,32 +400,6 @@ let handle_attach (st : state) conn ~id ~params =
       match Runs.find st.runs run_id with
       | Some run -> follow_run conn ~id run ~after
       | None -> Protocol.send conn (Protocol.error ~id ("no such run: " ^ run_id)))
-
-let handle_run_update (st : state) conn ~id ~params =
-  let run_id = Option.value (Jsonu.get_string "run_id" params) ~default:"" in
-  let cwd =
-    match Jsonu.get_string "cwd" params with
-    | Some cwd -> Paths.canonical cwd
-    | None -> st.daemon.root
-  in
-  match Runs.find st.runs run_id with
-  | Some run -> (
-      match
-        Runs.update st.runs ~id:run_id
-          ~prompt:(Jsonu.get_string "prompt" params)
-          ~position:(Jsonu.get_int "position" params)
-          ~held:(Jsonu.get_bool "held" params)
-      with
-      | Error message -> Protocol.send conn (Protocol.error ~id message)
-      | Ok () ->
-          Protocol.send conn
-            (Protocol.result ~id
-               [ Jsonu.field "run" (run_summary_json (Runs.summary st.runs run)) ]))
-  | None -> (
-      match Registry.owner_of cwd with
-      | Some owner when owner.id <> st.daemon.id ->
-          forward_request st conn ~id ~method_name:"run_update" ~params ~target_socket:owner.socket
-      | _ -> Protocol.send conn (Protocol.error ~id ("no such run: " ^ run_id)))
 
 let handle_runs (st : state) conn ~id ~params =
   let cwd = Jsonu.get_string "cwd" params in
@@ -701,7 +674,6 @@ let dispatch (st : state) conn ~id ~method_name ~params =
       else handle_prompt st conn ~id ~params
   | "attach" -> handle_attach st conn ~id ~params
   | "runs" -> handle_runs st conn ~id ~params
-  | "run_update" -> handle_run_update st conn ~id ~params
   | "compact" -> handle_compact st conn ~id ~params
   | "tasks" -> handle_tasks st conn ~id ~params
   | "task_kill" -> handle_task_kill st conn ~id ~params
