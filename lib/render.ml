@@ -14,25 +14,24 @@
    background task's output — follows on tab-indented rows, so it reads as output and never as
    another annotation. *)
 
-let one_line text =
-  let buf = Buffer.create (String.length text) in
-  String.iter
-    (fun c -> if c = '\n' || c = '\r' then Buffer.add_char buf ' ' else Buffer.add_char buf c)
-    text;
-  Buffer.contents buf
-
 let summarize_arguments tool_name args =
   match Jsonu.parse_opt args with
   | Some json -> (
       match tool_name with
       | "bash" -> (
-          match Jsonu.get_string "command" json with Some c -> one_line c | None -> one_line args)
+          match Jsonu.get_string "command" json with
+          | Some c -> Text.one_line c
+          | None -> Text.one_line args)
       | "read" | "write" | "edit" -> (
-          match Jsonu.get_string "path" json with Some p -> one_line p | None -> one_line args)
+          match Jsonu.get_string "path" json with
+          | Some p -> Text.one_line p
+          | None -> Text.one_line args)
       | "wait" -> (
-          match Jsonu.get_string "id" json with Some id -> one_line id | None -> one_line args)
-      | _ -> one_line args)
-  | None -> one_line args
+          match Jsonu.get_string "id" json with
+          | Some id -> Text.one_line id
+          | None -> Text.one_line args)
+      | _ -> Text.one_line args)
+  | None -> Text.one_line args
 
 let gutter_lines output =
   let lines = String.split_on_char '\n' output in

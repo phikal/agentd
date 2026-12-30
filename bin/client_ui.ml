@@ -29,8 +29,6 @@ type opts = {
   prompt_args : string list;
 }
 
-let nonempty = function Some "" | None -> None | Some v -> Some v
-
 (* How a run writes its records to standard output: nothing but the assistant's text, or one
    JSON object per line ([--json]). *)
 type output_mode = Plain | Json
@@ -588,7 +586,7 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
       state.selection <-
         {
           state.selection with
-          effort = nonempty (Jsonu.get_string "effort" result);
+          effort = Selection.nonempty (Jsonu.get_string "effort" result);
         }
 
 (* Run one '!' command in a shell from the session directory, printing its combined output as
