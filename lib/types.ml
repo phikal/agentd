@@ -1,7 +1,8 @@
 (* SPDX-License-Identifier: AGPL-3.0-or-later *)
 
 (* Provider-independent conversation records and usage accounting. The canonical conversation is a
-   flat list of items; compaction appends a seed and context windows start there.
+   flat list of items; compaction appends a seed and model requests use [context_window], which
+   keeps the newest user prompt verbatim.
 
    Item kinds as serialized in session files and the --json stream: [user] and [assistant]
    (text, optional origin), [tool_call] (call_id, tool_name, arguments as a JSON string),
@@ -110,19 +111,38 @@ let item_token_estimate = function
 
 let tokens_of_items items = List.fold_left (fun acc i -> acc + item_token_estimate i) 0 items
 
-(* Index of the newest compaction seed, or 0 when there is none. *)
-let context_floor items =
-  let rec last_seed idx best = function
-    | [] -> best
-    | User { origin = Some Compact_seed; _ } :: rest -> last_seed (idx + 1) idx rest
-    | _ :: rest -> last_seed (idx + 1) best rest
-  in
-  last_seed 0 0 items
+let is_compact_seed = function
+  | User { origin = Some Compact_seed; _ } -> true
+  | _ -> false
 
+(* The conversation a model request sees: the newest compaction seed stands for the earlier
+   context, and everything recorded after it is new. A seed appended after the newest user
+   prompt (compaction in the middle of a turn) summarizes that turn, but the user's prompt
+   itself is preserved verbatim right behind the seed: a summary must never replace the
+   request the model is answering. *)
 let context_window items =
-  let floor = context_floor items in
-  let rec drop n l = if n <= 0 then l else match l with [] -> [] | _ :: t -> drop (n - 1) t in
-  drop floor items
+  let indexed = List.mapi (fun i item -> (i, item)) items in
+  let newest_seed =
+    List.fold_left
+      (fun acc (i, item) -> if is_compact_seed item then Some (i, item) else acc)
+      None indexed
+  in
+  match newest_seed with
+  | None -> items
+  | Some (seed_index, seed) ->
+      let after_seed =
+        List.filter_map (fun (i, item) -> if i > seed_index then Some item else None) indexed
+      in
+      let newest_prompt =
+        List.fold_left
+          (fun acc (i, item) ->
+            match item with User { origin = None; _ } -> Some (i, item) | _ -> acc)
+          None indexed
+      in
+      (match newest_prompt with
+      | Some (prompt_index, prompt) when prompt_index < seed_index ->
+          seed :: prompt :: after_seed
+      | _ -> seed :: after_seed)
 
 (* ---- JSON serialization ---- *)
 

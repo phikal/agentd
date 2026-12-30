@@ -643,6 +643,9 @@ before a model request when estimated context usage crosses
 .Ev AGENTD_COMPACT_THRESHOLD
 percent of
 .Ev AGENTD_CONTEXT_LIMIT .
+A new prompt is recorded after the seed and always stays in the model's
+context verbatim, so compaction never replaces the current request with the
+summary.
 It is turned off with
 .Ev AGENTD_COMPACT_AUTO Ns = Ns Cm 0 ,
 by starting the daemon with

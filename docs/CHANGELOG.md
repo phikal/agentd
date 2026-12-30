@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Automatic compaction no longer drops the prompt that triggered a run. Compaction ran after
+  the new prompt was recorded and appended its seed behind it, so after compaction the model's
+  context started at the seed and the current prompt was gone; the model answered an earlier
+  task from the summary instead of the current request. Compaction now runs before the prompt
+  is recorded, and a context window always keeps the newest user prompt verbatim behind the
+  seed, including when compaction runs in the middle of a turn.
+
 - The daemon's handshake and `status` are one `status` method: `hello` is gone, and clients
   learn the daemon's version and protocol generation from `status`. The daemon also no longer
   serves the `ping`, `providers`, `sessions`, `session_info`, `compact`, `tasks`, and `task_kill`

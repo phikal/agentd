@@ -963,6 +963,38 @@ let test_e2e_no_compact () =
       check (option string) "the daemon serves both turns"
         (Some "daemon two") (Jsonu.get_string "text" (result_fields resumed.stdout)))
 
+(* Automatic compaction summarizes the earlier context and leaves the prompt that triggered
+   the run verbatim after the seed, so the model answers the current request instead of an old
+   task the seed happens to mention. The summarization request itself does not consume the new
+   prompt: compaction runs before the prompt is recorded. *)
+let test_e2e_compact_prompt () =
+  with_integration
+    ~script_text:
+      "text first answer\nend-turn\ntext seed body\nend-turn\ntext second answer\nend-turn\n"
+    "compact-prompt" (fun t ->
+      write_file (Filename.concat t.config "agentd/config.sh")
+        "export AGENTD_COMPACT_THRESHOLD=1\nexport AGENTD_CONTEXT_LIMIT=10\n";
+      let transcript = Filename.concat t.root "transcript.txt" in
+      let input = Filename.concat t.root "shell-input.txt" in
+      write_file input "first task\nsecond task here\n";
+      let shell =
+        agentd_shell ~stdin_path:input t [ "--provider"; "mock" ]
+          [ ("AGENTD_TRANSCRIPT", transcript) ]
+      in
+      check int "shell exit 0" 0 (exit_code shell);
+      check bool "both prompts are answered" true
+        (contains_substring ~sub:"first answer" shell.stdout
+        && contains_substring ~sub:"second answer" shell.stdout);
+      let text = Option.value (Paths.read_file_opt transcript) ~default:"" in
+      check int "the new prompt is not part of the summarization request" 1
+        (count_substring ~sub:"second task here" text);
+      check bool "the model sees the seed followed by the current prompt" true
+        (contains_substring
+           ~sub:
+             "-- user (compaction seed) --\nSummary of earlier conversation:\n\nseed body\n\
+              -- user --\nsecond task here\n"
+           text))
+
 let test_e2e_resume () =
   let script =
     "text first answer\nusage in=4 out=1\nend-turn\n\
@@ -2613,6 +2645,7 @@ let tests =
     test_case "client stops reading" `Quick test_e2e_client_stops_reading;
     test_case "sandbox" `Quick test_e2e_sandbox;
     test_case "no compact" `Quick test_e2e_no_compact;
+    test_case "compact prompt" `Quick test_e2e_compact_prompt;
     test_case "resume" `Quick test_e2e_resume;
     test_case "stdin prompt" `Quick test_e2e_stdin_prompt;
     test_case "stdin context" `Quick test_e2e_stdin_context;

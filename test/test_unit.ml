@@ -59,16 +59,28 @@ let test_types_roundtrip () =
     | None -> fail "item failed to decode"
   in
   List.iter roundtrip items;
-  check int "context floor" 0 (Types.context_floor items);
+  let json item = Jsonu.to_string (Types.item_to_json item) in
+  let check_window name expected actual =
+    check bool name true
+      (List.map (fun item -> json item) expected
+      = List.map (fun item -> json item) (Types.context_window actual))
+  in
+  check_window "window without a seed" items items;
   let seed = Types.User { text = "summary"; origin = Some Types.Compact_seed } in
-  let compacted = seed :: items in
-  check int "context floor at seed" 0 (Types.context_floor compacted);
-  check int "window starts at seed" (List.length compacted)
-    (List.length (Types.context_window compacted));
-  let compacted_mid = List.filteri (fun i _ -> i < 2) items @ (seed :: List.filteri (fun i _ -> i >= 2) items) in
-  check int "context floor mid list" 2 (Types.context_floor compacted_mid);
-  check int "window from mid seed" (List.length compacted_mid - 2)
-    (List.length (Types.context_window compacted_mid))
+  let prompt = Types.User { text = "first"; origin = None } in
+  let answer = Types.Assistant { text = "one"; origin = None } in
+  let later_prompt = Types.User { text = "second"; origin = None } in
+  let later_answer = Types.Assistant { text = "two"; origin = None } in
+  let second_seed = Types.User { text = "summary two"; origin = Some Types.Compact_seed } in
+  check_window "seed before the prompt" [ seed; prompt; answer ] [ seed; prompt; answer ];
+  check_window "seed after the prompt keeps the prompt verbatim"
+    [ seed; prompt ] [ prompt; answer; seed ];
+  check_window "a newer prompt is kept after an older seed"
+    [ seed; later_prompt; later_answer ]
+    [ prompt; answer; seed; later_prompt; later_answer ];
+  check_window "a mid-turn seed keeps the newest prompt"
+    [ second_seed; later_prompt ]
+    [ prompt; answer; seed; later_prompt; later_answer; second_seed ]
 
 let test_diff () =
   Eio_main.run @@ fun env ->

@@ -61,8 +61,9 @@ val text_token_estimate : string option -> int
 val item_token_estimate : item -> int
 val tokens_of_items : item list -> int
 
-(* Index of the newest compaction seed, or 0 when there is none. *)
-val context_floor : item list -> int
+(* The model-facing conversation: the newest compaction seed followed by the context it did
+   not summarize, with the newest user prompt kept verbatim behind the seed when compaction
+   ran after that prompt was recorded. *)
 val context_window : item list -> item list
 
 (* ---- JSON serialization ---- *)

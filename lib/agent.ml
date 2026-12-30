@@ -219,7 +219,6 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                 items := !items @ [ item ];
                 emit_item item
               in
-              append_item (Types.User { text = prompt_text; origin = prompt_origin });
                   (* The model the provider reports having served a turn. A router such as
                      OpenRouter answers with a model of its own choosing, so the model that did
                      the work can differ from the one that was requested; attribution follows
@@ -377,11 +376,19 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                     let threshold = max 1 (Config.int cfg "compact.threshold") in
                     tokens * 100 >= limit * threshold
                   in
+                  let prompt_recorded = ref false in
                   let rec loop () =
                     Cancel.check req.cancel;
                     if max_turns > 0 && !turns_done >= max_turns then finish `Max_turns None None
                     else begin
+                      (* Compact the earlier context before recording a new prompt, so the seed
+                         precedes the prompt in the session and the prompt itself stays in the
+                         model's context. *)
                       if should_auto_compact () then ignore (compact_now ());
+                      if not !prompt_recorded then begin
+                        prompt_recorded := true;
+                        append_item (Types.User { text = prompt_text; origin = prompt_origin })
+                      end;
                       let notes = Task.drain_finished ~session_id:owner_id tasks in
                       List.iter
                         (fun text -> append_item (Types.User { text; origin = Some Types.Task_note }))
