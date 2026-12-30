@@ -34,11 +34,9 @@ let test_types_roundtrip () =
       context_limit = Some 128000;
       provenance =
         {
-          Types.provider_label = Some "P";
           model_label = None;
           effort = Some "high";
           served_model = Some "served";
-          route = None;
           response_id = Some "resp-1";
         };
     }

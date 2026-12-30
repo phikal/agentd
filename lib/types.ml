@@ -15,8 +15,8 @@
 
    A [turn_usage] item carries a [usage] object (input, output, cached, cache_write, cost) plus
    elapsed_ms, in_tokens, cost_total, cost_estimated, context_limit, served_model, response_id,
-   provider_label, model_label, effort, and route; absent values are omitted. Readers ignore
-   record kinds and fields they do not recognize. *)
+   model_label, and effort; absent values are omitted. Readers ignore record kinds and fields
+   they do not recognize. *)
 
 type usage = {
   input : int option;
@@ -42,23 +42,14 @@ let add_usage a b =
   }
 
 type provenance = {
-  provider_label : string option;
   model_label : string option;
   effort : string option;
   served_model : string option;
-  route : string option;
   response_id : string option;
 }
 
 let empty_provenance =
-  {
-    provider_label = None;
-    model_label = None;
-    effort = None;
-    served_model = None;
-    route = None;
-    response_id = None;
-  }
+  { model_label = None; effort = None; served_model = None; response_id = None }
 
 type turn_usage = {
   usage : usage;
@@ -166,21 +157,17 @@ let usage_of_json json =
 
 let provenance_to_fields (p : provenance) =
   [
-    Jsonu.f_string "provider_label" p.provider_label;
     Jsonu.f_string "model_label" p.model_label;
     Jsonu.f_string "effort" p.effort;
     Jsonu.f_string "served_model" p.served_model;
-    Jsonu.f_string "route" p.route;
     Jsonu.f_string "response_id" p.response_id;
   ]
 
 let provenance_of_json json =
   {
-    provider_label = Jsonu.get_string "provider_label" json;
     model_label = Jsonu.get_string "model_label" json;
     effort = Jsonu.get_string "effort" json;
     served_model = Jsonu.get_string "served_model" json;
-    route = Jsonu.get_string "route" json;
     response_id = Jsonu.get_string "response_id" json;
   }
 

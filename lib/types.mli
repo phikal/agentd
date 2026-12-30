@@ -17,11 +17,9 @@ val add_opt : ('a -> 'a -> 'a) -> 'a option -> 'a option -> 'a option
 val add_usage : usage -> usage -> usage
 
 type provenance = {
-  provider_label : string option;
   model_label : string option;
   effort : string option;
   served_model : string option;
-  route : string option;
   response_id : string option;
 }
 

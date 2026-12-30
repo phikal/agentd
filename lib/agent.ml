@@ -283,7 +283,6 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                             context_limit = Some (Config.context_limit cfg def);
                             provenance =
                               {
-                                Types.provider_label = None;
                                 (* A router's answer names the model that was actually served,
                                    which is what the record should be attributed to. *)
                                 model_label =
@@ -292,7 +291,6 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                                   | _ -> None);
                                 effort = resolved.effort;
                                 served_model;
-                                route = None;
                                 response_id;
                               };
                           };
