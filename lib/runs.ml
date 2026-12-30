@@ -43,7 +43,6 @@ type summary = {
   last_seq : int;
   status : status;
   queue_position : int option;
-  finished : bool;
 }
 
 type registry = {
@@ -271,7 +270,6 @@ let summary_locked registry (run : run) =
         last_seq = run.next_seq - 1;
         status = run.status;
         queue_position = position;
-        finished = run.result <> None;
       })
 
 let summary registry (run : run) =

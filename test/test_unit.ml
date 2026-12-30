@@ -1458,7 +1458,7 @@ let test_runs () =
     | Some result -> Jsonu.get_string "outcome" (Jsonu.obj result) = Some "complete"
     | None -> false);
   check bool "summary reports finished" true
-    (Runs.summary registry run).Runs.finished;
+    ((Runs.summary registry run).Runs.status = Runs.Finished);
   (* Live runs are never pruned; finished ones are dropped oldest first. *)
   let finish id =
     let run = Runs.create registry ~id ~cwd:"/tmp" in
