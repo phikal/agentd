@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- The new `no_network` setting (`AGENTD_NO_NETWORK`) denies shell commands and background tasks
+  network access through the sandbox mechanism: `bwrap` gets a private network namespace and
+  `seatbelt` denies all network operations. It applies even when `sandbox` is off, in which case
+  only the network is restricted, and a command fails rather than silently keeping network access
+  when no mechanism is available. The environment section from the prompt and the `bash` tool
+  description report the restriction.
+
 - `agentctl shell --in-process` runs the daemon inside the shell process instead of spawning a
   separate one. The daemon is registered and listens on its socket as usual while the shell is
   alive, but it stops before the shell returns and a killed shell takes it with it. When a daemon

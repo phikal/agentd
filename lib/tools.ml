@@ -654,7 +654,7 @@ let bash_tool ctx args =
                   else format_bash_result task
                 end))
 
-let bash_description ?(sandbox = false) ~tasks () =
+let bash_description ?(sandbox = false) ?(network_disabled = false) ~tasks () =
   let common =
     "Run a shell command via bash -c (POSIX sh -c where bash is unavailable). Returns combined \
      stdout+stderr plus exit code. Prefer the native read/edit/write tools for ordinary file \
@@ -677,13 +677,19 @@ let bash_description ?(sandbox = false) ~tasks () =
       ^ "- Default timeout is 120s; pass `timeout_seconds` for slow commands (test suites, \
          builds). The harness enforces a hard ceiling."
   in
-  if sandbox then
+  let body =
+    if sandbox then
+      body
+      ^ "\n- The filesystem sandbox keeps the directory tree inhabited by the daemon (which \
+         contains the session working directory), /tmp, and any directories listed in \
+         `sandbox.writable` (plus the Git metadata of a linked worktree) writable; only system \
+         directories and any listed in `sandbox.unveil` are readable, so commands that read or \
+         write elsewhere fail."
+    else body
+  in
+  if network_disabled then
     body
-    ^ "\n- The filesystem sandbox keeps the directory tree inhabited by the daemon (which \
-       contains the session working directory), /tmp, and any directories listed in \
-       `sandbox.writable` (plus the Git metadata of a linked worktree) writable; only system \
-       directories and any listed in `sandbox.unveil` are readable, so commands that read or \
-       write elsewhere fail."
+    ^ "\n- Network access is disabled: commands that reach the network fail."
   else body
 
 let bash_params ~tasks =
@@ -788,7 +794,9 @@ let definitions cfg =
       { name = "write"; description = write_description; params = write_params; run = write_tool };
       {
         name = "bash";
-        description = bash_description ~sandbox:(Sandbox.enabled cfg) ~tasks ();
+        description =
+          bash_description ~sandbox:(Sandbox.enabled cfg)
+            ~network_disabled:(Sandbox.network_disabled cfg) ~tasks ();
         params = bash_params ~tasks;
         run = bash_tool;
       };

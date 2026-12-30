@@ -132,6 +132,8 @@ let environment_section ~cwd ~root ~model ~shell ~cfg =
           (match Sandbox.resolve cfg with
           | Some (mechanism, _) -> " with " ^ Sandbox.mechanism_name mechanism
           | None -> "")));
+  (if Sandbox.network_disabled cfg then
+     line "Network" "unavailable to shell commands and background tasks");
   (match model with Some m -> line "Model" m | None -> ());
   (match git_root cwd with
    | Some root ->

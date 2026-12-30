@@ -118,6 +118,10 @@ let settings : setting list =
       description =
         "Colon-separated directories exposed read-only inside the sandbox in addition to the \
          default system set; everything else is inaccessible" };
+    { key = "no_network"; env = "AGENTD_NO_NETWORK"; default = "0"; value_kind = `Bool;
+      description =
+        "Prevent shell commands and background tasks from accessing the network (requires a \
+         sandbox mechanism)" };
     { key = "git.author_name"; env = "AGENTD_GIT_AUTHOR_NAME"; default = "";
       value_kind = `String;
       description =

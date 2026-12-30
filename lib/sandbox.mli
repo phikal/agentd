@@ -35,11 +35,15 @@ module type MECHANISM = sig
   val extra_writable_dirs : unit -> string list
 
   (* The executable and argv that run [argv] confined, given the resolved read-only and writable
-     directories. [root] is the directory tree kept accessible; [cwd] is where it starts. *)
+     directories. [root] is the directory tree kept accessible; [cwd] is where it starts.
+     [deny_network] blocks network access, and [confine_files] limits filesystem accesses to the
+     listed directories. *)
   val command :
     program:string ->
     cwd:string ->
     root:string ->
+    deny_network:bool ->
+    confine_files:bool ->
     read_only:string list ->
     writable:string list ->
     argv:string list ->
@@ -65,6 +69,9 @@ val resolve : Config.t -> (mechanism * string) option
 
 (* True when tool reads and writes should be confined to the session directory. *)
 val enabled : Config.t -> bool
+
+(* True when shell commands and background tasks must not access the network. *)
+val network_disabled : Config.t -> bool
 
 (* Build the executable and argv for one shell command, wrapping it in the configured sandbox
    when a mechanism is available. [root] defaults to [cwd] and names the directory whose tree

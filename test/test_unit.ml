@@ -602,6 +602,8 @@ let test_sandbox () =
                     (contains_substring ~sub:"--ro-bind /usr /usr" joined);
                   check bool "root remounted read-only" true
                     (contains_substring ~sub:"--remount-ro /" joined);
+                  check bool "network allowed by default" false
+                    (contains_substring ~sub:"--unshare-net" joined);
                   check bool "cwd bound writable" true
                     (contains_substring ~sub:("--bind " ^ Paths.canonical cwd) joined);
                   (match Sandbox.command cfg ~root ~cwd ~shell ~argv with
@@ -794,6 +796,86 @@ let test_sandbox () =
                         (contains_substring ~sub:"(literal \"/dev/null\")" profile)
                   | _ -> fail "expected sandbox-exec -p PROFILE COMMAND")
               | Error e -> fail ("unexpected seatbelt sandbox error: " ^ e));
+          (* no_network blocks network access through the mechanism, both alongside filesystem
+             confinement and on its own when sandbox is off. *)
+          let network_bwrap =
+            {
+              Config.env =
+                [
+                  ("AGENTD_SANDBOX", "on");
+                  ("AGENTD_SANDBOX_BWRAP", fake_bwrap);
+                  ("AGENTD_NO_NETWORK", "1");
+                ];
+            }
+          in
+          check bool "no_network detected" true (Sandbox.network_disabled network_bwrap);
+          with_env_var "PATH" outside (fun () ->
+              match Sandbox.command network_bwrap ~cwd ~shell ~argv with
+              | Ok (_, args) ->
+                  let joined = String.concat " " args in
+                  check bool "confined command gets a private network namespace" true
+                    (contains_substring ~sub:"--unshare-net" joined);
+                  check bool "confined command still remounts root read-only" true
+                    (contains_substring ~sub:"--remount-ro /" joined)
+              | Error e -> fail ("unexpected network bwrap error: " ^ e));
+          let network_only_bwrap =
+            {
+              Config.env =
+                [ ("AGENTD_SANDBOX", "off"); ("AGENTD_NO_NETWORK", "1") ];
+            }
+          in
+          check bool "network-only does not confine files" false
+            (Sandbox.enabled network_only_bwrap);
+          with_env_var "PATH" bin (fun () ->
+              match Sandbox.command network_only_bwrap ~cwd ~shell ~argv with
+              | Ok (executable, args) ->
+                  let joined = String.concat " " args in
+                  check string "network-only runs bwrap" fake_bwrap executable;
+                  check bool "network-only unshares the network" true
+                    (contains_substring ~sub:"--unshare-net" joined);
+                  check bool "network-only leaves the filesystem alone" true
+                    (contains_substring ~sub:"--bind / /" joined
+                    && not (contains_substring ~sub:"--remount-ro" joined))
+              | Error e -> fail ("unexpected network-only bwrap error: " ^ e));
+          with_env_var "PATH" outside (fun () ->
+              match Sandbox.command network_only_bwrap ~cwd ~shell ~argv with
+              | Ok _ -> fail "expected missing mechanism for no_network"
+              | Error message ->
+                  check bool "no_network reports the missing mechanism" true
+                    (contains_substring ~sub:"no_network" message
+                    && contains_substring ~sub:"bwrap" message));
+          with_env_var "PATH" bin (fun () ->
+              let confined = seatbelt [ ("AGENTD_NO_NETWORK", "1") ] in
+              (match Sandbox.command confined ~cwd ~shell ~argv with
+              | Ok (_, args) -> (
+                  match args with
+                  | _ :: "-p" :: profile :: _ ->
+                      check bool "seatbelt denies the network" true
+                        (contains_substring ~sub:"(deny network*)" profile);
+                      check bool "seatbelt still confines files" true
+                        (contains_substring ~sub:"(deny file-read*)" profile)
+                  | _ -> fail "expected sandbox-exec -p PROFILE COMMAND")
+              | Error e -> fail ("unexpected network seatbelt error: " ^ e));
+              let network_only =
+                {
+                  Config.env =
+                    [
+                      ("AGENTD_SANDBOX", "off");
+                      ("AGENTD_SANDBOX_MECHANISM", "seatbelt");
+                      ("AGENTD_NO_NETWORK", "1");
+                    ];
+                }
+              in
+              match Sandbox.command network_only ~cwd ~shell ~argv with
+              | Ok (_, args) -> (
+                  match args with
+                  | _ :: "-p" :: profile :: _ ->
+                      check bool "seatbelt network-only denies the network" true
+                        (contains_substring ~sub:"(deny network*)" profile);
+                      check bool "seatbelt network-only allows files" false
+                        (contains_substring ~sub:"(deny file-read*)" profile)
+                  | _ -> fail "expected sandbox-exec -p PROFILE COMMAND")
+              | Error e -> fail ("unexpected network-only seatbelt error: " ^ e));
           (* sandbox.seatbelt names the binary without a PATH lookup. *)
           with_env_var "PATH" outside (fun () ->
               let configured = seatbelt [ ("AGENTD_SANDBOX_SEATBELT", fake_sandbox_exec) ] in

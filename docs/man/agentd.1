@@ -245,6 +245,14 @@ is always included; default
 .It Ev AGENTD_SANDBOX_UNVEIL
 Colon-separated directories exposed read-only inside the sandbox in addition to
 the default system set; everything else is inaccessible; default empty.
+.It Ev AGENTD_NO_NETWORK
+Deny shell commands and background tasks network access through the sandbox
+mechanism, even when
+.Ev AGENTD_SANDBOX
+is
+.Cm off ;
+default
+.Cm 0 .
 .It Ev AGENTD_GIT_AUTHOR_NAME
 Author name for Git commits created by tools; default the model that made the
 commit.
@@ -542,6 +550,20 @@ The daemon, provider HTTP connections, and client and
 daemon-to-daemon Unix sockets stay outside the sandbox, and commands inside
 .Cm bash
 can connect to the daemon socket.
+.Pp
+.Ev AGENTD_NO_NETWORK
+additionally denies shell commands and background tasks network access through
+the selected mechanism:
+.Cm bwrap
+places them in a private network namespace and
+.Cm seatbelt
+denies all network operations.
+It applies even when
+.Ev AGENTD_SANDBOX
+is
+.Cm off ,
+in which case only the network is restricted; when no mechanism is available
+the command fails instead of silently keeping network access.
 .Pp
 .Ev AGENTD_SANDBOX
 controls whether confinement is wanted:
