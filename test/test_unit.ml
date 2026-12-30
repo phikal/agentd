@@ -80,7 +80,7 @@ let test_types_roundtrip () =
 let test_diff () =
   Eio_main.run @@ fun env ->
   let unified ?(old_text = "one\ntwo\nthree\n") ?(new_text = "one\nTWO\nthree\n") () =
-    Diff.unified ~env ~old_path:"a" ~new_path:"a" ~old_text ~new_text
+    Tools.unified ~env ~old_path:"a" ~new_path:"a" ~old_text ~new_text
   in
   (match unified () with
   | None -> fail "diff(1) produced no diff"

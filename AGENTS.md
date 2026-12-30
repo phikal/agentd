@@ -36,17 +36,29 @@ Modules under `lib/`:
   (request > resumed session > config/env).
 - `prompt.ml`: system prompt, environment section, `AGENTS.md`, and skills.
 - `llm.ml` and `turn.ml`: provider-independent stream events and the pure turn state machine.
-- `providers/`: per-provider model code: the dispatch/retry layer and model inference
-  (`provider.ml`), OpenAI Chat Completions (`provider_openai.ml`), Anthropic Messages
-  (`provider_anthropic.ml`), the scripted mock (`provider_mock.ml`), and the pure-OCaml
-  HTTP/HTTPS client (`http_client.ml`).
-- `agent.ml` and `compact.ml`: the turn loop, tool dispatch, session persistence, and context
-  compaction.
-- `tools.ml` and `task.ml`: read/write/edit/bash/wait tools and background process tasks.
-- `daemon.ml`, `registry.ml`, `protocol.ml`, `client.ml`: daemon, directory residence registry,
-  JSONL RPC framing, and client connection helpers.
-- `prompt.ml`, `render.ml`, `diag.ml`: model-facing prompt text, plain REPL rendering, and
-  optional trace/transcript logs.
+- `providers/`: per-provider model code: the adapter signature (`adapter.ml`), the
+  dispatch/retry layer (`provider.ml`), OpenAI Chat Completions (`provider_openai.ml`),
+  Anthropic Messages (`provider_anthropic.ml`), the scripted mock (`provider_mock.ml`), the
+  pure-OCaml HTTP/HTTPS client (`http_client.ml`), wire error and SSE framing (`wire.ml`), and
+  catalog ranking (`model_catalog.ml`).
+- `agent.ml`, `runs.ml`, and `compact.ml`: the turn loop and tool dispatch, the per-directory
+  run queue and event journal, and context compaction.
+- `tools.ml`, `task.ml`, and `sandbox.ml`: read/write/edit/bash/wait tools (including the
+  unified diffs they get from `diff(1)`), background process tasks, and the filesystem sandbox.
+- `daemon.ml`, `registry.ml`, `protocol.ml`, and `client.ml`: daemon, directory residence
+  registry, JSONL RPC framing, and client connection and daemon-spawning helpers.
+- `cancel.ml` and `child.ml`: cooperative cancellation and child-process handling (SIGPIPE
+  restoration and portable signal names).
+- `paths.ml`, `text.ml`, `jsonu.ml`, `ids.ml`, `version.ml`, and `man_page.ml`: paths and XDG
+  directories, plain-text sanitization and string helpers, JSON helpers, UUIDs, the version
+  string, and the embedded manual pages behind `--help`.
+- `repl.ml`, `render.ml`, `style.ml`, and `diag.ml`: client-side REPL shell escapes, plain
+  rendering, terminal styling, and optional trace/transcript logs.
+
+The executables live in `bin/`: `agentd.ml` starts a daemon, `agentctl.ml` defines and
+validates the command line, and `client_ui.ml` implements the subcommands, REPL, and output
+rendering. Pure client-side helpers (`repl.ml`, `render.ml`, `style.ml`) stay in `lib/` so the
+unit tests reach them without the binaries.
 
 The examples built on the CLI rather than on new core code live on their own branches rather
 than in this tree: `examples/mail` is an email front end that drives `agentctl do --json` and
@@ -82,7 +94,7 @@ requests use `Types.context_window` starting at the newest `compact_seed`.
   interactive REPL may emit SGR color attributes and the completion bell, controlled by
   `ui.color` and `ui.bell` (see `lib/style.ml`).
 - Use the standard tools and conventions instead of writing our own: `write` and `edit` get
-  their unified diffs from `diff(1)` (`lib/diff.ml`), and color follows the `NO_COLOR`,
+  their unified diffs from `diff(1)` (`lib/tools.ml`), and color follows the `NO_COLOR`,
   `CLICOLOR`, `CLICOLOR_FORCE`, `FORCE_COLOR`, and `TERM` environment variables rather than a
   policy of our own.
 - Configuration and environment variables use the `AGENTD_` prefix; provider credential variables

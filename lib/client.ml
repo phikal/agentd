@@ -18,6 +18,21 @@ let find_agentd_binary () =
       | Some path -> path
       | None -> Option.value (Paths.which "agentd") ~default:"agentd")
 
+(* Child-process environments: inherit the daemon environment with [overrides] replacing
+   inherited values. *)
+let env_with_overrides overrides =
+  if overrides = [] then Unix.environment ()
+  else
+    let overridden = List.map fst overrides in
+    let inherited =
+      Array.to_list (Unix.environment ())
+      |> List.filter (fun entry ->
+             match String.index_opt entry '=' with
+             | Some i -> not (List.mem (String.sub entry 0 i) overridden)
+             | None -> true)
+    in
+    Array.of_list (inherited @ List.map (fun (k, v) -> k ^ "=" ^ v) overrides)
+
 let spawn_daemon ~(env : Eio_unix.Stdenv.base) ~root : (unit, string) result =
   let exe = find_agentd_binary () in
   if not (Sys.file_exists exe) then
@@ -39,7 +54,7 @@ let spawn_daemon ~(env : Eio_unix.Stdenv.base) ~root : (unit, string) result =
               (1, null, `Blocking);
               (2, Eio_unix.Resource.fd error_w, `Blocking);
             ]
-          ~env:(Env.with_overrides [ ("AGENTD_DAEMONIZE", "1") ])
+          ~env:(env_with_overrides [ ("AGENTD_DAEMONIZE", "1") ])
           ~executable:exe [ exe; root ]
       in
       Eio.Flow.close error_w;

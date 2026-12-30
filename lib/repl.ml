@@ -35,7 +35,7 @@ let shell_escape line =
 let status_text = function
   | Exited 0 -> None
   | Exited n -> Some (Printf.sprintf "[exit %d]" n)
-  | Signaled s -> Some (Printf.sprintf "[signal %s]" (Posix_signal.name s))
+  | Signaled s -> Some (Printf.sprintf "[signal %s]" (Child.signal_name s))
 
 let strip_trailing_newlines text =
   let i = ref (String.length text) in

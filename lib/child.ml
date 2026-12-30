@@ -44,3 +44,39 @@ let wrap ~executable ~argv =
    command-line arguments. *)
 let handle_helper_mode () =
   if invoked_as_helper () then restore_and_exec ()
+
+(* Portable signal names.
+
+   OCaml 5 numbers the standard signals with the portable constants in [Sys] (negative values)
+   and reports a signalled child with the same encoding, so a signal number taken from
+   [Unix.waitpid] or Eio cannot be printed as a signal(7) number; it would show up as a
+   meaningless negative number. Name the signal instead, which is the same on every platform.
+   Anything outside the standard set keeps its number. *)
+
+let signal_names =
+  [
+    (Sys.sighup, "HUP");
+    (Sys.sigint, "INT");
+    (Sys.sigquit, "QUIT");
+    (Sys.sigill, "ILL");
+    (Sys.sigabrt, "ABRT");
+    (Sys.sigfpe, "FPE");
+    (Sys.sigkill, "KILL");
+    (Sys.sigsegv, "SEGV");
+    (Sys.sigpipe, "PIPE");
+    (Sys.sigalrm, "ALRM");
+    (Sys.sigterm, "TERM");
+    (Sys.sigusr1, "USR1");
+    (Sys.sigusr2, "USR2");
+    (Sys.sigchld, "CHLD");
+    (Sys.sigcont, "CONT");
+    (Sys.sigstop, "STOP");
+    (Sys.sigtstp, "TSTP");
+    (Sys.sigttin, "TTIN");
+    (Sys.sigttou, "TTOU");
+  ]
+
+let signal_name signum =
+  match List.assoc_opt signum signal_names with
+  | Some name -> name
+  | None -> string_of_int signum
