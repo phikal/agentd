@@ -1858,7 +1858,7 @@ let test_resolve_cheap () =
       let cfg = Config.load () in
       let requested = Selection.normalize { Selection.provider = Some "cfgprov"; model = None; effort = None } in
       (match
-         Agent.resolve_cheap ~cfg ~requested ~cwd:dir ~resume_id:None ~continue_session:false
+         Agent.resolve_cheap ~cfg ~requested ~cwd:dir ~resume_id:None
            ~inherited_session_id:None
        with
       | Error e -> fail ("expected the offline preflight to succeed: " ^ e)
@@ -1869,7 +1869,7 @@ let test_resolve_cheap () =
             resolved.model);
       let unknown = Selection.normalize { Selection.provider = Some "nope"; model = None; effort = None } in
       match
-        Agent.resolve_cheap ~cfg ~requested:unknown ~cwd:dir ~resume_id:None ~continue_session:false
+        Agent.resolve_cheap ~cfg ~requested:unknown ~cwd:dir ~resume_id:None
           ~inherited_session_id:None
       with
       | Ok _ -> fail "an unknown provider must not pass the offline preflight"
@@ -2031,7 +2031,6 @@ let test_discovery_cancellation () =
             Selection.normalize
               { Selection.provider = Some "ollama"; model = None; effort = None };
           resume_id = None;
-          continue_session = false;
           inherited_session_id = None;
           on_event =
             (fun (event : Agent.event) ->

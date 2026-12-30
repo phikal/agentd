@@ -109,13 +109,12 @@ let sandbox_fields = function
   | Some mode -> [ Jsonu.field "sandbox" (`String mode) ]
   | None -> []
 
-let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~resume_id ~continue ~credentials =
+let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~resume_id ~credentials =
   Jsonu.obj
     ([
        Jsonu.field "cwd" (`String cwd);
        Jsonu.field "prompt" (`String prompt);
        Jsonu.field "run_id" (`String run_id);
-       Jsonu.field "continue" (`Bool continue);
      ]
     @ selection_fields selection
     @ sandbox_fields sandbox
@@ -124,14 +123,12 @@ let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~resume_id ~continue 
 
 (* Ask the daemon to resolve the provider and model for [selection], including model inference,
    so one-shot runs and the REPL can fail before taking a prompt. *)
-let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~resume_id ~continue
-    ~credentials =
+let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~resume_id ~credentials =
   let params =
     Jsonu.obj
       ([ Jsonu.field "cwd" (`String cwd); Jsonu.f_string "model_hint" model_hint ]
       @ selection_fields selection
       @ sandbox_fields sandbox
-      @ [ Jsonu.field "continue" (`Bool continue) ]
       @ credential_fields credentials
       @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
   in
@@ -372,13 +369,12 @@ let emit_event_record ~mode ~cwd event =
     true
   end
 
-let run_once ~continue ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials
-    ~prompt =
+let run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~prompt =
   let mode = output_mode opts in
   let run_id = Ids.uuid () in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox:(sandbox_of_opts opts)
-      ~resume_id:!session ~continue ~credentials
+      ~resume_id:!session ~credentials
   in
   (* Plain output streams the same annotations as the REPL, so tool calls and background
      task reports are visible as they happen; structured record modes stream records
@@ -534,7 +530,7 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
   let sandbox = if no_sandbox then Some "off" else None in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox
-      ~resume_id:state.session_id ~continue:false ~credentials:state.credentials
+      ~resume_id:state.session_id ~credentials:state.credentials
   in
   let on_event, flush_line = stream_renderer ~style ~verbose () in
   let result, _ =
@@ -712,7 +708,7 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
   in
   match
     resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox:(sandbox_of_opts opts)
-      ~resume_id:opts.resume ~continue:false ~credentials
+      ~resume_id:opts.resume ~credentials
   with
   | Error message ->
       prerr_plain_line (error_prefix ^ message);
@@ -1207,9 +1203,8 @@ let resolved_resume_id ~cwd ~resume_id =
       | None -> Error "no session to resume for this directory; run 'agentctl sessions'")
   | other -> Ok other
 
-(* Run prompts in the daemon. [continue] is retained for the daemon protocol's session
-   resolution. *)
-let do_main ~continue opts rest =
+(* Run prompts in the daemon. *)
+let do_main opts rest =
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
   let cfg = Config.load () in
@@ -1217,7 +1212,7 @@ let do_main ~continue opts rest =
   let cfg = with_daemon_selection ~env ~cwd ~new_daemon:opts.new_daemon cfg in
   let args_text = String.concat " " rest in
   let resume_opt = normalize_resume_id opts.resume in
-  let resuming = resume_opt <> None || continue in
+  let resuming = resume_opt <> None in
   let stdin_text =
     if Unix.isatty Unix.stdin then "" else read_all_stdin ()
   in
@@ -1246,14 +1241,14 @@ let do_main ~continue opts rest =
       | None, id -> id
     in
     let selection, model_hint =
-      selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:(resume_id <> None || continue)
+      selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:(resume_id <> None)
     in
     (* Preflight locally, without a daemon: a missing provider or an unusable selection must
        fail before anything spawns an idle daemon. Model inference (the /models listing) is
        left to the daemon below. *)
     let local =
       Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume_id
-        ~continue_session:continue ~inherited_session_id:None
+        ~inherited_session_id:None
     in
     (match local with
     | Error e ->
@@ -1265,7 +1260,7 @@ let do_main ~continue opts rest =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
             resolve_selection ~model_hint ~env conn ~cwd ~selection
-              ~sandbox:(sandbox_of_opts opts) ~resume_id ~continue ~credentials)
+              ~sandbox:(sandbox_of_opts opts) ~resume_id ~credentials)
       with
       | Error e -> Error e
       | Ok result -> result
@@ -1286,8 +1281,8 @@ let do_main ~continue opts rest =
           match
             Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd
               (fun conn daemon ->
-                run_once ~continue ~session ~env ~conn ~daemon ~cwd ~opts ~selection
-                  ~credentials ~prompt)
+                run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials
+                  ~prompt)
           with
           | Ok code -> code
           | Error e ->
@@ -1387,7 +1382,7 @@ let shell_main opts =
       let opts = { opts with resume = resume_id } in
       match
         Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume_id
-          ~continue_session:false ~inherited_session_id:None
+          ~inherited_session_id:None
       with
       | Error e ->
           prerr_plain_line (error_prefix ^ e);

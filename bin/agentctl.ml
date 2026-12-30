@@ -286,8 +286,8 @@ let run (opts : Client_ui.opts) =
         | Error code -> code
         | Ok () -> (
             match subcommand with
-            | "do" -> Client_ui.do_main ~continue:false opts rest
-            | "continue" -> Client_ui.do_main ~continue:true opts rest
+            | "do" -> Client_ui.do_main opts rest
+            | "continue" -> Client_ui.do_main { opts with resume = Some "latest" } rest
             | "shell" when rest = [] -> Client_ui.shell_main opts
             | "shell" ->
                 prerr_endline "agentctl: shell takes no arguments";

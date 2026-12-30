@@ -46,7 +46,6 @@ type run_request = {
   prompt : string;
   selection : Selection.t;
   resume_id : string option;
-  continue_session : bool;
   inherited_session_id : string option;
   on_event : event -> unit;
   cancel : Cancel.t;
@@ -81,7 +80,6 @@ val resolve_cheap :
   requested:Selection.t ->
   cwd:string ->
   resume_id:string option ->
-  continue_session:bool ->
   inherited_session_id:string option ->
   (resolution, string) Stdlib.result
 
@@ -95,7 +93,6 @@ val resolve :
   requested:Selection.t ->
   cwd:string ->
   resume_id:string option ->
-  continue_session:bool ->
   inherited_session_id:string option ->
   cancel:Cancel.t ->
   (resolution, string) Stdlib.result
