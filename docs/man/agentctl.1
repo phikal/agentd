@@ -11,6 +11,7 @@
 .Op Fl v , Fl -verbose
 .Op Fl -new
 .Op Fl -no-sandbox
+.Op Fl -no-compact
 .Op Fl r , Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
@@ -22,6 +23,7 @@
 .Op Fl v , Fl -verbose
 .Op Fl -new
 .Op Fl -no-sandbox
+.Op Fl -no-compact
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
 .Op Fl e , Fl -effort Ar level
@@ -32,6 +34,7 @@
 .Op Fl -new
 .Op Fl -in-process
 .Op Fl -no-sandbox
+.Op Fl -no-compact
 .Op Fl r , Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
@@ -223,6 +226,17 @@ filesystem sandbox, as if
 were
 .Cm off .
 The daemon's configuration is unchanged, so its other runs stay confined.
+.It Fl -no-compact
+With
+.Cm do ,
+.Cm continue ,
+and
+.Cm shell ,
+disable automatic compaction for the runs this client starts, as if
+.Ev AGENTD_COMPACT_AUTO
+were
+.Cm 0 .
+The daemon's configuration is unchanged, so its other runs still compact.
 .It Fl r , Fl -resume Op = Ns Ar id
 With
 .Cm do

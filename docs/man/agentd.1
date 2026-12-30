@@ -10,6 +10,7 @@
 .Op Fl m , Fl -model Ar id
 .Op Fl e , Fl -effort Ar level
 .Op Fl -no-sandbox
+.Op Fl -no-compact
 .Op Ar directory
 .Sh DESCRIPTION
 .Nm
@@ -82,6 +83,10 @@ Select the reasoning effort for runs served by this daemon.
 Disable the filesystem sandbox for every run this daemon serves, overriding
 .Ev AGENTD_SANDBOX
 and the configuration script.
+.It Fl -no-compact
+Disable automatic compaction for every run this daemon serves, overriding
+.Ev AGENTD_COMPACT_AUTO
+and the configuration script.
 .It Fl h , Fl -help
 Show this manual, the same page that
 .Xr man 1
@@ -90,15 +95,20 @@ displays.
 Show the version.
 .El
 .Pp
-The selection flags and
-.Fl -no-sandbox
+The selection flags,
+.Fl -no-sandbox ,
+and
+.Fl -no-compact
 apply to this daemon for its lifetime; restart it to change
-them, or set the selection and sandbox in its environment or
+them, or set the selection, sandbox, and compaction in its environment or
 .Pa config.sh
 before starting it.
-A prompt client can still turn the sandbox off for the runs it starts with
+A prompt client can still turn the sandbox or automatic compaction off for the
+runs it starts with
 .Xr agentctl 1 Ns 's
-.Fl -no-sandbox .
+.Fl -no-sandbox
+or
+.Fl -no-compact .
 .Sh CONFIGURATION
 Configuration is optional.
 Settings are
@@ -633,6 +643,13 @@ before a model request when estimated context usage crosses
 .Ev AGENTD_COMPACT_THRESHOLD
 percent of
 .Ev AGENTD_CONTEXT_LIMIT .
+It is turned off with
+.Ev AGENTD_COMPACT_AUTO Ns = Ns Cm 0 ,
+by starting the daemon with
+.Fl -no-compact ,
+or for one client's runs with
+.Xr agentctl 1 Ns 's
+.Fl -no-compact .
 The same records appear in the
 .Cm agentctl do Fl -json
 stream and in output replayed by

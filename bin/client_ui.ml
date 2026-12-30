@@ -24,6 +24,7 @@ type opts = {
   new_daemon : bool;
   in_process : bool;
   no_sandbox : bool;
+  no_compact : bool;
   resume : string option;
   provider : string option;
   model : string option;
@@ -109,7 +110,15 @@ let sandbox_fields = function
   | Some mode -> [ Jsonu.field "sandbox" (`String mode) ]
   | None -> []
 
-let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~resume_id ~credentials =
+(* --no-compact asks the daemon to skip automatic compaction for the runs this client starts,
+   without changing the daemon's configuration for other clients. *)
+let no_compact_of_opts (opts : opts) = opts.no_compact
+
+let no_compact_fields = function
+  | true -> [ Jsonu.field "no_compact" (`Bool true) ]
+  | false -> []
+
+let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~no_compact ~resume_id ~credentials =
   Jsonu.obj
     ([
        Jsonu.field "cwd" (`String cwd);
@@ -118,17 +127,20 @@ let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~resume_id ~credentia
      ]
     @ selection_fields selection
     @ sandbox_fields sandbox
+    @ no_compact_fields no_compact
     @ credential_fields credentials
     @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
 
 (* Ask the daemon to resolve the provider and model for [selection], including model inference,
    so one-shot runs and the REPL can fail before taking a prompt. *)
-let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~resume_id ~credentials =
+let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~no_compact ~resume_id
+    ~credentials =
   let params =
     Jsonu.obj
       ([ Jsonu.field "cwd" (`String cwd); Jsonu.f_string "model_hint" model_hint ]
       @ selection_fields selection
       @ sandbox_fields sandbox
+      @ no_compact_fields no_compact
       @ credential_fields credentials
       @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
   in
@@ -429,7 +441,7 @@ let run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~pro
   let run_id = Ids.uuid () in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox:(sandbox_of_opts opts)
-      ~resume_id:!session ~credentials
+      ~no_compact:(no_compact_of_opts opts) ~resume_id:!session ~credentials
   in
   (* Plain output streams the same annotations as the REPL, so tool calls and background
      task reports are visible as they happen; structured record modes stream records
@@ -581,13 +593,13 @@ let local_session_json ~cwd =
            ])
 
 let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~auto_spawn
-    ~no_sandbox ~text =
+    ~no_sandbox ~no_compact ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
   state.pending_context <- [];
   let run_id = Ids.uuid () in
   let sandbox = if no_sandbox then Some "off" else None in
   let params =
-    prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox
+    prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox ~no_compact
       ~resume_id:state.session_id ~credentials:state.credentials
   in
   let on_event, flush_line = stream_renderer ~style ~verbose () in
@@ -792,7 +804,7 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
   in
   match
     resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox:(sandbox_of_opts opts)
-      ~resume_id:opts.resume ~credentials
+      ~no_compact:(no_compact_of_opts opts) ~resume_id:opts.resume ~credentials
   with
   | Error message ->
       prerr_plain_line (error_prefix ^ message);
@@ -837,7 +849,8 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
                   loop ()
               | None ->
                   run_repl_prompt ~env ~conn ~daemon ~cwd ~state ~style ~verbose:opts.verbose
-                    ~auto_spawn:(not opts.in_process) ~no_sandbox:opts.no_sandbox ~text:trimmed;
+                    ~auto_spawn:(not opts.in_process) ~no_sandbox:opts.no_sandbox
+                    ~no_compact:opts.no_compact ~text:trimmed;
                   loop ()
       in
       loop ()
@@ -1284,7 +1297,8 @@ let do_main opts rest =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
             resolve_selection ~model_hint ~env conn ~cwd ~selection
-              ~sandbox:(sandbox_of_opts opts) ~resume_id ~credentials)
+              ~sandbox:(sandbox_of_opts opts) ~no_compact:(no_compact_of_opts opts) ~resume_id
+              ~credentials)
       with
       | Error e -> Error e
       | Ok result -> result

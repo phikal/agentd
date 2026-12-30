@@ -31,6 +31,13 @@
   protocol no longer carries a `continue` parameter (generation 6). A missing session is
   therefore reported before the run starts, the same way for `continue` and `--resume=latest`.
 
+- Automatic compaction can be turned off without changing configuration:
+  `agentctl do --no-compact`, `agentctl continue --no-compact`, and `agentctl shell --no-compact`
+  send the override with the requests they make, so only the runs of that client skip compaction
+  while the daemon keeps compacting everything else, and `agentd --no-compact` starts a daemon
+  that serves every run without automatic compaction, overriding `AGENTD_COMPACT_AUTO` and the
+  configuration script.
+
 - The filesystem sandbox can be turned off without changing configuration:
   `agentctl do --no-sandbox`, `agentctl continue --no-sandbox`, and
   `agentctl shell --no-sandbox` send the override with the requests they make, so only the runs of

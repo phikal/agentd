@@ -892,6 +892,77 @@ let test_e2e_sandbox () =
           check int "run on a no-sandbox daemon exit 0" 0 (exit_code result);
           check int "a no-sandbox daemon serves unconfined runs" 0 (confined_runs transcript))
 
+(* Automatic compaction is disabled by --no-compact for the client's own runs, and by
+   agentd --no-compact for every run a daemon serves, without changing configuration. A low
+   threshold forces the decision on any history; a disabled compaction leaves the next script
+   turn for the response instead of spending it on a summary. *)
+let test_e2e_no_compact () =
+  let result_fields stdout =
+    json_lines stdout |> List.find (fun j -> Jsonu.get_string "type" j = Some "result")
+  in
+  let seeds stdout = count_substring ~sub:"compact_seed" stdout in
+  let script =
+    "text first answer\nend-turn\n\
+     text seed body\nend-turn\n\
+     text second answer\nend-turn\n\
+     text third answer\nend-turn\n"
+  in
+  with_integration ~script_text:script "no-compact" (fun t ->
+      write_file (Filename.concat t.config "agentd/config.sh")
+        "export AGENTD_COMPACT_THRESHOLD=1\nexport AGENTD_CONTEXT_LIMIT=10\n";
+      let first = agentd_do t [ "--provider"; "mock"; "--json"; "--no-compact"; "hello" ] [] in
+      check int "no-compact run exit 0" 0 (exit_code first);
+      check int "no-compact run does not compact" 0 (seeds first.stdout);
+      check (option string) "no-compact run answers from the first turn"
+        (Some "first answer") (Jsonu.get_string "text" (result_fields first.stdout));
+      let resumed = agentd_do t [ "--provider"; "mock"; "--json"; "--resume=latest"; "again" ] [] in
+      check int "resumed run exit 0" 0 (exit_code resumed);
+      check int "a run without the flag compacts" 1 (seeds resumed.stdout);
+      check (option string) "the answer follows the compaction"
+        (Some "second answer") (Jsonu.get_string "text" (result_fields resumed.stdout));
+      let off =
+        agentd_do t [ "--provider"; "mock"; "--json"; "--no-compact"; "--resume=latest"; "on" ] []
+      in
+      check int "resumed no-compact run exit 0" 0 (exit_code off);
+      check int "no-compact still holds for a resumed session" 0 (seeds off.stdout);
+      check (option string) "no-compact run keeps the next turn"
+        (Some "third answer") (Jsonu.get_string "text" (result_fields off.stdout)));
+  (* The shell passes the override with each prompt it submits. *)
+  with_integration ~script_text:"text one\nend-turn\ntext two\nend-turn\n" "no-compact-shell"
+    (fun t ->
+      write_file (Filename.concat t.config "agentd/config.sh")
+        "export AGENTD_COMPACT_THRESHOLD=1\nexport AGENTD_CONTEXT_LIMIT=10\n";
+      let input = Filename.concat t.root "shell-input.txt" in
+      write_file input "hello\nagain\n";
+      let shell = agentd_shell ~stdin_path:input t [ "--provider"; "mock"; "--no-compact" ] [] in
+      check int "no-compact shell exit 0" 0 (exit_code shell);
+      check bool "both shell prompts are answered" true
+        (contains_substring ~sub:"one" shell.stdout && contains_substring ~sub:"two" shell.stdout);
+      check bool "the shell does not compact" false
+        (contains_substring ~sub:"[compacted]" shell.stdout));
+  (* A daemon started with --no-compact serves every run without automatic compaction. *)
+  with_integration ~script_text:"text daemon one\nend-turn\ntext daemon two\nend-turn\n"
+    "no-compact-daemon" (fun t ->
+      write_file (Filename.concat t.config "agentd/config.sh")
+        "export AGENTD_COMPACT_THRESHOLD=1\nexport AGENTD_CONTEXT_LIMIT=10\n";
+      let started =
+        run_proc ~prog:t.agentd
+          ~args:[ "--provider"; "mock"; "--no-compact"; Paths.canonical t.proj ]
+          ~env:(env_of t [ ("AGENTD_DAEMONIZE", "1") ])
+          ~cwd:t.proj ()
+      in
+      check int "daemon starts with --no-compact" 0 (exit_code started);
+      with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+          let socket = Registry.socket_for_root (Paths.canonical t.proj) in
+          check bool "daemon registers" true (wait_for_file socket 10.));
+      let first = agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
+      check int "run on a no-compact daemon exit 0" 0 (exit_code first);
+      let resumed = agentd_do t [ "--provider"; "mock"; "--json"; "--resume=latest"; "again" ] [] in
+      check int "resumed run on a no-compact daemon exit 0" 0 (exit_code resumed);
+      check int "the no-compact daemon does not compact" 0 (seeds resumed.stdout);
+      check (option string) "the daemon serves both turns"
+        (Some "daemon two") (Jsonu.get_string "text" (result_fields resumed.stdout)))
+
 let test_e2e_resume () =
   let script =
     "text first answer\nusage in=4 out=1\nend-turn\n\
@@ -2399,6 +2470,11 @@ let test_e2e_cli_usage () =
       check bool "the rejected --no-sandbox is named" true
         (contains_substring ~sub:"--no-sandbox is not valid with 'agentctl list'"
            list_no_sandbox.stderr);
+      let list_no_compact = agentctl t [ "list"; "--no-compact" ] [] in
+      check int "--no-compact is rejected for list" 2 (exit_code list_no_compact);
+      check bool "the rejected --no-compact is named" true
+        (contains_substring ~sub:"--no-compact is not valid with 'agentctl list'"
+           list_no_compact.stderr);
       let shell_args = agentctl t [ "shell"; "extra" ] [] in
       check int "shell rejects positional arguments" 2 (exit_code shell_args);
       check bool "the shell usage error is printed" true
@@ -2536,6 +2612,7 @@ let tests =
     test_case "queued requests" `Quick test_e2e_queue;
     test_case "client stops reading" `Quick test_e2e_client_stops_reading;
     test_case "sandbox" `Quick test_e2e_sandbox;
+    test_case "no compact" `Quick test_e2e_no_compact;
     test_case "resume" `Quick test_e2e_resume;
     test_case "stdin prompt" `Quick test_e2e_stdin_prompt;
     test_case "stdin context" `Quick test_e2e_stdin_context;
