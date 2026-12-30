@@ -18,13 +18,12 @@
    are uppercased as they appear in a variable name, with hyphens written as underscores, and
    are lowercased again with underscores turned into hyphens when read back. Durations take
    ms/s/m/h suffixes, byte sizes k and m (1024-based), and booleans 1/0, true/false, yes/no, or
-   on/off. The [settings] list below is the authoritative key, environment variable, default,
-   and description registry.
+   on/off. The [settings] list below is the authoritative key, environment variable, and default
+   registry.
 
    A provider overlay (type, base_url, display_name, api_key_env, default_model, headers as
    newline-separated "Name: value" lines, extra_body as a JSON object string, context_limit,
    max_tokens, port, local) overlays a built-in provider or defines a custom one. *)
-
 
 type provider_kind = Openai | Anthropic | Mock
 
@@ -43,117 +42,52 @@ type provider_def = {
   internal : bool;
 }
 
-type setting_kind = [`String | `Bool | `Int | `Duration | `Size]
-
 type setting = {
   key : string;
   env : string;
   default : string;
-  value_kind : setting_kind;
-  description : string;
 }
 
 let settings : setting list =
   [
-    { key = "provider"; env = "AGENTD_PROVIDER"; default = ""; value_kind = `String;
-      description = "Selected provider" };
-    { key = "model"; env = "AGENTD_MODEL"; default = ""; value_kind = `String;
-      description = "Selected model" };
-    { key = "effort"; env = "AGENTD_EFFORT"; default = ""; value_kind = `String;
-      description = "Reasoning effort level" };
-    { key = "system_prompt"; env = "AGENTD_SYSTEM_PROMPT"; default = ""; value_kind = `String;
-      description = "Base system prompt (or @path; (none) disables)" };
-    { key = "system_prompt_append"; env = "AGENTD_SYSTEM_PROMPT_APPEND"; default = ""; value_kind = `String;
-      description = "Text appended to the system prompt (or @path)" };
-    { key = "max_turns"; env = "AGENTD_MAX_TURNS"; default = "0"; value_kind = `Int;
-      description = "Abort after this many provider round-trips; 0 is unlimited" };
-    { key = "compact.auto"; env = "AGENTD_COMPACT_AUTO"; default = "1"; value_kind = `Bool;
-      description = "Compact automatically when context usage crosses the threshold" };
-    { key = "compact.threshold"; env = "AGENTD_COMPACT_THRESHOLD"; default = "85"; value_kind = `Int;
-      description = "Context usage percentage that triggers auto compaction" };
-    { key = "context_limit"; env = "AGENTD_CONTEXT_LIMIT"; default = "128000"; value_kind = `Int;
-      description = "Context window in tokens used for compaction decisions" };
-    { key = "daemon.idle_timeout"; env = "AGENTD_DAEMON_IDLE_TIMEOUT"; default = "30m";
-      value_kind = `Duration;
-      description =
-        "Exit a daemon that has had no client, run, or task for this long; 0 keeps it running" };
-    { key = "session_retention_days"; env = "AGENTD_SESSION_RETENTION_DAYS"; default = "30";
-      value_kind = `Int; description = "Delete sessions idle for this many days" };
-    { key = "no_agents_md"; env = "AGENTD_NO_AGENTS_MD"; default = "0"; value_kind = `Bool;
-      description = "Do not load AGENTS.md project instructions" };
-    { key = "no_env"; env = "AGENTD_NO_ENV"; default = "0"; value_kind = `Bool;
-      description = "Do not include the Environment system prompt section" };
-    { key = "no_skills"; env = "AGENTD_NO_SKILLS"; default = "0"; value_kind = `Bool;
-      description = "Do not advertise skills" };
-    { key = "no_tasks"; env = "AGENTD_NO_TASKS"; default = "0"; value_kind = `Bool;
-      description = "Disable background tasks" };
-    { key = "tool_output_cap"; env = "AGENTD_TOOL_OUTPUT_CAP"; default = "50k"; value_kind = `Size;
-      description = "Maximum tool output bytes returned to the model" };
-    { key = "bash.timeout"; env = "AGENTD_BASH_TIMEOUT"; default = "2m"; value_kind = `Duration;
-      description = "Default bash timeout; on expiry the command detaches as a background task" };
-    { key = "bash.timeout_max"; env = "AGENTD_BASH_TIMEOUT_MAX"; default = "30m"; value_kind = `Duration;
-      description = "Upper bound for a requested bash timeout" };
-    { key = "bash.shell"; env = "AGENTD_BASH_SHELL"; default = ""; value_kind = `String;
-      description = "Shell for the bash tool (default: bash, else sh)" };
-    { key = "sandbox"; env = "AGENTD_SANDBOX"; default = "auto"; value_kind = `String;
-      description =
-        "Confine tool reads and writes to the session directory with a sandbox mechanism (auto \
-         uses the first available; on requires one; off disables)" };
-    { key = "sandbox.mechanism"; env = "AGENTD_SANDBOX_MECHANISM"; default = "auto";
-      value_kind = `String;
-      description =
-        "Sandbox mechanism: bwrap (bubblewrap on Linux), seatbelt (sandbox-exec on macOS), or \
-         auto (the first available)" };
-    { key = "sandbox.bwrap"; env = "AGENTD_SANDBOX_BWRAP"; default = ""; value_kind = `String;
-      description = "Path to the bubblewrap binary (default: bwrap on PATH)" };
-    { key = "sandbox.seatbelt"; env = "AGENTD_SANDBOX_SEATBELT"; default = "";
-      value_kind = `String;
-      description = "Path to the macOS sandbox-exec binary (default: sandbox-exec on PATH)" };
-    { key = "sandbox.writable"; env = "AGENTD_SANDBOX_WRITABLE"; default = "/tmp";
-      value_kind = `String;
-      description =
-        "Colon-separated directories kept writable inside the sandbox in addition to the \
-         session directory; /tmp is always included" };
-    { key = "sandbox.unveil"; env = "AGENTD_SANDBOX_UNVEIL"; default = ""; value_kind = `String;
-      description =
-        "Colon-separated directories exposed read-only inside the sandbox in addition to the \
-         default system set; everything else is inaccessible" };
-    { key = "no_network"; env = "AGENTD_NO_NETWORK"; default = "0"; value_kind = `Bool;
-      description =
-        "Prevent shell commands and background tasks from accessing the network (requires a \
-         sandbox mechanism)" };
-    { key = "git.author_name"; env = "AGENTD_GIT_AUTHOR_NAME"; default = "";
-      value_kind = `String;
-      description =
-        "Author name for Git commits created by tools (default: the model that made them)" };
-    { key = "git.author_email"; env = "AGENTD_GIT_AUTHOR_EMAIL"; default = "";
-      value_kind = `String;
-      description =
-        "Author email for Git commits created by tools (default: <author name>@localhost)" };
-    { key = "task.wait_timeout"; env = "AGENTD_WAIT_TIMEOUT"; default = "10m";
-      value_kind = `Duration; description = "Default wait timeout" };
-    { key = "task.max_running"; env = "AGENTD_TASK_MAX_RUNNING"; default = "32"; value_kind = `Int;
-      description = "Maximum concurrently running background tasks" };
-    { key = "http.max_retries"; env = "AGENTD_HTTP_MAX_RETRIES"; default = "4"; value_kind = `Int;
-      description = "Attempts for transient HTTP failures" };
-    { key = "http.retry_base"; env = "AGENTD_HTTP_RETRY_BASE"; default = "1s"; value_kind = `Duration;
-      description = "Base delay between HTTP retries" };
-    { key = "http.timeout"; env = "AGENTD_HTTP_TIMEOUT"; default = "10m"; value_kind = `Duration;
-      description = "HTTP idle/read timeout" };
-    { key = "transcript"; env = "AGENTD_TRANSCRIPT"; default = ""; value_kind = `String;
-      description = "Append the model-facing transcript to this file" };
-    { key = "trace"; env = "AGENTD_TRACE"; default = ""; value_kind = `String;
-      description = "Append redacted HTTP/SSE traffic to this file" };
-    { key = "ui.color"; env = "AGENTD_UI_COLOR"; default = "auto"; value_kind = `String;
-      description =
-        "Color interactive REPL output: auto (NO_COLOR, CLICOLOR, TERM, CLICOLOR_FORCE, \
-         FORCE_COLOR, and the terminal decide), always, or never" };
-    { key = "ui.bell"; env = "AGENTD_UI_BELL"; default = "1"; value_kind = `Bool;
-      description = "Ring the terminal bell when an interactive prompt finishes (not on dumb terminals)" };
-    { key = "ui.notify"; env = "AGENTD_UI_NOTIFY"; default = "auto"; value_kind = `String;
-      description =
-        "OSC 9 notification when a job finishes: auto (terminals known to support OSC 9, such \
-         as iTerm2, WezTerm, and kitty), on, or off" };
+    { key = "provider"; env = "AGENTD_PROVIDER"; default = "" };
+    { key = "model"; env = "AGENTD_MODEL"; default = "" };
+    { key = "effort"; env = "AGENTD_EFFORT"; default = "" };
+    { key = "system_prompt"; env = "AGENTD_SYSTEM_PROMPT"; default = "" };
+    { key = "system_prompt_append"; env = "AGENTD_SYSTEM_PROMPT_APPEND"; default = "" };
+    { key = "max_turns"; env = "AGENTD_MAX_TURNS"; default = "0" };
+    { key = "compact.auto"; env = "AGENTD_COMPACT_AUTO"; default = "1" };
+    { key = "compact.threshold"; env = "AGENTD_COMPACT_THRESHOLD"; default = "85" };
+    { key = "context_limit"; env = "AGENTD_CONTEXT_LIMIT"; default = "128000" };
+    { key = "daemon.idle_timeout"; env = "AGENTD_DAEMON_IDLE_TIMEOUT"; default = "30m" };
+    { key = "session_retention_days"; env = "AGENTD_SESSION_RETENTION_DAYS"; default = "30" };
+    { key = "no_agents_md"; env = "AGENTD_NO_AGENTS_MD"; default = "0" };
+    { key = "no_env"; env = "AGENTD_NO_ENV"; default = "0" };
+    { key = "no_skills"; env = "AGENTD_NO_SKILLS"; default = "0" };
+    { key = "no_tasks"; env = "AGENTD_NO_TASKS"; default = "0" };
+    { key = "tool_output_cap"; env = "AGENTD_TOOL_OUTPUT_CAP"; default = "50k" };
+    { key = "bash.timeout"; env = "AGENTD_BASH_TIMEOUT"; default = "2m" };
+    { key = "bash.timeout_max"; env = "AGENTD_BASH_TIMEOUT_MAX"; default = "30m" };
+    { key = "bash.shell"; env = "AGENTD_BASH_SHELL"; default = "" };
+    { key = "sandbox"; env = "AGENTD_SANDBOX"; default = "auto" };
+    { key = "sandbox.mechanism"; env = "AGENTD_SANDBOX_MECHANISM"; default = "auto" };
+    { key = "sandbox.bwrap"; env = "AGENTD_SANDBOX_BWRAP"; default = "" };
+    { key = "sandbox.seatbelt"; env = "AGENTD_SANDBOX_SEATBELT"; default = "" };
+    { key = "sandbox.writable"; env = "AGENTD_SANDBOX_WRITABLE"; default = "/tmp" };
+    { key = "sandbox.unveil"; env = "AGENTD_SANDBOX_UNVEIL"; default = "" };
+    { key = "no_network"; env = "AGENTD_NO_NETWORK"; default = "0" };
+    { key = "git.author_name"; env = "AGENTD_GIT_AUTHOR_NAME"; default = "" };
+    { key = "git.author_email"; env = "AGENTD_GIT_AUTHOR_EMAIL"; default = "" };
+    { key = "task.wait_timeout"; env = "AGENTD_WAIT_TIMEOUT"; default = "10m" };
+    { key = "task.max_running"; env = "AGENTD_TASK_MAX_RUNNING"; default = "32" };
+    { key = "http.max_retries"; env = "AGENTD_HTTP_MAX_RETRIES"; default = "4" };
+    { key = "http.retry_base"; env = "AGENTD_HTTP_RETRY_BASE"; default = "1s" };
+    { key = "http.timeout"; env = "AGENTD_HTTP_TIMEOUT"; default = "10m" };
+    { key = "transcript"; env = "AGENTD_TRANSCRIPT"; default = "" };
+    { key = "trace"; env = "AGENTD_TRACE"; default = "" };
+    { key = "ui.color"; env = "AGENTD_UI_COLOR"; default = "auto" };
+    { key = "ui.bell"; env = "AGENTD_UI_BELL"; default = "1" };
+    { key = "ui.notify"; env = "AGENTD_UI_NOTIFY"; default = "auto" };
   ]
 
 let setting_of_key key = List.find_opt (fun s -> s.key = key) settings
