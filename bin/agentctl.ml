@@ -12,7 +12,7 @@ let subcommands =
   [
     ("do", "run one prompt to completion and exit");
     ("continue", "resume the most recent session for this directory");
-    ("shell", "run the interactive line-oriented read-eval-print loop");
+    ("shell", "run the interactive line-oriented read-eval-print loop ('repl' is an alias)");
     ("attach", "follow a run already executing in the daemon");
     ("sessions", "list recorded sessions for a directory");
     ("list", "list running daemons");
@@ -25,6 +25,12 @@ let subcommands =
     ("help", "show help for agentctl or one subcommand");
     ("version", "print the version");
   ]
+
+(* Subcommand aliases, accepted anywhere the canonical name is. *)
+let command_aliases = [ ("repl", "shell") ]
+
+let canonical_command name =
+  match List.assoc_opt name command_aliases with Some name -> name | None -> name
 
 let allowed_options = function
   | "do" -> [ "json"; "verbose"; "new"; "resume"; "provider"; "model"; "effort" ]
@@ -133,7 +139,8 @@ let scan_argv argv =
           in
           go (i + 1) subcommand wants_help
   in
-  go 1 None false
+  let subcommand, wants_help = go 1 None false in
+  (Option.map canonical_command subcommand, wants_help)
 
 (* Rewrite -h to --help. When it follows a subcommand, show that subcommand's short help. *)
 let argv_with_short_help argv =
@@ -228,8 +235,8 @@ let help_command rest =
   | [] ->
       !print_top_help ();
       0
-  | [ name ] when List.mem_assoc name subcommands ->
-      print_command_help name;
+  | [ name ] when List.mem_assoc (canonical_command name) subcommands ->
+      print_command_help (canonical_command name);
       0
   | [ name ] ->
       unknown_command name;
@@ -253,6 +260,7 @@ let run (opts : Client_ui.opts) =
       !print_top_help ();
       0
   | subcommand :: rest ->
+      let subcommand = canonical_command subcommand in
       if not (List.mem_assoc subcommand subcommands) then begin
         unknown_command subcommand;
         2
@@ -332,7 +340,8 @@ let make_opts json verbose new_daemon resume provider model effort prompt_args =
 let prompt_args_term =
   let doc =
     "A subcommand (do, shell, continue, attach, sessions, list, status, queue, providers, \
-     models, stop, kill, help, or version) followed by its arguments. 'do' and 'continue' take \
+     models, stop, kill, help, or version; 'repl' is an alias for 'shell') followed by its \
+     arguments. 'do' and 'continue' take \
      the prompt text as their arguments (or on standard input); with no subcommand, agentctl \
      prints help."
   in

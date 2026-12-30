@@ -1859,6 +1859,23 @@ let test_e2e_repl_piped_input () =
               check (list string) "arrow key bytes are removed from the prompt"
                 [ "hello world" ] user_texts))
 
+(* 'repl' is accepted as an alias for 'shell'. *)
+let test_e2e_repl_alias () =
+  with_integration ~script_text:"text alias answer\nend-turn\n" "repl-alias" (fun t ->
+      let input = Filename.concat t.root "repl-input.txt" in
+      write_file input "hello\n";
+      let result = agentctl ~stdin_path:input t [ "repl"; "--provider"; "mock" ] [] in
+      check int "repl exit 0" 0 (exit_code result);
+      check string "repl answers the piped prompt" "alias answer\n" result.stdout;
+      let helped = agentctl t [ "repl"; "--help" ] [] in
+      check int "agentctl repl --help exits 0" 0 (exit_code helped);
+      check bool "repl help describes shell" true
+        (contains_substring ~sub:"agentctl shell - " helped.stdout);
+      let alias_help = agentctl t [ "help"; "repl" ] [] in
+      check int "agentctl help repl exits 0" 0 (exit_code alias_help);
+      check bool "help repl describes shell" true
+        (contains_substring ~sub:"agentctl shell - " alias_help.stdout))
+
 let test_e2e_repl_shell_escapes () =
   with_integration ~script_text:"text first answer\nend-turn\ntext second answer\nend-turn\n"
     "repl-shell" (fun t ->
@@ -2368,6 +2385,7 @@ let tests =
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "repl rlwrap" `Quick test_e2e_repl_rlwrap;
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
+    test_case "repl alias" `Quick test_e2e_repl_alias;
     test_case "cli usage" `Quick test_e2e_cli_usage;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
     test_case "inspect json" `Quick test_e2e_inspect_json;

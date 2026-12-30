@@ -154,7 +154,7 @@ _agentctl_options_for()
     case $1 in
         do) printf '%s' '-e -h -m -p -r -v --effort --help --json --model --new --provider --resume --verbose --version' ;;
         continue) printf '%s' '-e -h -m -p -v --effort --help --json --model --new --provider --verbose --version' ;;
-        shell) printf '%s' '-e -h -m -p -r -v --effort --help --model --new --provider --resume --verbose --version' ;;
+        shell|repl) printf '%s' '-e -h -m -p -r -v --effort --help --model --new --provider --resume --verbose --version' ;;
         attach) printf '%s' '-h -v --help --json --verbose --version' ;;
         sessions|list|status|queue|providers|models|stop|kill)
             printf '%s' '-h --help --json --version'
@@ -166,7 +166,7 @@ _agentctl_options_for()
 _agentctl_completion()
 {
     local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
-    local commands='do continue shell attach sessions list status queue providers models stop kill help version'
+    local commands='do continue shell repl attach sessions list status queue providers models stop kill help version'
     local command='' positional=0 first_positional='' i word
     COMPREPLY=()
 
@@ -190,7 +190,7 @@ _agentctl_completion()
     done
 
     case $command in
-        do|continue|shell)
+        do|continue|shell|repl)
             if _agentd_prompt_options "$current" "$previous"; then
                 return
             fi

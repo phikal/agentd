@@ -98,6 +98,7 @@ runs one prompt to completion and exits.
 resumes the most recent session for the current directory, with an optional
 follow-up prompt.
 .Cm agentctl shell
+.Pq alias Cm repl
 runs an interactive read-eval-print loop.
 The prompt commands connect to the daemon over a Unix domain socket, starting
 a daemon at the Git repository root (or at the current directory outside Git)
@@ -319,9 +320,12 @@ with
 .Fl -resume Ns = Ns Cm latest
 implicitly selected.
 The prompt is optional; without one, the session continues where it stopped.
-.It Cm shell
+.It Cm shell , Cm repl
 Run the interactive read-eval-print loop described under
 .Sx PROMPTS AND SHELL ESCAPES .
+.Cm repl
+is accepted as an alias for
+.Cm shell .
 The provider, model, and reasoning effort selection is fixed by the options and
 resumed session with which
 .Cm agentctl shell

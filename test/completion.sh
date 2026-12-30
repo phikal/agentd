@@ -52,6 +52,8 @@ check mock-chat _agentd_daemon_completion agentd -p mock --model m
 check --model=mock-chat _agentd_daemon_completion agentd --provider=mock --model=m
 check --resume _agentctl_completion agentctl shell --r
 check status _agentctl_completion agentctl st
+check repl _agentctl_completion agentctl re
+check --resume _agentctl_completion agentctl repl --r
 check --verbose _agentctl_completion agentctl attach --v
 check --json _agentctl_completion agentctl list --j
 check kill _agentctl_completion agentctl help k

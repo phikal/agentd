@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `agentctl repl` is accepted as an alias for `agentctl shell`, including for `--help` and
+  `agentctl help repl`.
+
 - The filesystem sandbox now applies to the directory tree inhabited by the daemon serving a
   run instead of only the session working directory. A prompt client such as `agentctl shell`
   started in a subdirectory of a daemon's root can read and write anywhere under that root,
