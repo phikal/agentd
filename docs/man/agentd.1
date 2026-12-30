@@ -501,21 +501,24 @@ stay writable.
 A client started in a subdirectory of the daemon's root therefore keeps access
 to the whole inhabited tree rather than only that subdirectory.
 Only a small default set of system directories, the agentd runtime
-directory, the directory holding the agentd executable, and the user's Git
-configuration files
-.Pa ~/.gitconfig
-and
-.Pa ~/.config/git/config
-(or the file named by
-.Ev GIT_CONFIG_GLOBAL )
-are exposed read-only, so Git commands resolve the configured identity;
-everything else, including
+directory, and the directory holding the agentd executable are exposed
+read-only; everything else, including
 .Pa /home ,
 is inaccessible unless listed in
 .Ev AGENTD_SANDBOX_UNVEIL .
 The native
 write and edit tools refuse paths outside the daemon's root, including
 symlinked parents.
+Because the sandbox hides the user's Git configuration, the daemon resolves
+the configured committer identity outside the sandbox and passes it to
+commands as
+.Ev GIT_COMMITTER_NAME
+and
+.Ev GIT_COMMITTER_EMAIL ,
+so commits made through
+.Cm bash
+name the same identity the Environment section of the system prompt
+advertises as the co-author.
 When the daemon's root is the root of a linked Git worktree, the worktree
 and common Git directories named by its
 .Pa .git

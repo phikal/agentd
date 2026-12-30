@@ -4,9 +4,8 @@
    tasks run with most of the filesystem inaccessible except the directory inhabited by the
    daemon serving the run, so the agent cannot read or write outside that directory tree even
    when the session working directory is a subdirectory of it. Only a small default
-   set of system directories and the user's Git configuration files are exposed read-only;
-   everything else, including /home, is inaccessible unless listed in [sandbox.unveil]. The
-   daemon itself, its provider connections,
+   set of system directories is exposed read-only; everything else, including /home, is
+   inaccessible unless listed in [sandbox.unveil]. The daemon itself, its provider connections,
    and the client/daemon Unix sockets stay outside the sandbox. [sandbox] (AGENTD_SANDBOX)
    controls whether confinement is wanted: auto enables it when a mechanism is available, on
    requires one, and off disables it. See sandbox.ml for the full description. *)
@@ -36,8 +35,7 @@ module type MECHANISM = sig
   val extra_writable_dirs : unit -> string list
 
   (* The executable and argv that run [argv] confined, given the resolved read-only and writable
-     directories and the read-only files given as source and sandbox-path pairs. [root] is the
-     directory tree kept accessible; [cwd] is where it starts.
+     directories. [root] is the directory tree kept accessible; [cwd] is where it starts.
      [deny_network] blocks network access, and [confine_files] limits filesystem accesses to the
      listed directories. *)
   val command :
@@ -47,7 +45,6 @@ module type MECHANISM = sig
     deny_network:bool ->
     confine_files:bool ->
     read_only:string list ->
-    read_only_files:(string * string) list ->
     writable:string list ->
     argv:string list ->
     string * string list

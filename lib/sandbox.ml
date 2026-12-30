@@ -4,9 +4,8 @@
    tasks run with most of the filesystem inaccessible except the directory inhabited by the
    daemon serving the run, so the agent cannot read or write outside that directory tree even
    when the session working directory is a subdirectory of it. Only a small default
-   set of system directories and the user's Git configuration files are exposed read-only;
-   everything else, including /home, is inaccessible unless listed in [sandbox.unveil]. The
-   daemon itself, its provider connections,
+   set of system directories is exposed read-only; everything else, including /home, is
+   inaccessible unless listed in [sandbox.unveil]. The daemon itself, its provider connections,
    and the client/daemon Unix sockets stay outside the sandbox, keeping model requests and client
    and daemon-to-daemon communication working. The native write and edit tools also refuse paths
    outside the session directory, including symlinked parents; the Git metadata of a linked
@@ -59,7 +58,6 @@ module type MECHANISM = sig
     deny_network:bool ->
     confine_files:bool ->
     read_only:string list ->
-    read_only_files:(string * string) list ->
     writable:string list ->
     argv:string list ->
     string * string list
@@ -115,8 +113,7 @@ module Bwrap : MECHANISM = struct
      [--unshare-net] puts the command in its own network namespace when network access is denied.
      When only the network is restricted, the host root is bound writable and no filesystem
      confinement is applied. *)
-  let command ~program ~cwd ~root ~deny_network ~confine_files ~read_only ~read_only_files
-      ~writable ~argv =
+  let command ~program ~cwd ~root ~deny_network ~confine_files ~read_only ~writable ~argv =
     let network_args = if deny_network then [ "--unshare-net" ] else [] in
     if not confine_files then
       let args =
@@ -126,12 +123,7 @@ module Bwrap : MECHANISM = struct
       in
       (program, args)
     else
-      let read_only_args =
-        List.concat_map (fun dir -> [ "--ro-bind"; dir; dir ]) read_only
-        @ List.concat_map
-            (fun (source, target) -> [ "--ro-bind"; source; target ])
-            read_only_files
-      in
+      let read_only_args = List.concat_map (fun dir -> [ "--ro-bind"; dir; dir ]) read_only in
       let writable_args = List.concat_map (fun dir -> [ "--bind"; dir; dir ]) writable in
       let session_args =
         if root = cwd then [ "--bind"; cwd; cwd ]
@@ -194,16 +186,13 @@ end = struct
      checks are allowed unconditionally so that testing whether a path exists does not fail with
      a permission error; reading file contents outside the listed directories is still denied.
      When only the network is restricted, the profile allows everything else. *)
-  let seatbelt_profile ~deny_network ~confine_files ~read_only ~read_only_files ~writable =
+  let seatbelt_profile ~deny_network ~confine_files ~read_only ~writable =
     let network_line = if deny_network then [ "(deny network*)" ] else [] in
     if not confine_files then
       String.concat "\n" ([ "(version 1)"; "(allow default)" ] @ network_line) ^ "\n"
     else
       let subpaths dirs =
         List.map (fun dir -> Printf.sprintf "  (subpath %s)" (sbpl_literal dir)) dirs
-      in
-      let literals paths =
-        List.map (fun path -> Printf.sprintf "  (literal %s)" (sbpl_literal path)) paths
       in
       let rule head filters =
         match filters with
@@ -229,29 +218,20 @@ end = struct
         ]
         @ network_line
         @ [ "(allow file-read-metadata)" ]
-        @ rule "(allow file-read*"
-            (subpaths read_only
-            @ literals
-                (List.concat_map
-                   (fun (source, target) ->
-                     if source = target then [ source ] else [ source; target ])
-                   read_only_files |> dedup []))
+        @ rule "(allow file-read*" (subpaths read_only)
         @ rule "(allow file-write*" (subpaths writable @ dev_writes)
       in
       String.concat "\n" lines ^ "\n"
 
   (* The profile is passed inline to sandbox-exec, which then runs the shell unchanged. *)
-  let command ~program ~cwd ~root ~deny_network ~confine_files ~read_only ~read_only_files
-      ~writable ~argv =
+  let command ~program ~cwd ~root ~deny_network ~confine_files ~read_only ~writable ~argv =
     let profile =
       if confine_files then
         seatbelt_profile ~deny_network ~confine_files:true
           ~read_only:(dedup [] (root :: cwd :: read_only))
-          ~read_only_files
           ~writable:(dedup [] (root :: cwd :: writable))
       else
-        seatbelt_profile ~deny_network ~confine_files:false ~read_only:[] ~read_only_files:[]
-          ~writable:[]
+        seatbelt_profile ~deny_network ~confine_files:false ~read_only:[] ~writable:[]
     in
     (program, [ program; "-p"; profile ] @ argv)
 end
@@ -379,44 +359,6 @@ let unveil_dirs cfg ~canonical =
   String.split_on_char ':' (Config.string cfg "sandbox.unveil")
   |> List.filter_map (bindable_dir ~canonical)
 
-(* The user's Git configuration files, exposed read-only so sandboxed Git commands resolve the
-   configured identity instead of falling back to the account database. Git reads the file named
-   by [GIT_CONFIG_GLOBAL] instead of its default global files, which are
-   [$XDG_CONFIG_HOME/git/config] and [$HOME/.gitconfig]. Each entry pairs the resolved source
-   path with the path Git looks for inside the sandbox, so a symlinked configuration still
-   appears under its configured name. *)
-let git_config_files () =
-  let normalize raw =
-    let expanded = Paths.expand_home (String.trim raw) in
-    let absolute =
-      if Filename.is_relative expanded then Filename.concat (Sys.getcwd ()) expanded else expanded
-    in
-    Paths.normalize absolute
-  in
-  let add acc raw =
-    let target = normalize raw in
-    match (try Some (Unix.stat target) with Unix.Unix_error _ -> None) with
-    | Some st when st.Unix.st_kind = Unix.S_REG ->
-        if List.exists (fun (_, seen) -> seen = target) acc then acc
-        else (Paths.canonical target, target) :: acc
-    | _ -> acc
-  in
-  let candidates =
-    match Sys.getenv_opt "GIT_CONFIG_GLOBAL" with
-    | Some value ->
-        let value = String.trim value in
-        if value = "" then [] else [ value ]
-    | None ->
-        let home = Paths.home () in
-        let xdg =
-          match Paths.getenv_nonempty "XDG_CONFIG_HOME" with
-          | Some dir -> dir
-          | None -> Filename.concat home ".config"
-        in
-        [ Filename.concat xdg "git/config"; Filename.concat home ".gitconfig" ]
-  in
-  List.rev (List.fold_left add [] candidates)
-
 (* Build the executable and argv for one shell command with the chosen mechanism. [root] is the
    directory the sandbox confines it to (the daemon's inhabited root); [cwd] is the directory the
    command starts in. *)
@@ -427,12 +369,10 @@ let build mechanism program cfg ~cwd ~root ~deny_network ~confine_files ~argv =
   let read_only =
     dedup [] (default_read_only_dirs mechanism @ unveil_dirs cfg ~canonical:M.canonical_paths)
   in
-  let read_only_files = if confine_files then git_config_files () else [] in
   let writable =
     dedup [] (writable_dirs cfg @ git_worktree_dirs ~cwd:root @ extra_writable_dirs mechanism)
   in
-  M.command ~program ~cwd ~root ~deny_network ~confine_files ~read_only ~read_only_files
-    ~writable ~argv
+  M.command ~program ~cwd ~root ~deny_network ~confine_files ~read_only ~writable ~argv
 
 (* The error reported when a mechanism is required but its program is missing; [network_only]
    says the requirement comes from [no_network] without filesystem confinement. *)

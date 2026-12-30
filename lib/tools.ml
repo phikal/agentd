@@ -551,12 +551,25 @@ let wait_with_cancel ~ctx ~deadline task =
 
 (* Commits made through the bash tool are authored by the model that made them, so history
    names the model the same way the session file does, never the daemon that ran it; the
-   committer stays the repository's configured Git user because only GIT_AUTHOR_* is
-   overridden. [git.author_name] and [git.author_email] override the author when set. *)
+   committer stays the repository's configured Git user. [git.author_name] and
+   [git.author_email] override the author when set. *)
 let git_author_env ~model cfg =
   match Config.git_commit_author ~model cfg with
   | Some (name, email) -> [ ("GIT_AUTHOR_NAME", name); ("GIT_AUTHOR_EMAIL", email) ]
   | None -> []
+
+(* When the sandbox confines the filesystem it hides the user's Git configuration, so Git would
+   fall back to the account database for the committer. Resolve the identity outside the sandbox
+   and pass it in as GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL; the daemon reads the same
+   configuration for the prompt's Co-authored-by trailer. Outside a repository the command may
+   initialize one and configure its own user, which the environment would take precedence over,
+   and the prompt does not name the co-author there either. *)
+let git_committer_env ~cwd cfg =
+  if (not (Sandbox.enabled cfg)) || Prompt.git_root cwd = None then []
+  else
+    match Prompt.git_user_identity ~cwd with
+    | Some (name, email) -> [ ("GIT_COMMITTER_NAME", name); ("GIT_COMMITTER_EMAIL", email) ]
+    | None -> []
 
 let bash_tool ctx args =
   match parse_args args with
@@ -611,7 +624,9 @@ let bash_tool ctx args =
                 | Ok (executable, argv) ->
                 let task = Task.create_task ~registry:ctx.tasks ~session_id:ctx.session_id ?name ~command () in
                 Task.launch ~cfg:ctx.cfg ~executable ~argv
-                  ~env_overrides:(git_author_env ~model:ctx.model ctx.cfg)
+                  ~env_overrides:
+                    (git_author_env ~model:ctx.model ctx.cfg
+                    @ git_committer_env ~cwd:ctx.cwd ctx.cfg)
                   ~env:ctx.env ~daemon_sw:ctx.sw ~cwd:ctx.cwd ~task;
                 let registered = ref false in
                 let register () =

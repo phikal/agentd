@@ -87,10 +87,11 @@ let append_section buf heading body =
   end
 
 (* The user's own Git identity from Git configuration, shown to the model so commits the agent
-   makes credit the user as co-author. [git -C] reads the repository's configuration first and
-   the user's global configuration after it, which works outside a repository too. Git itself
-   resolves the identity, so when [user.name] is unset the trailer uses the name Git would give
-   the committer (from the account database, for example) rather than repeating the email. *)
+   makes credit the user as co-author and passed to sandboxed commands as the committer. [git -C]
+   reads the repository's configuration first and the user's global configuration after it, which
+   works outside a repository too. Git itself resolves the identity, so when [user.name] is
+   unset the identity uses the name Git would give the committer (from the account database, for
+   example) rather than repeating the email. *)
 let git_user_identity ~cwd =
   try
     let ic =
@@ -105,8 +106,7 @@ let git_user_identity ~cwd =
     | true, Some open_i, Some close_i when close_i > open_i ->
         let name = String.trim (String.sub line 0 open_i) in
         let email = String.trim (String.sub line (open_i + 1) (close_i - open_i - 1)) in
-        if name = "" || email = "" then None
-        else Some (Printf.sprintf "%s <%s>" name email)
+        if name = "" || email = "" then None else Some (name, email)
     | _ -> None
   with _ -> None
 
@@ -147,7 +147,8 @@ let environment_section ~cwd ~root ~model ~shell ~cfg =
             | None -> ())
         | None -> ());
        (match git_user_identity ~cwd with
-        | Some user -> line "Git co-author trailer" ("Co-authored-by: " ^ user)
+        | Some (name, email) ->
+            line "Git co-author trailer" (Printf.sprintf "Co-authored-by: %s <%s>" name email)
         | None -> ())
    | None -> Buffer.add_string buf "- Git repository: no\n");
   let available = List.filter (fun (name, _) -> Paths.which name <> None) command_probes in

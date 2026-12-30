@@ -2,10 +2,11 @@
 
 ## [Unreleased]
 
-- The sandbox exposes the user's Git configuration read-only (`$GIT_CONFIG_GLOBAL`, or
-  `$XDG_CONFIG_HOME/git/config` and `$HOME/.gitconfig`), so commits made through the `bash` tool
-  resolve the configured Git user instead of falling back to the account database and disagreeing
-  with the co-author identity the prompt advertises.
+- Commits made through the `bash` tool inside the filesystem sandbox now use the user's
+  configured Git identity as committer. The sandbox hides the user's Git configuration, so Git
+  fell back to the account database and disagreed with the `Co-authored-by` identity the prompt
+  advertises; the daemon now resolves the committer identity outside the sandbox and passes it
+  in as `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`.
 
 - The interactive shell's completion bell and OSC 9 job notifications are now written before the
   newline that ends the transcript line instead of at the start of the next line. Under

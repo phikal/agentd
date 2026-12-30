@@ -955,11 +955,13 @@ let test_e2e_sandbox () =
             (Sys.file_exists (Filename.concat t.proj "root-native.txt"));
           check bool "write outside daemon root denied" false
             (Sys.file_exists (Filename.concat t.root "escape-native.txt")));
-      (* The sandbox exposes the user's Git configuration read-only, so commits made through
-         the bash tool use the configured committer instead of the account database. *)
+      (* Confined commands receive the user's resolved Git committer identity in their
+         environment, so commits made through the bash tool name the configured user instead of
+         the account database the sandbox would fall back to. *)
       let git_config_script =
-        "tool bash {\"command\": \"git init -q && printf hi > f.txt && git add f.txt && \
-         git commit -q -m hello && git log -1 --format='%cn|%ce'\"}\n\
+        "tool bash {\"command\": \"git init -q && printf hi > f.txt && git add f.txt\"}\n\
+         end-turn\n\
+         tool bash {\"command\": \"git commit -q -m hello && git log -1 --format='%cn|%ce'\"}\n\
          end-turn\n\
          text done\n\
          end-turn\n"
@@ -979,7 +981,7 @@ let test_e2e_sandbox () =
                 else None)
               records
           in
-          check bool "sandboxed git reads the user's global configuration" true
+          check bool "sandboxed commit uses the configured committer" true
             (List.exists
                (fun o -> contains_substring ~sub:"Sandbox User|sandbox@example.com" o)
                outputs));
