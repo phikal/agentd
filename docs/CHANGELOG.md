@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- `agentctl shell --in-process` runs the daemon inside the shell process instead of spawning a
+  separate one. The daemon is registered and listens on its socket as usual while the shell is
+  alive, but it stops before the shell returns and a killed shell takes it with it. When a daemon
+  already inhabits the directory the shell would root it in, the option reports that daemon and
+  exits instead of starting a second one.
+
 - `agentctl --help`, `agentctl -h`, `agentctl help`, `agentd --help`, and `agentd -h` show the
   manual page itself, as `man agentctl` and `man agentd` display it, instead of a separately
   generated summary. The page sources in `docs/man/` are embedded in the binaries and handed to

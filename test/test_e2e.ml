@@ -1859,6 +1859,61 @@ let test_e2e_repl_piped_input () =
               check (list string) "arrow key bytes are removed from the prompt"
                 [ "hello world" ] user_texts))
 
+(* 'shell --in-process' runs the daemon in the shell process itself: it is registered while the
+   shell is alive and gone once the shell exits, and a daemon that already inhabits the
+   directory is reported rather than shadowed. *)
+let test_e2e_in_process_shell () =
+  with_integration ~script_text:"text in process\nend-turn\n" "in-process" (fun t ->
+      let input = Filename.concat t.root "repl-input.txt" in
+      write_file input "hello\n";
+      let result = agentd_shell ~stdin_path:input t [ "--provider"; "mock"; "--in-process" ] [] in
+      check int "in-process shell exit 0" 0 (exit_code result);
+      check string "in-process shell answers the prompt" "in process\n" result.stdout;
+      let listed = agentctl t [ "list"; "--json" ] [] in
+      check int "list exit 0" 0 (exit_code listed);
+      check string "the daemon exits with the shell" "" listed.stdout;
+      let seeded = agentd_do t [ "--provider"; "mock"; "hello" ] [] in
+      check int "seed a daemon in the directory" 0 (exit_code seeded);
+      let conflict =
+        agentd_shell ~stdin_path:"/dev/null" t [ "--provider"; "mock"; "--in-process" ] []
+      in
+      check int "in-process shell refuses to start beside a daemon" 1 (exit_code conflict);
+      check bool "the conflict names the inhabiting daemon" true
+        (contains_substring ~sub:"already inhabits" conflict.stderr))
+
+(* The daemon serving an in-process shell is the shell process itself, not a child. *)
+let test_e2e_in_process_shell_pid () =
+  with_integration ~script_text:"delay 4000\ntext slow answer\nend-turn\n" "in-process-pid"
+    (fun t ->
+      let io_dir = temp_dir "agentd-in-process" in
+      let input = Filename.concat t.root "repl-input.txt" in
+      write_file input "hello\n";
+      let pid =
+        spawn_proc ~stdin_path:input ~prog:t.agentctl
+          ~args:[ "shell"; "--provider"; "mock"; "--in-process" ]
+          ~env:(env_of t []) ~cwd:t.proj
+          ~out_path:(Filename.concat io_dir "stdout")
+          ~err_path:(Filename.concat io_dir "stderr") ()
+      in
+      let registered = ref false in
+      let deadline = Unix.gettimeofday () +. 10. in
+      while (not !registered) && Unix.gettimeofday () < deadline do
+        let listed = agentctl t [ "list"; "--json" ] [] in
+        List.iter
+          (fun j ->
+            match Jsonu.get_int "pid" j with
+            | Some p when p = pid -> registered := true
+            | _ -> ())
+          (json_lines listed.stdout);
+        if not !registered then Unix.sleepf 0.05
+      done;
+      check bool "the shell process is the registered daemon" true !registered;
+      let result = read_proc_result io_dir pid 30. in
+      check int "in-process shell exit 0" 0 (exit_code result);
+      check string "in-process shell answers the prompt" "slow answer\n" result.stdout;
+      let listed = agentctl t [ "list"; "--json" ] [] in
+      check string "the daemon exits with the shell" "" listed.stdout)
+
 (* 'repl' is accepted as an alias for 'shell'. *)
 let test_e2e_repl_alias () =
   with_integration ~script_text:"text alias answer\nend-turn\n" "repl-alias" (fun t ->
@@ -2456,6 +2511,8 @@ let tests =
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "repl rlwrap" `Quick test_e2e_repl_rlwrap;
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
+    test_case "in-process shell" `Quick test_e2e_in_process_shell;
+    test_case "in-process shell pid" `Quick test_e2e_in_process_shell_pid;
     test_case "repl alias" `Quick test_e2e_repl_alias;
     test_case "manual help" `Quick test_e2e_manual_help;
     test_case "cli usage" `Quick test_e2e_cli_usage;

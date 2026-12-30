@@ -22,6 +22,7 @@ type opts = {
   json : bool;
   verbose : bool;
   new_daemon : bool;
+  in_process : bool;
   resume : string option;
   provider : string option;
   model : string option;
@@ -512,7 +513,8 @@ let local_session_json ~cwd =
              Jsonu.field "cwd" (`String loaded.header.cwd);
            ])
 
-let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~text =
+let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~auto_spawn
+    ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
   state.pending_context <- [];
   let run_id = Ids.uuid () in
@@ -523,7 +525,7 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
   let on_event, flush_line = stream_renderer ~style ~verbose () in
   let result, _ =
     Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
-        Client.follow_run ~auto_spawn:true ~env ~cwd ~run_id ~on_event
+        Client.follow_run ~auto_spawn ~env ~cwd ~run_id ~on_event
           ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
@@ -741,7 +743,7 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
                   loop ()
               | None ->
                   run_repl_prompt ~env ~conn ~daemon ~cwd ~state ~style ~verbose:opts.verbose
-                    ~text:trimmed;
+                    ~auto_spawn:(not opts.in_process) ~text:trimmed;
                   loop ()
       in
       loop ()
@@ -1289,6 +1291,68 @@ let do_main ~continue opts rest =
         | "", s -> submit s
         | a, s -> submit (a ^ "\n\n" ^ s)))
 
+(* The directory an in-process daemon inhabits when the shell starts it: the same root a
+   normally spawned daemon would take. *)
+let in_process_root ~cwd ~new_daemon =
+  if new_daemon then cwd
+  else match Prompt.git_root cwd with Some root -> root | None -> cwd
+
+(* Run the shell against a daemon started in this process. The daemon reports readiness once
+   its socket is listening and its registry entry is written; the shell then connects with
+   auto-spawning disabled so no separate daemon process can appear behind its back. On exit the
+   daemon is stopped and awaited before the process returns, so a normal exit releases the
+   socket and registry entry, while a killed shell takes the daemon with it. *)
+let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint ~credentials =
+  let root = in_process_root ~cwd ~new_daemon:opts.new_daemon in
+  (* The in-process daemon must be the daemon serving [cwd]. A daemon already inhabiting [root]
+     or a more specific directory between [root] and [cwd] would either conflict with it or
+     take precedence over it, so report that daemon instead of starting a hidden one. *)
+  let conflict =
+    match Registry.owner_of cwd with
+    | Some daemon when Paths.is_subpath ~root daemon.Registry.root -> Some daemon
+    | _ -> None
+  in
+  match conflict with
+  | Some daemon ->
+      prerr_plain_line
+        (error_prefix
+         ^ Printf.sprintf "a daemon already inhabits %s (pid %d); stop it with: agentctl stop %s"
+             daemon.root daemon.pid daemon.root);
+      1
+  | None ->
+      Eio.Switch.run @@ fun sw ->
+      let ready, resolve_ready = Eio.Promise.create () in
+      let finished, resolve_finished = Eio.Promise.create () in
+      Eio.Fiber.fork ~sw (fun () ->
+          let result =
+            Daemon.run ~install_signals:false
+              ~on_ready:(fun report -> ignore (Eio.Promise.try_resolve resolve_ready report))
+              ~env ~root ~selection ()
+          in
+          ignore (Eio.Promise.try_resolve resolve_finished result));
+      (match Eio.Promise.await ready with
+      | Error message ->
+          ignore (Eio.Promise.await finished);
+          prerr_plain_line (error_prefix ^ message);
+          1
+      | Ok daemon ->
+          Fun.protect
+            ~finally:(fun () ->
+              ignore (Client.call_daemon ~env ~timeout:1.0 daemon ~method_name:"kill");
+              match Eio.Promise.await finished with
+              | Ok () -> ()
+              | Error message -> prerr_plain_line (error_prefix ^ message))
+            (fun () ->
+              match
+                Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:false ~env ~cwd
+                  (fun conn daemon ->
+                    repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
+              with
+              | Ok code -> code
+              | Error e ->
+                  prerr_plain_line (error_prefix ^ e);
+                  1))
+
 (* Interactive line-oriented REPL. *)
 let shell_main opts =
   Mirage_crypto_rng_unix.use_default ();
@@ -1315,14 +1379,17 @@ let shell_main opts =
           1
       | Ok local_resolved ->
           let credentials = credentials_of_resolution ~cfg local_resolved in
-          (match
-             Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-                 repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
-           with
-          | Ok code -> code
-          | Error e ->
-              prerr_plain_line (error_prefix ^ e);
-              1))
+          if opts.in_process then
+            shell_with_in_process_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials
+          else
+            (match
+               Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
+                   repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
+             with
+            | Ok code -> code
+            | Error e ->
+                prerr_plain_line (error_prefix ^ e);
+                1))
 
 (* 'agentctl attach': follow a run already executing in the daemon. *)
 let attach_main opts rest =

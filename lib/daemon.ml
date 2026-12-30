@@ -755,14 +755,27 @@ let handle_connection (st : state) flow =
       in
       loop ()))
 
-let run ~(env : Eio_unix.Stdenv.base) ~root ~selection =
+let run ?(install_signals = true)
+    ?(on_ready = fun (_ : (Registry.daemon, string) result) -> ())
+    ~(env : Eio_unix.Stdenv.base) ~root ~selection () =
   let exception Shutdown in
   let root = Paths.canonical root in
+  let ready_reported = ref false in
+  let report_ready result =
+    if not !ready_reported then begin
+      ready_reported := true;
+      on_ready result
+    end
+  in
+  let fail_startup message =
+    report_ready (Error message);
+    Error message
+  in
   if not (Sys.file_exists root && Sys.is_directory root) then
-    Error (Printf.sprintf "%s is not a directory" root)
+    fail_startup (Printf.sprintf "%s is not a directory" root)
   else begin
     match Registry.ensure_runtime_dir () with
-    | Error message -> Error message
+    | Error message -> fail_startup message
     | Ok () ->
     let socket_path = Registry.socket_for_root root in
     let daemon_ref = ref None in
@@ -837,9 +850,11 @@ let run ~(env : Eio_unix.Stdenv.base) ~root ~selection =
                              Jsonu.field "pid" (`Int daemon.pid);
                            ])
                 | None -> ());
-                let on_signal _ = st.stop_flag := true in
-                Sys.set_signal Sys.sigterm (Sys.Signal_handle on_signal);
-                Sys.set_signal Sys.sigint (Sys.Signal_handle on_signal);
+                if install_signals then begin
+                  let on_signal _ = st.stop_flag := true in
+                  Sys.set_signal Sys.sigterm (Sys.Signal_handle on_signal);
+                  Sys.set_signal Sys.sigint (Sys.Signal_handle on_signal)
+                end;
                 Fiber.fork ~sw (fun () ->
                     let rec accept_loop () =
                       Eio.Net.accept_fork ~sw
@@ -849,6 +864,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~root ~selection =
                       accept_loop ()
                     in
                     accept_loop ());
+                report_ready (Ok daemon);
                 (* Exit when told to stop, once a graceful stop has drained all live runs, or after
                    [daemon.idle_timeout] with no client, run, or task to keep the daemon worth
                    its process. 0 disables the idle timer. *)
@@ -897,5 +913,6 @@ let run ~(env : Eio_unix.Stdenv.base) ~root ~selection =
         | None -> ());
         Registry.unregister daemon
     | None -> ());
+    (match outcome with Error message -> report_ready (Error message) | Ok () -> ());
     outcome
   end

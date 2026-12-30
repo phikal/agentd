@@ -35,7 +35,8 @@ let canonical_command name =
 let allowed_options = function
   | "do" -> [ "json"; "verbose"; "new"; "resume"; "provider"; "model"; "effort" ]
   | "continue" -> [ "json"; "verbose"; "new"; "provider"; "model"; "effort" ]
-  | "shell" -> [ "verbose"; "new"; "resume"; "provider"; "model"; "effort" ]
+  | "shell" ->
+      [ "verbose"; "new"; "in-process"; "resume"; "provider"; "model"; "effort" ]
   | "attach" -> [ "json"; "verbose" ]
   | "sessions" | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" ->
       [ "json" ]
@@ -49,6 +50,7 @@ let supplied_options (opts : Client_ui.opts) =
       ("--json", opts.json);
       ("--verbose", opts.verbose);
       ("--new", opts.new_daemon);
+      ("--in-process", opts.in_process);
       ("--resume", opts.resume <> None);
       ("--provider", opts.provider <> None);
       ("--model", opts.model <> None);
@@ -84,6 +86,10 @@ let verbose_doc =
 let new_doc =
   "Start a sub-agent in the current directory instead of using the closest inhabiting daemon."
 
+let in_process_doc =
+  "With 'shell', run the daemon in the shell process instead of spawning a separate one, so it \
+   exits when the shell does."
+
 let resume_doc =
   "Resume a session by ID or unique prefix, or 'latest' for the most recent session. Use \
    'agentctl sessions' to list recorded sessions."
@@ -99,6 +105,7 @@ let effort_doc = "Select reasoning effort for this run."
 let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
 let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)
 let new_term = Arg.(value & flag & info [ "new" ] ~doc:new_doc)
+let in_process_term = Arg.(value & flag & info [ "in-process" ] ~doc:in_process_doc)
 
 let resume_term =
   Arg.(
@@ -206,6 +213,7 @@ let print_command_help command =
       ("json", "--json", json_doc);
       ("verbose", "-v, --verbose", verbose_doc);
       ("new", "--new", new_doc);
+      ("in-process", "--in-process", in_process_doc);
       ("resume", "-r, --resume=ID", resume_doc);
       ("provider", "-p, --provider=NAME", provider_doc);
       ("model", "-m, --model=ID", model_doc);
@@ -334,8 +342,8 @@ let reexec_under_rlwrap () =
         let argv = Array.of_list ((rlwrap :: history) @ (self :: extra)) in
         (try Unix.execve rlwrap argv env with Unix.Unix_error _ -> ())
 
-let make_opts json verbose new_daemon resume provider model effort prompt_args =
-  Client_ui.{ json; verbose; new_daemon; resume; provider; model; effort; prompt_args }
+let make_opts json verbose new_daemon in_process resume provider model effort prompt_args =
+  Client_ui.{ json; verbose; new_daemon; in_process; resume; provider; model; effort; prompt_args }
 
 let prompt_args_term =
   let doc =
@@ -367,8 +375,8 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ json_term $ verbose_term $ new_term $ resume_term $ provider_term
-      $ model_term $ effort_term $ prompt_args_term)
+      const make_opts $ json_term $ verbose_term $ new_term $ in_process_term $ resume_term
+      $ provider_term $ model_term $ effort_term $ prompt_args_term)
   in
   let protect f = try f () with Sys_error message when message = "Broken pipe" -> 0 in
   let term = Term.(const (fun opts -> protect (fun () -> run opts)) $ opts_term) in

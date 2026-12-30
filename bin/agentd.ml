@@ -76,7 +76,7 @@ let run provider model effort root =
   let selection = Selection.normalize { Selection.provider; model; effort } in
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
-  match Daemon.run ~env ~root ~selection with
+  match Daemon.run ~env ~root ~selection () with
   | Ok () -> 0
   | Error message ->
       prerr_endline ("agentd: " ^ message);

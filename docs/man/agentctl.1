@@ -28,6 +28,7 @@
 .Cm shell
 .Op Fl v , Fl -verbose
 .Op Fl -new
+.Op Fl -in-process
 .Op Fl r , Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
@@ -207,6 +208,18 @@ and
 .Cm shell ,
 start a sub-agent in the current directory instead of using the closest
 inhabiting daemon, even when a daemon already inhabits a parent directory.
+.It Fl -in-process
+With
+.Cm shell ,
+run the daemon in the shell process instead of spawning a separate one, so it
+exits when the shell does.
+The daemon is registered and listens on its socket as usual, so it appears in
+.Cm agentctl list ,
+but it is not detached: it stops before the shell returns, and a shell that is
+killed takes it with it.
+When a daemon already inhabits the directory the shell would root it in,
+.Fl -in-process
+reports that daemon and exits instead of starting a second one.
 .It Fl r , Fl -resume Op = Ns Ar id
 With
 .Cm do
