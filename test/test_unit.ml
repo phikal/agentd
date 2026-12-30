@@ -531,8 +531,6 @@ let test_config () =
           let def = Option.get (Config.find_provider cfg "custom") in
           check string "custom base url" "http://127.0.0.1:1/v1" def.Config.base_url;
           check bool "custom available without key" true (Config.available cfg def);
-          check string "provider display name" "custom"
-            (Config.provider_display_name cfg "custom");
           let selection =
             Selection.resolve ~cfg ~session:Selection.empty
               ~requested:(Selection.normalize { Selection.provider = None; model = None; effort = Some "high" })

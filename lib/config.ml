@@ -579,9 +579,6 @@ let autoselect cfg =
   let public = List.filter (fun d -> (not d.internal) && not d.local) defs in
   match List.find_opt (available cfg) public with Some d -> Some d | None -> None
 
-let provider_display_name cfg id =
-  match find_provider cfg id with Some d -> d.display_name | None -> id
-
 let context_limit cfg def =
   match def.context_limit with
   | Some n when n > 0 -> n
