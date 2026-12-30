@@ -19,7 +19,6 @@ type event =
       usage : usage;
       response_id : string option;
       served_model : string option;
-      route : string option;
     }
   | Error of { message : string; http_status : int option; usage : usage option }
 

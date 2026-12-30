@@ -167,7 +167,6 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
              usage = Types.empty_usage;
              response_id = None;
              served_model = Some model;
-             route = None;
            });
       Ok ()
   | Some path -> (
@@ -268,6 +267,5 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
                        usage = !usage;
                        response_id = Some ("mock-" ^ string_of_int turn_index);
                        served_model = (if !served = "" then None else Some !served);
-                       route = None;
                      });
               Ok ()))

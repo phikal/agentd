@@ -351,6 +351,5 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
                    usage = Option.value !usage_ref ~default:Types.empty_usage;
                    response_id = !response_id;
                    served_model = !served_model;
-                   route = None;
                  });
             Ok ())

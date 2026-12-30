@@ -1070,7 +1070,6 @@ let test_turn () =
          usage = Types.empty_usage;
          response_id = Some "r1";
          served_model = None;
-         route = None;
        });
   let items = Turn.take_items turn in
   check int "assistant + tool call" 2 (List.length items);
@@ -1100,7 +1099,6 @@ let test_turn () =
          usage = Types.empty_usage;
          response_id = None;
          served_model = None;
-         route = None;
        });
   (match Turn.take_items turn with
   | [
@@ -1122,7 +1120,6 @@ let test_turn () =
          usage = Types.empty_usage;
          response_id = None;
          served_model = None;
-         route = None;
        });
   Turn.consume turn (Llm.Text_delta "ignored after done");
   (match Turn.take_items turn with

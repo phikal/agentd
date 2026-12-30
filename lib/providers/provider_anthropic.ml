@@ -229,7 +229,6 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
                usage = usage ();
                response_id = !response_id;
                served_model = !served_model;
-               route = None;
              })
     | Some "error" -> (
         let message =
@@ -282,7 +281,6 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
                      usage = usage ();
                      response_id = !response_id;
                      served_model = !served_model;
-                     route = None;
                    })
             end;
             Ok ())
