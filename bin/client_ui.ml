@@ -1314,13 +1314,6 @@ let do_main opts rest =
               1
         in
         match (String.trim args_text, String.trim stdin_text) with
-        | "", "" when not resuming && implicit_resume = None ->
-            prerr_endline
-              (Printf.sprintf
-                 "%sno prompt provided; try 'agentctl do \"your prompt\"', pipe text to \
-                  'agentctl do', or run 'agentctl shell'"
-                 error_prefix);
-            2
         | a, "" -> submit a
         | "", s -> submit s
         | a, s -> submit (a ^ "\n\n" ^ s)))
