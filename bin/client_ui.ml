@@ -1349,13 +1349,11 @@ let in_process_root ~cwd ~new_daemon =
    socket and registry entry, while a killed shell takes the daemon with it. *)
 let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint ~credentials =
   let root = in_process_root ~cwd ~new_daemon:opts.new_daemon in
-  (* The in-process daemon must be the daemon serving [cwd]. A daemon already inhabiting [root]
-     or a more specific directory between [root] and [cwd] would either conflict with it or
-     take precedence over it, so report that daemon instead of starting a hidden one. *)
+  (* The in-process daemon must be the daemon serving [cwd]; without --new that is the closest
+     daemon, which may be rooted at an ancestor of [root] and would otherwise be shadowed.
+     With --new, only a daemon already rooted at [cwd] itself conflicts. *)
   let conflict =
-    match Registry.owner_of cwd with
-    | Some daemon when Paths.is_subpath ~root daemon.Registry.root -> Some daemon
-    | _ -> None
+    if opts.new_daemon then Registry.find_by_root root else Registry.owner_of cwd
   in
   match conflict with
   | Some daemon ->

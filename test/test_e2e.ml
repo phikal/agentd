@@ -2161,7 +2161,19 @@ let test_e2e_in_process_shell () =
       in
       check int "in-process shell refuses to start beside a daemon" 1 (exit_code conflict);
       check bool "the conflict names the inhabiting daemon" true
-        (contains_substring ~sub:"already inhabits" conflict.stderr))
+        (contains_substring ~sub:"already inhabits" conflict.stderr);
+      (* A daemon rooted at an ancestor inhabits the subdirectory too, so a shell there must
+         report it instead of starting a nested daemon that would shadow it. *)
+      let sub = Filename.concat t.proj "sub" in
+      Unix.mkdir sub 0o755;
+      let nested =
+        run_proc ~prog:t.agentctl
+          ~args:[ "shell"; "--provider"; "mock"; "--in-process" ]
+          ~env:(env_of t []) ~cwd:sub ()
+      in
+      check int "in-process shell refuses to shadow an ancestor daemon" 1 (exit_code nested);
+      check bool "the conflict names the ancestor daemon" true
+        (contains_substring ~sub:"already inhabits" nested.stderr))
 
 (* The daemon serving an in-process shell is the shell process itself, not a child. *)
 let test_e2e_in_process_shell_pid () =
