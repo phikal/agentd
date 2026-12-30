@@ -237,13 +237,12 @@ let test_text () =
   check bool "contains" true (Text.contains ~needle:"bc" "abcd");
   check bool "empty needle is contained" true (Text.contains ~needle:"" "abc");
   check bool "missing needle" false (Text.contains ~needle:"bd" "abcd");
-  check string "replace_first" "aXbc" (Text.replace_first ~needle:"b" ~replacement:"X" "abbc");
   check string "replace_all" "aXXc" (Text.replace_all ~needle:"b" ~replacement:"X" "abbc");
   check string "replace limit zero" "abbc" (Text.replace ~limit:0 ~needle:"b" ~replacement:"X" "abbc");
   check string "empty needle is a no-op" "abbc"
     (Text.replace_all ~needle:"" ~replacement:"X" "abbc");
   check string "replacement can grow" "aBBBc"
-    (Text.replace_first ~needle:"b" ~replacement:"BBB" "abc");
+    (Text.replace ~limit:1 ~needle:"b" ~replacement:"BBB" "abc");
   check string "replacements do not overlap" "XX" (Text.replace_all ~needle:"aa" ~replacement:"X" "aaaa");
   check string "terminal controls are removed" "a b\tc\nd"
     (Text.sanitize_terminal_text "a\027]0;title\007 b\tc\001\127\r\nd");

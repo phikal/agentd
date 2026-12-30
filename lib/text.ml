@@ -176,8 +176,6 @@ let replace ~limit ~needle ~replacement text =
 
 let replace_all ~needle ~replacement text = replace ~limit:max_int ~needle ~replacement text
 
-let replace_first ~needle ~replacement text = replace ~limit:1 ~needle ~replacement text
-
 (* Collapse newlines and carriage returns to single spaces for one-line summaries. *)
 let one_line text =
   let buf = Buffer.create (String.length text) in

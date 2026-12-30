@@ -15,7 +15,6 @@ val sanitize_terminal_text : string -> string
 val contains : needle:string -> string -> bool
 val replace : limit:int -> needle:string -> replacement:string -> string -> string
 val replace_all : needle:string -> replacement:string -> string -> string
-val replace_first : needle:string -> replacement:string -> string -> string
 
 (* Collapse newlines and carriage returns to single spaces. *)
 val one_line : string -> string
