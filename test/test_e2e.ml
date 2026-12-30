@@ -1107,7 +1107,7 @@ let test_e2e_interrupt_group () =
             check string "same daemon answered follow-up" "second answer\n" follow.stdout))
 
 (* A stand-in for a daemon from another build: it claims the root with its own socket and
-   registry entry, reports [protocol] from [hello] (absent when the daemon predates the field),
+   registry entry, reports [protocol] from [status] (absent when the daemon predates the field),
    and rejects every other method with "unknown method". *)
 let spawn_fake_daemon ?protocol ~root () =
   let socket_path = Registry.socket_for_root root in

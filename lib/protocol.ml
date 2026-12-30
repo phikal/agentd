@@ -71,8 +71,8 @@ type conn = {
   write_mutex : Eio.Mutex.t;
 }
 
-(* Wire protocol generation reported by [hello] and [status] and checked by every client before it
-   sends a request. Daemons built before the field existed report nothing, which reads as 0. *)
+(* Wire protocol generation reported by [status] and checked by every client before it sends a
+   request. Daemons built before the field existed report nothing, which reads as 0. *)
 let version = 10
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
