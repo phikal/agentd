@@ -1471,7 +1471,7 @@ let http_response fd status content_type body =
        status reason content_type (String.length body) body)
 
 let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh key works")
-    ?(chunk_model = served_model) ?(metadata = false) ?request_log () =
+    ?(chunk_model = served_model) ?(metadata = false) ?(fail_completions = 0) ?request_log () =
   let server = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
   Unix.listen server 8;
@@ -1482,6 +1482,7 @@ let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh ke
   in
   let pid = Unix.fork () in
   if pid = 0 then begin
+    let completions = ref 0 in
     let rec serve () =
       let client, _ = Unix.accept server in
       (try
@@ -1513,6 +1514,11 @@ let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh ke
                http_response client 200 "application/json"
                  "{\"data\":[{\"id\":\"test-model\"}]}"
            | "/v1/chat/completions" ->
+               incr completions;
+               if !completions <= fail_completions then
+                 http_response client 500 "application/json"
+                   "{\"error\":{\"message\":\"transient failure\"}}"
+               else
                let event =
                  Printf.sprintf
                    "{\"id\":\"response\",\"model\":%s,\"choices\":[{\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}"
@@ -1603,6 +1609,47 @@ let test_e2e_current_credentials () =
           check bool "the key is absent from the provider trace" false
             (contains_substring ~sub:"Bearer current" trace
             || contains_substring ~sub:"api_key" trace)))
+
+(* A transient provider failure is announced on stderr once per attempt, whether the client
+   streams plain text or records. *)
+let test_e2e_retry_notice () =
+  let common port =
+    [
+      ("AGENTD_PROVIDERS_AUTHTEST_BASE_URL", Printf.sprintf "http://127.0.0.1:%d/v1" port);
+      ("AGENTD_PROVIDERS_AUTHTEST_API_KEY_ENV", "AUTHTEST_API_KEY");
+      ("AGENTD_PROVIDERS_AUTHTEST_DEFAULT_MODEL", "test-model");
+      ("AGENTD_HTTP_RETRY_BASE", "10ms");
+      ("AUTHTEST_API_KEY", "current");
+    ]
+  in
+  let server = spawn_auth_server ~fail_completions:1 () in
+  Fun.protect
+    ~finally:(fun () -> stop_auth_server server)
+    (fun () ->
+      let _, port, _ = server in
+      with_integration "retry-notice-plain" (fun t ->
+          let plain = agentd_do t [ "--provider"; "authtest"; "hello" ] (common port) in
+          check int "the retried run succeeds" 0 (exit_code plain);
+          check bool "plain output carries the answer" true
+            (contains_substring ~sub:"fresh key works" plain.stdout);
+          check int "plain output announces the retry once" 1
+            (count_substring ~sub:"retrying (attempt 1/" plain.stderr)));
+  let server = spawn_auth_server ~fail_completions:1 () in
+  Fun.protect
+    ~finally:(fun () -> stop_auth_server server)
+    (fun () ->
+      let _, port, _ = server in
+      with_integration "retry-notice-record" (fun t ->
+          let json =
+            agentd_do t [ "--provider"; "authtest"; "--json"; "hello" ] (common port)
+          in
+          check int "the recorded run succeeds" 0 (exit_code json);
+          check int "record output announces the retry once" 1
+            (count_substring ~sub:"retrying (attempt 1/" json.stderr);
+          check bool "the record stream carries the retry record" true
+            (List.exists
+               (fun j -> Jsonu.get_string "type" j = Some "retry")
+               (json_lines json.stdout))))
 
 let test_e2e_openrouter_auto () =
   let server =
@@ -2581,6 +2628,7 @@ let tests =
     test_case "stale daemon" `Quick test_e2e_stale_daemon;
     test_case "newer daemon" `Quick test_e2e_newer_daemon;
     test_case "current credentials replace stale daemon keys" `Quick test_e2e_current_credentials;
+    test_case "retry notice" `Quick test_e2e_retry_notice;
     test_case "OpenRouter auto alias" `Quick test_e2e_openrouter_auto;
     test_case "OpenRouter attribution" `Quick test_e2e_openrouter_attribution;
     test_case "interrupt" `Slow test_e2e_interrupt;

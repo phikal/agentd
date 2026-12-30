@@ -386,15 +386,18 @@ let run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~pro
     else (None, fun () -> ())
   in
   let on_event event =
-    (* [retry] and [queued] are progress notices on stderr as they happen, without waiting for
-       [--verbose]; in a record stream they are also records of their own so JSON and
-       s-expression readers see the same events. *)
-    (match Jsonu.get_string "kind" event with
-    | Some "retry" -> prerr_plain_line (retry_line event)
-    | Some "queued" -> prerr_plain_line (queued_line event)
-    | _ -> ());
-    if not (emit_event_record ~mode ~cwd event) then
-      match Jsonu.get_string "kind" event with
+    let kind = Jsonu.get_string "kind" event in
+    if emit_event_record ~mode ~cwd event then
+      (* In a record stream the progress notices are records of their own, so JSON and
+         s-expression readers see the same events; they are still announced on stderr as they
+         happen, without waiting for [--verbose]. *)
+      match kind with
+      | Some "retry" -> prerr_plain_line (retry_line event)
+      | Some "queued" -> prerr_plain_line (queued_line event)
+      | _ -> ()
+    else
+      (* Plain output: the renderer announces [retry] and [queued] on stderr itself. *)
+      match kind with
       | Some "started" when opts.verbose -> print_selection event
       | Some _ -> Option.iter (fun render -> render event) render
       | None -> ()
