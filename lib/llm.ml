@@ -37,6 +37,3 @@ type request = {
 
 type emit = event -> unit
 
-let emit_text emit text = if text <> "" then emit (Text_delta text)
-
-let empty_usage = Types.empty_usage

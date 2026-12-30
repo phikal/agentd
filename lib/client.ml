@@ -327,12 +327,6 @@ let stream conn ~method_name ~params ~(on_event : Jsonu.t -> unit) : stream_resu
   in
   loop ()
 
-let stream_call conn ~method_name ~params ~on_event : (Jsonu.t, string) result =
-  match stream conn ~method_name ~params ~on_event with
-  | Completed result -> Ok result
-  | Failed message -> Error message
-  | Disconnected -> Error "agentd closed the connection"
-
 (* Follow [run_id] until it finishes. [first] issues the initial streaming request; if the
    connection drops before the final result, the client reconnects and attaches from the last
    event sequence number it has seen, so no output is lost and the run is never restarted. *)

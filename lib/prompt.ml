@@ -80,12 +80,6 @@ let git_root cwd =
   in
   walk cwd 0
 
-let append_section buf heading body =
-  if String.trim body <> "" then begin
-    if Buffer.length buf > 0 then Buffer.add_string buf "\n\n";
-    Buffer.add_string buf ("# " ^ heading ^ "\n\n" ^ body)
-  end
-
 (* The user's own Git identity from Git configuration, shown to the model so commits the agent
    makes credit the user as co-author and passed to sandboxed commands as the committer. [git -C]
    reads the repository's configuration first and the user's global configuration after it, which

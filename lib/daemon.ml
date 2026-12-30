@@ -779,7 +779,6 @@ let run ?(install_signals = true)
                     (Printf.sprintf "a daemon already inhabits %s (pid %d)" existing.Registry.root
                        existing.pid)
               | None ->
-                  Registry.clear_stop_marker root;
                   (try Unix.unlink socket_path with Unix.Unix_error _ -> ());
                   let listener =
                     Eio.Net.listen ~sw ~backlog:64 (Eio.Stdenv.net env) (`Unix socket_path)

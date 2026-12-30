@@ -65,7 +65,6 @@ type item =
   | Turn_usage of { usage : turn_usage; origin : origin option }
 
 val user_text : ?origin:origin -> string -> item
-val assistant_text : ?origin:origin -> string -> item
 
 (* Rough token estimate: four bytes per token. *)
 val text_token_estimate : string option -> int
@@ -77,7 +76,6 @@ val context_floor : item list -> int
 val context_window : item list -> item list
 
 val is_typed_prompt : item -> bool
-val fresh_item : item -> item
 
 (* ---- JSON serialization ---- *)
 val usage_to_json : usage -> Jsonu.t
@@ -85,7 +83,6 @@ val usage_of_json : Jsonu.t -> usage
 val provenance_to_fields : provenance -> (string * Jsonu.t) list list
 val provenance_of_json : Jsonu.t -> provenance
 val turn_usage_fields : turn_usage -> (string * Jsonu.t) list list
-val turn_usage_to_json : turn_usage -> Jsonu.t
 val turn_usage_of_json : Jsonu.t -> turn_usage
 val origin_fields : origin option -> (string * Jsonu.t) list
 val item_to_json : item -> Jsonu.t

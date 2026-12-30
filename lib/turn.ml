@@ -49,13 +49,6 @@ let finish_pending t =
   t.order <- [];
   Hashtbl.clear t.pending
 
-(* Commit buffered assistant text, appending a non-empty suffix first when provided. *)
-let flush_text_with_suffix t suffix =
-  if t.has_text then begin
-    if suffix <> "" then Buffer.add_string t.text suffix;
-    flush_text t
-  end
-
 let consume t (event : Llm.event) =
   if not (t.saw_done || t.saw_error) then
     match event with

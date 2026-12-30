@@ -39,7 +39,6 @@ let field key json = [ (key, json) ]
 let f_string key = function None -> [] | Some s -> [ (key, `String s) ]
 let f_int key = function None -> [] | Some i -> [ (key, `Int i) ]
 let f_float key = function None -> [] | Some f -> [ (key, `Float f) ]
-let f_bool key = function None -> [] | Some b -> [ (key, `Bool b) ]
 
 let obj (groups : (string * t) list list) : t = `Assoc (List.concat groups)
 

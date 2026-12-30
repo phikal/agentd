@@ -116,7 +116,6 @@ type item =
   | Turn_usage of { usage : turn_usage; origin : origin option }
 
 let user_text ?origin text = User { text; origin }
-let assistant_text ?origin text = Assistant { text; origin }
 
 (* Rough token estimate: four bytes per token. Good enough for compaction decisions. *)
 let text_token_estimate = function
@@ -149,15 +148,6 @@ let context_window items =
   drop floor items
 
 let is_typed_prompt = function User { origin = None; _ } -> true | _ -> false
-
-let fresh_item = function
-  | User { text; _ } -> User { text; origin = None }
-  | Assistant { text; _ } -> Assistant { text; origin = None }
-  | Tool_call _ as i -> i
-  | Tool_result { call_id; output; _ } -> Tool_result { call_id; output; origin = None }
-  | Reasoning _ as i -> i
-  | Turn_boundary -> Turn_boundary
-  | Turn_usage { usage; _ } -> Turn_usage { usage; origin = None }
 
 (* ---- JSON serialization ---- *)
 
@@ -210,8 +200,6 @@ let turn_usage_fields (u : turn_usage) : (string * Jsonu.t) list list =
     Jsonu.f_int "context_limit" u.context_limit;
   ]
   @ provenance_to_fields u.provenance
-
-let turn_usage_to_json (u : turn_usage) : Jsonu.t = Jsonu.obj (turn_usage_fields u)
 
 let turn_usage_of_json json =
   {

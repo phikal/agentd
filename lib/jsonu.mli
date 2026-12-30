@@ -24,7 +24,6 @@ val field : string -> t -> (string * t) list
 val f_string : string -> string option -> (string * t) list
 val f_int : string -> int option -> (string * t) list
 val f_float : string -> float option -> (string * t) list
-val f_bool : string -> bool option -> (string * t) list
 
 val obj : (string * t) list list -> t
 
