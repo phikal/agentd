@@ -106,14 +106,3 @@ val run :
   tasks:Task.registry ->
   run_request ->
   result
-
-(* Compact a recorded session in place, appending the summary seed and its usage record. *)
-val compact_session :
-  env:Eio_unix.Stdenv.base ->
-  cfg:Config.t ->
-  requested:Selection.t ->
-  cwd:string ->
-  session_id:string ->
-  focus:string option ->
-  on_event:(event -> unit) ->
-  (unit, string) Stdlib.result

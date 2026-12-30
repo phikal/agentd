@@ -325,7 +325,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                     req.on_event (Done result);
                     result
                   in
-                  let compact_now ~focus =
+                  let compact_now () =
                     let window = Types.context_window !items in
                     let compact_events event =
                       match event with
@@ -343,7 +343,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                     in
                     let summary_result =
                       Compact.run ~session_id:(Some session_id) ~env ~cfg ~def ~cancel:req.cancel
-                        ~model ~items:window ~focus
+                        ~model ~items:window
                         ~on_event:compact_events
                     in
                     match summary_result.Compact.summary with
@@ -385,7 +385,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                     Cancel.check req.cancel;
                     if max_turns > 0 && !turns_done >= max_turns then finish `Max_turns None None
                     else begin
-                      if should_auto_compact () then ignore (compact_now ~focus:None);
+                      if should_auto_compact () then ignore (compact_now ());
                       let notes = Task.drain_finished ~session_id:owner_id tasks in
                       List.iter
                         (fun text -> append_item (Types.User { text; origin = Some Types.Task_note }))
@@ -558,80 +558,3 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                     end
                   in
                   (try loop () with Cancel.Cancelled -> finish `Interrupted None None)))
-
-let compact_session ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
-    ~(requested : Selection.t) ~cwd ~session_id ~focus ~(on_event : event -> unit) =
-  match Session.find ~cwd session_id with
-  | None ->
-      Error
-        (Printf.sprintf
-           "no session matching %s for this directory; run 'agentctl sessions' to list recorded \
-            sessions"
-           session_id)
-  | Some loaded -> (
-      let selection =
-        Selection.resolve ~cfg ~session:loaded.Session.last_selection ~requested
-      in
-      match Selection.resolve_provider ~cfg selection with
-      | Error message -> Error message
-      | Ok resolved -> (
-          let def = resolved.Selection.provider_def in
-          match Provider.resolve_model ~env ~cfg ~def ~cancel:(Cancel.create ()) resolved.Selection.model with
-          | Error message -> Error message
-          | Ok model ->
-              let window = Types.context_window loaded.Session.items in
-              let compact_events event =
-                match event with
-                | Llm.Retry r ->
-                    on_event
-                      (Retry
-                         {
-                           attempt = r.attempt;
-                           max_attempts = r.max_attempts;
-                           delay_ms = r.delay_ms;
-                           http_status = r.http_status;
-                           message = r.message;
-                         })
-                | _ -> ()
-              in
-              let summary_result =
-                Compact.run ~session_id:(Some loaded.header.id) ~env ~cfg ~def ~cancel:(Cancel.create ()) ~model ~items:window ~focus ~on_event:compact_events
-              in
-              (match summary_result.Compact.summary with
-              | None ->
-                  Error (Option.value summary_result.error ~default:"compaction failed")
-              | Some summary ->
-                  let append_item item =
-                    Session.append_record loaded.Session.path (Session.Item item);
-                    on_event (Item (Types.item_to_json item))
-                  in
-                  append_item
-                    (Types.User
-                       {
-                         text = "Summary of earlier conversation:\n\n" ^ summary;
-                         origin = Some Types.Compact_seed;
-                       });
-                  append_item
-                    (Types.Turn_usage
-                       {
-                         usage =
-                           {
-                             Types.usage = { summary_result.usage with cost = None };
-                             elapsed_ms = Some summary_result.elapsed_ms;
-                             uncached_input = None;
-                             cost_total = summary_result.usage.cost;
-                             cost_estimated = false;
-                             context_limit = Some (Config.context_limit cfg def);
-                             provenance =
-                               {
-                                 Types.provider_label = None;
-                                 model_label = None;
-                                 effort = resolved.Selection.effort;
-                                 served_model = summary_result.served_model;
-                                 route = None;
-                                 response_id = summary_result.response_id;
-                               };
-                           };
-                         origin = Some Types.Compaction;
-                       });
-                  Ok ())))

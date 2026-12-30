@@ -21,21 +21,8 @@ let system_prompt =
    exact paths, identifiers, and unresolved questions."
 
 let run ~session_id ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
-    ~(def : Config.provider_def) ~(cancel : Cancel.t) ~model ~(items : Types.item list) ~focus
+    ~(def : Config.provider_def) ~(cancel : Cancel.t) ~model ~(items : Types.item list)
     ~(on_event : Llm.event -> unit) : result =
-  let items =
-    match focus with
-    | Some focus when String.trim focus <> "" ->
-        items
-        @ [
-            Types.User
-              {
-                text = "Focus the summary on: " ^ focus;
-                origin = None;
-              };
-          ]
-    | _ -> items
-  in
   let request : Llm.request =
     {
       cwd = ".";

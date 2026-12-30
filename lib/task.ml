@@ -51,13 +51,6 @@ let validate_name registry name =
     Error (Printf.sprintf "a task named %s already exists" name)
   else Ok ()
 
-let list registry session_id =
-  Hashtbl.fold
-    (fun id task acc -> if task.session_id = session_id then (id, task) :: acc else acc)
-    registry.tasks []
-  |> List.sort (fun (a, _) (b, _) -> compare a b)
-  |> List.map snd
-
 let lookup registry id =
   match Hashtbl.find_opt registry.tasks id with
   | Some task -> Some task

@@ -12,14 +12,8 @@
 
    Methods, with params and results:
      hello           -                          version, protocol, daemon
-     ping            -                          pong
      status          -                          version, protocol, daemon, children, tasks
-     providers       -                          providers: id, display_name, kind,
-                                                availability, reason, default_model
      config          key?                       value, or the settings list
-     sessions        cwd                        sessions: id, timestamp, provider, model,
-                                                effort, items, cost
-     session_info    cwd, session_id            session
      resolve         cwd, selection, resume?, api_key_env?, api_key?
                                                provider, model, effort,
                                                session_id (fails if no model resolves)
@@ -27,11 +21,9 @@
                                                streams events, then a result
      attach          cwd, run_id, after?        streams events after [after], then the result
      runs            cwd?                       run summaries for the directory or daemon
-     compact         cwd, session_id, focus?    streams item events, then compacted
-     tasks           session_id                 tasks: id, name, command, status, running
-     task_kill       session_id, id             killed
      tool            tool, args                 output (daemon-to-daemon tool forwarding)
-     shutdown        -                          stopping
+     stop            -                          stopping (graceful)
+     kill | shutdown -                          stopping (forceful)
      cancel          run_id?                    no response
 
    [resolve] accepts provider, model, effort, and resume_id, and returns the resolved
@@ -82,7 +74,7 @@ type conn = {
 
 (* Wire protocol generation reported by [hello] and [status] and checked by every client before it
    sends a request. Daemons built before the field existed report nothing, which reads as 0. *)
-let version = 7
+let version = 8
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
   let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in

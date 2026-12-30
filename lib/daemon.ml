@@ -419,36 +419,6 @@ let handle_runs (st : state) conn ~id ~params =
       Protocol.send conn
         (Protocol.result ~id [ Jsonu.field "runs" (`List (List.map run_summary_json runs)) ])
 
-let handle_compact (st : state) conn ~id ~params =
-  let cwd =
-    match Jsonu.get_string "cwd" params with
-    | Some cwd -> Paths.canonical cwd
-    | None -> st.daemon.root
-  in
-  match Registry.owner_of cwd with
-  | Some owner when owner.id <> st.daemon.id ->
-      forward_request st conn ~id ~method_name:"compact" ~params ~target_socket:owner.socket
-  | _ -> (
-      let cfg = daemon_cfg st in
-      let session_id =
-        match Jsonu.get_string "session_id" params with
-        | Some id -> id
-        | None -> ""
-      in
-      let selected = selection_of_params params in
-      let focus = Jsonu.get_string "focus" params in
-      let on_event event =
-        match agent_event_json event with
-        | Some fields -> Protocol.send conn (Protocol.event ~id fields)
-        | None -> ()
-      in
-      match
-        Agent.compact_session ~env:st.env ~cfg ~requested:selected ~cwd ~session_id
-          ~focus ~on_event
-      with
-      | Ok () -> Protocol.send conn (Protocol.result ~id [ Jsonu.field "compacted" (`Bool true) ])
-      | Error message -> Protocol.send conn (Protocol.error ~id message))
-
 let handle_tool (st : state) conn ~id ~params =
   match (Jsonu.get_string "tool" params, Jsonu.get_string "args" params) with
   | Some tool, Some args ->
@@ -504,93 +474,6 @@ let handle_status (st : state) conn ~id =
                      ])
                  (Hashtbl.fold (fun _ t acc -> t :: acc) st.tasks.tasks [])));
        ])
-
-let handle_providers (st : state) conn ~id =
-  let cfg = daemon_cfg st in
-  let providers =
-    Config.all_providers cfg
-    |> List.map (fun (def : Config.provider_def) ->
-           Jsonu.obj
-             [
-               Jsonu.field "id" (`String def.id);
-               Jsonu.field "display_name" (`String def.display_name);
-               Jsonu.field "kind" (`String (Provider.kind_name def.kind));
-               Jsonu.field "available" (`Bool (Config.available cfg def));
-               Jsonu.f_string "reason" (Config.unavailable_reason cfg def);
-               Jsonu.f_string "default_model" def.default_model;
-               Jsonu.field "internal" (`Bool def.internal);
-             ])
-  in
-  ignore st;
-  Protocol.send conn
-    (Protocol.result ~id [ Jsonu.field "providers" (`List providers) ])
-
-let session_json (loaded : Session.loaded) =
-  let selection = loaded.Session.last_selection in
-  let _, cost = Session.total_usage loaded.items in
-  Jsonu.obj
-    [
-      Jsonu.field "id" (`String loaded.header.id);
-      Jsonu.field "timestamp" (`String loaded.header.timestamp);
-      Jsonu.f_string "provider" (Selection.nonempty selection.provider);
-      Jsonu.f_string "model" (Selection.nonempty selection.model);
-      Jsonu.f_string "effort" (Selection.nonempty selection.effort);
-      Jsonu.field "items" (`Int (List.length loaded.items));
-      Jsonu.f_float "cost" cost;
-      Jsonu.field "cwd" (`String loaded.header.cwd);
-    ]
-
-let handle_sessions (st : state) conn ~id ~params =
-  let cwd =
-    match Jsonu.get_string "cwd" params with
-    | Some cwd -> Paths.canonical cwd
-    | None -> st.daemon.root
-  in
-  let sessions = Session.list ~cwd |> List.map session_json in
-  Protocol.send conn
-    (Protocol.result ~id [ Jsonu.field "sessions" (`List sessions) ])
-
-let handle_session_info (st : state) conn ~id ~params =
-  ignore st;
-  let cwd =
-    match Jsonu.get_string "cwd" params with
-    | Some cwd -> Paths.canonical cwd
-    | None -> st.daemon.root
-  in
-  match Jsonu.get_string "session_id" params with
-  | None -> Protocol.send conn (Protocol.error ~id "missing session_id")
-  | Some session_id -> (
-      match Session.find ~cwd session_id with
-      | None -> Protocol.send conn (Protocol.error ~id "no such session")
-      | Some loaded ->
-          Protocol.send conn (Protocol.result ~id [ Jsonu.field "session" (session_json loaded) ]))
-
-let handle_tasks (st : state) conn ~id ~params =
-  let session_id = Option.value (Jsonu.get_string "session_id" params) ~default:"" in
-  let tasks =
-    Task.list st.tasks session_id
-    |> List.map (fun (t : Task.t) ->
-           let status = Eio.Mutex.use_ro t.mutex (fun () -> t.status) in
-           Jsonu.obj
-             [
-               Jsonu.field "id" (`String t.id);
-               Jsonu.f_string "name" t.name;
-               Jsonu.field "command" (`String t.command);
-               Jsonu.field "status" (`String (Task.status_text status));
-               Jsonu.field "running" (`Bool (status = Task.Running));
-             ])
-  in
-  Protocol.send conn (Protocol.result ~id [ Jsonu.field "tasks" (`List tasks) ])
-
-let handle_task_kill (st : state) conn ~id ~params =
-  let session_id = Option.value (Jsonu.get_string "session_id" params) ~default:"" in
-  let target = Option.value (Jsonu.get_string "id" params) ~default:"" in
-  match Task.lookup st.tasks target with
-  | Some task when task.Task.session_id = session_id ->
-      Task.kill ~env:st.env ~daemon_sw:st.sw task;
-      Protocol.send conn (Protocol.result ~id [ Jsonu.field "killed" (`Bool true) ])
-  | Some _ -> Protocol.send conn (Protocol.error ~id "task belongs to a different session")
-  | None -> Protocol.send conn (Protocol.error ~id ("no such task: " ^ target))
 
 let handle_config (st : state) conn ~id ~params =
   let cfg = daemon_cfg st in
@@ -662,11 +545,7 @@ let dispatch (st : state) conn ~id ~method_name ~params =
              Jsonu.field "protocol" (`Int Protocol.version);
              Jsonu.field "daemon" (daemon_json st.daemon);
            ])
-  | "ping" -> Protocol.send conn (Protocol.result ~id [ Jsonu.field "pong" (`Bool true) ])
   | "status" -> handle_status st conn ~id
-  | "providers" -> handle_providers st conn ~id
-  | "sessions" -> handle_sessions st conn ~id ~params
-  | "session_info" -> handle_session_info st conn ~id ~params
   | "resolve" -> handle_resolve st conn ~id ~params
   | "prompt" ->
       if !(st.stopping) then
@@ -674,9 +553,6 @@ let dispatch (st : state) conn ~id ~method_name ~params =
       else handle_prompt st conn ~id ~params
   | "attach" -> handle_attach st conn ~id ~params
   | "runs" -> handle_runs st conn ~id ~params
-  | "compact" -> handle_compact st conn ~id ~params
-  | "tasks" -> handle_tasks st conn ~id ~params
-  | "task_kill" -> handle_task_kill st conn ~id ~params
   | "tool" -> handle_tool st conn ~id ~params
   | "config" -> handle_config st conn ~id ~params
   | "child_started" | "child_stopped" ->

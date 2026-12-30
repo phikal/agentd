@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- The daemon no longer serves the `ping`, `providers`, `sessions`, `session_info`, `compact`,
+  `tasks`, and `task_kill` protocol methods, none of which a client called: `agentctl providers`
+  and `agentctl sessions` read configuration and session files locally, `agentctl status` reports
+  background tasks, compaction runs automatically inside a prompt run, and the `wait` tool kills
+  tasks. The wire protocol is now generation 8.
+
 - The `read` tool now reports a directory as `is a directory` instead of `cannot read file`; the
   directory check ran after the file had already been read, so it never fired.
 
@@ -19,7 +25,7 @@
 
 - `agentctl continue` is now `agentctl do --resume=latest` end to end: the client resolves the
   newest session for the directory itself and sends its id as `resume_id`, and the daemon
-  protocol no longer carries a `continue` parameter (generation 7). A missing session is
+  protocol no longer carries a `continue` parameter (generation 6). A missing session is
   therefore reported before the run starts, the same way for `continue` and `--resume=latest`.
 
 - The filesystem sandbox can be turned off without changing configuration:
