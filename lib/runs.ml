@@ -27,7 +27,7 @@ type run = {
   mutable session_id : string option;
   mutable provider : string option;
   mutable model : string option;
-  mutable prompt : string;
+  prompt : string;
   mutable status : status;
   mutable result : result option;
 }
@@ -239,8 +239,6 @@ let rec inherited_session_id (run : run) =
       | None -> inherited_session_id previous)
 
 let last_seq (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.next_seq - 1)
-
-let prompt (run : run) = Eio.Mutex.use_ro run.mutex (fun () -> run.prompt)
 
 let queue_position_locked registry id =
   Hashtbl.fold

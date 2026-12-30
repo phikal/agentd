@@ -268,7 +268,7 @@ let start_run (st : state) (run : Runs.run) ~cwd ~params =
     {
       cwd;
       root = st.daemon.root;
-      prompt = Runs.prompt run;
+      prompt = run.prompt;
       selection = selection_of_params params;
       resume_id = Jsonu.get_string "resume_id" params;
       inherited_session_id = (if explicit_resume then None else inherited_session_id);
