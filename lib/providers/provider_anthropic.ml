@@ -104,7 +104,7 @@ let build_json (request : Llm.request) ~model =
   in
   Jsonu.obj fields
 
-type tool_state = { id : string; name : string; mutable args : string }
+type tool_state = { id : string; mutable args : string }
 
 let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provider_def)
     ~(cancel : Cancel.t) (request : Llm.request) ~model ~(on_event : Llm.event -> unit) : attempt =
@@ -177,7 +177,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
             | Some "tool_use" ->
                 let id = Option.value (Jsonu.get_string "id" block) ~default:(Printf.sprintf "call_%d" index) in
                 let name = Option.value (Jsonu.get_string "name" block) ~default:"" in
-                Hashtbl.replace tools index { id; name; args = "" };
+                Hashtbl.replace tools index { id; args = "" };
                 tool_order := index :: !tool_order;
                 started_any := true;
                 on_event (Tool_call_start { id; name })
