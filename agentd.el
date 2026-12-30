@@ -27,8 +27,8 @@
 ;;
 ;; `agentd-transcript' opens a transcript buffer for the current project,
 ;; either a new one or one close by, such as the project's conversation.
-;; `agentd-do' submits or queues a prompt and `agentd-queue' edits pending
-;; prompts.
+;; `agentd-do' submits or queues a prompt and `agentd-queue' shows the
+;; pending prompts.
 
 ;;; Code:
 
@@ -110,8 +110,7 @@ record; SELECTED-PROVIDER, -MODEL, and -EFFORT hold explicit choices for the
 next prompt.  PROCESS is the running client process, RUN-ID the last run
 id, PENDING an ordered list of (ID . PROMPT) queue entries shown above the
 transcript prompt and in the queue buffer, PENDING-CONTEXTS an alist of
-(ID . CONTEXT) for queued prompts that carry context, PENDING-DEPENDENCIES
-an alist of (ID . IDS) recording the queued entries that ID waits for,
+(ID . CONTEXT) for queued prompts that carry context,
 NEXT-QUEUE-ID the next hidden queue id, STDERR accumulated diagnostics,
 LOCAL-PROMPT the user message already rendered for the current run while
 the daemon's matching user record is pending, and LOCKS the file buffers
@@ -128,7 +127,6 @@ temporarily locked while the agent edits them."
   (run-id nil)
   (pending nil)
   (pending-contexts nil)
-  (pending-dependencies nil)
   (next-queue-id 0)
   (stderr "")
   (local-prompt nil)
@@ -893,118 +891,20 @@ When CONTEXT is non-nil, pass it to the model as prompt context."
   "Return queue entry ID as the short string shown in the UI."
   (if (stringp id) id (number-to-string id)))
 
-(defun agentd--queue-entry-dependencies (conversation id)
-  "Return the queue entry ids that CONVERSATION's entry ID waits for."
-  (cdr (assq id (agentd--conversation-pending-dependencies conversation))))
-
-(defun agentd--queue-set-dependencies (conversation id dependencies)
-  "Record that CONVERSATION's queue entry ID waits for DEPENDENCIES."
-  (let ((alist (assq-delete-all id
-                                (agentd--conversation-pending-dependencies
-                                 conversation))))
-    (when dependencies
-      (push (cons id (delete-dups (copy-sequence dependencies))) alist))
-    (setf (agentd--conversation-pending-dependencies conversation) alist)))
-
-(defun agentd--queue-clear-entry-dependencies (conversation id)
-  "Forget the dependencies recorded for CONVERSATION's queue entry ID."
-  (setf (agentd--conversation-pending-dependencies conversation)
-        (assq-delete-all
-         id (agentd--conversation-pending-dependencies conversation))))
-
-(defun agentd--queue-drop-dependency-references (conversation id)
-  "Remove queue entry ID from the dependency lists of remaining entries.
-CONVERSATION is the queue's conversation.  Removing a dependency drops it
-from entries that wait for it, so a deleted entry does not strand others."
-  (let ((alist (agentd--conversation-pending-dependencies conversation)))
-    (dolist (entry alist)
-      (setcdr entry (remove id (cdr entry))))
-    (setf (agentd--conversation-pending-dependencies conversation)
-          (cl-remove-if-not #'cdr alist))))
-
-(defun agentd--queue-forget-dependencies (conversation id)
-  "Forget CONVERSATION's queue entry ID and every edge touching it."
-  (agentd--queue-clear-entry-dependencies conversation id)
-  (agentd--queue-drop-dependency-references conversation id))
-
-(defun agentd--queue-dependency-reaches-p (conversation start target)
-  "Return non-nil when CONVERSATION's entry START depends on TARGET."
-  (let ((seen nil))
-    (cl-labels ((visit (id)
-                  (unless (member id seen)
-                    (push id seen)
-                    (or (equal id target)
-                        (cl-some #'visit
-                                 (agentd--queue-entry-dependencies
-                                  conversation id))))))
-      (visit start))))
-
-(defun agentd--queue-add-dependency (conversation id dependency)
-  "Make CONVERSATION's queue entry ID wait for another entry DEPENDENCY.
-Signal a `user-error' when either entry is not queued or when the new
-dependency would close a cycle in the queue's DAG."
-  (let ((pending (agentd--conversation-pending conversation)))
-    (unless (assq id pending)
-      (user-error "No such queue entry: %s" id))
-    (unless (assq dependency pending)
-      (user-error "No such queue entry: %s" dependency))
-    (when (equal id dependency)
-      (user-error "A queue entry cannot depend on itself"))
-    (when (agentd--queue-dependency-reaches-p conversation dependency id)
-      (user-error "Dependency would create a cycle"))
-    (let ((dependencies (agentd--queue-entry-dependencies conversation id)))
-      (unless (member dependency dependencies)
-        (setq dependencies (append dependencies (list dependency)))
-        (agentd--queue-set-dependencies conversation id dependencies))
-      dependencies)))
-
-(defun agentd--queue-remove-dependency (conversation id dependency)
-  "Remove queue entry DEPENDENCY from CONVERSATION's entry ID."
-  (let ((pending (agentd--conversation-pending conversation)))
-    (unless (assq id pending)
-      (user-error "No such queue entry: %s" id))
-    (let ((dependencies (agentd--queue-entry-dependencies conversation id)))
-      (unless (member dependency dependencies)
-        (user-error "Queue entry %s does not depend on %s"
-                    (agentd--queue-id-string id)
-                    (agentd--queue-id-string dependency)))
-      (agentd--queue-set-dependencies
-       conversation id (remove dependency dependencies))
-      (agentd--queue-entry-dependencies conversation id))))
-
-(defun agentd--queue-entry-ready-p (conversation id pending)
-  "Return non-nil when CONVERSATION's entry ID waits on no entry in PENDING."
-  (cl-notany (lambda (dependency) (assq dependency pending))
-             (agentd--queue-entry-dependencies conversation id)))
-
 (defun agentd--queue-entries ()
   "Return `tabulated-list-entries' for the current queue buffer."
-  (let ((conversation agentd--buffer-conversation))
-    (mapcar (lambda (entry)
-              (let ((id (car entry)))
-                (list id
-                      (vector (agentd--queue-id-string id)
-                              (mapconcat #'agentd--queue-id-string
-                                         (agentd--queue-entry-dependencies
-                                          conversation id)
-                                         ", ")
-                              (cdr entry)))))
-            (agentd--conversation-pending conversation))))
+  (mapcar (lambda (entry)
+            (list (car entry)
+                  (vector (agentd--queue-id-string (car entry))
+                          (cdr entry))))
+          (agentd--conversation-pending agentd--buffer-conversation)))
 
 (defun agentd--queue-block-text (conversation)
   "Return the transcript text showing CONVERSATION's pending queue.
 Each pending prompt is one notice line directly above the input prompt,
 with its internal line breaks folded to spaces like the TUI front end."
   (mapconcat (lambda (entry)
-               (let ((dependencies (agentd--queue-entry-dependencies
-                                    conversation (car entry))))
-                 (concat "  queued: " (agentd--one-line (cdr entry))
-                         (if dependencies
-                             (format " (after %s)"
-                                     (mapconcat #'agentd--queue-id-string
-                                                dependencies ", "))
-                           "")
-                         "\n")))
+               (concat "  queued: " (agentd--one-line (cdr entry)) "\n"))
              (agentd--conversation-pending conversation)
              ""))
 
@@ -1048,25 +948,15 @@ with its internal line breaks folded to spaces like the TUI front end."
   (setf (agentd--conversation-pending-contexts conversation)
         (assq-delete-all id (agentd--conversation-pending-contexts conversation))))
 
-(defun agentd--enqueue (conversation prompt &optional context after)
+(defun agentd--enqueue (conversation prompt &optional context)
   "Append PROMPT to CONVERSATION's queue and return its hidden id.
 When CONTEXT is non-nil, keep it with PROMPT and send it to the model
-when the prompt starts.  AFTER is an optional queue id or list of queue ids
-that this entry waits for."
-  (let* ((id (1+ (agentd--conversation-next-queue-id conversation)))
-         (dependencies (cond ((null after) nil)
-                             ((listp after) (copy-sequence after))
-                             (t (list after))))
-         (pending (agentd--conversation-pending conversation)))
-    (dolist (dependency dependencies)
-      (unless (assq dependency pending)
-        (user-error "No such queue entry: %s"
-                    (agentd--queue-id-string dependency))))
+when the prompt starts."
+  (let ((id (1+ (agentd--conversation-next-queue-id conversation))))
     (setf (agentd--conversation-next-queue-id conversation) id
           (agentd--conversation-pending conversation)
-          (append pending (list (cons id prompt))))
-    (when dependencies
-      (agentd--queue-set-dependencies conversation id dependencies))
+          (append (agentd--conversation-pending conversation)
+                  (list (cons id prompt))))
     (when (and context (not (string-empty-p (string-trim context))))
       (setf (agentd--conversation-pending-contexts conversation)
             (cons (cons id context)
@@ -1076,9 +966,7 @@ that this entry waits for."
     id))
 
 (defun agentd--start-next (conversation)
-  "Start the first ready pending queue entry of CONVERSATION when idle.
-Entries wait for the queue entries they depend on, so a blocked entry at
-the head of the queue does not stop later entries that can already run."
+  "Start the first pending queue entry of CONVERSATION when idle."
   (unless (process-live-p (agentd--conversation-process conversation))
     (when (agentd--conversation-pending conversation)
       (let* ((old (agentd--conversation-pending conversation))
@@ -1087,16 +975,12 @@ the head of the queue does not stop later entries that can already run."
                          (string-empty-p (string-trim (cdr entry))))
                        old))
              (kept-ids (mapcar #'car pending)))
-        ;; Drop blank entries together with their dependency edges.
+        ;; Drop blank entries together with the context attached to them.
         (dolist (entry old)
           (unless (memq (car entry) kept-ids)
-            (agentd--queue-forget-dependencies conversation (car entry))))
+            (agentd--clear-queue-context conversation (car entry))))
         (setf (agentd--conversation-pending conversation) pending)
-        (let* ((entry (cl-find-if
-                       (lambda (candidate)
-                         (agentd--queue-entry-ready-p
-                          conversation (car candidate) pending))
-                       pending))
+        (let* ((entry (car pending))
                (prompt nil)
                (context nil))
           (when entry
@@ -1105,182 +989,40 @@ the head of the queue does not stop later entries that can already run."
                     context (agentd--queue-entry-context conversation id))
               (setf (agentd--conversation-pending conversation)
                     (delq entry pending))
-              (agentd--clear-queue-context conversation id)
-              (agentd--queue-forget-dependencies conversation id)))
+              (agentd--clear-queue-context conversation id)))
           (agentd--queue-refresh conversation)
           (agentd--update-mode-lines conversation)
           (when prompt
             (agentd--start-run conversation prompt context)))))))
 
-(defun agentd--submit-or-edit (conversation prompt &optional context after)
+(defun agentd--submit-or-edit (conversation prompt &optional context)
   "Start PROMPT, or append it to CONVERSATION's queue while busy.
-When CONTEXT is non-nil, send it to the model alongside the prompt.
-AFTER optionally names queue entries that PROMPT waits for."
+When CONTEXT is non-nil, send it to the model alongside the prompt."
   (when (string-empty-p (string-trim prompt))
     (user-error "Empty prompt"))
   (setq agentd--history
         (cons prompt (seq-take (delete prompt agentd--history)
                                (1- (max 1 agentd--prompt-history-limit)))))
   (if (process-live-p (agentd--conversation-process conversation))
-      (agentd--enqueue conversation prompt context after)
-    (if after
-        (let ((id (agentd--enqueue conversation prompt context after)))
-          ;; An idle client can still have waiting entries carrying dependencies
-          ;; from before; let the ready one start first.
-          (agentd--start-next conversation)
-          id)
-      (agentd--start-run conversation prompt context))))
-
-(defun agentd--queue-move (conversation id delta)
-  "Move queue entry ID by DELTA positions in CONVERSATION."
-  (let* ((pending (agentd--conversation-pending conversation))
-         (entry (assoc id pending)))
-    (unless entry
-      (error "No such queue entry: %s" id))
-    (let* ((position (cl-position entry pending :test #'equal))
-           (rest (remove entry pending))
-           (new-position (+ position delta)))
-      (when (<= 0 new-position (length rest))
-        (setf (agentd--conversation-pending conversation)
-              (append (seq-take rest new-position)
-                      (list entry)
-                      (nthcdr new-position rest)))))))
-
-(defun agentd--queue-move-current (delta)
-  "Move the queue entry at point by DELTA positions."
-  (let* ((conversation (agentd--current-conversation))
-         (id (tabulated-list-get-id)))
-    (unless id (user-error "No queue entry at point"))
-    (agentd--queue-move conversation id delta)
-    (agentd--queue-refresh conversation)
-    (agentd--update-mode-lines conversation)))
+      (agentd--enqueue conversation prompt context)
+    (agentd--start-run conversation prompt context)))
 
 (defvar-keymap agentd-queue-mode-map
   :doc "Keymap for `agentd-queue-mode'."
-  "RET" #'agentd-queue-edit
-  "e" #'agentd-queue-edit
-  "s" #'agentd-queue-start
-  "a" #'agentd-queue-add-dependency
-  "r" #'agentd-queue-remove-dependency
-  "k" #'agentd-kill-entry
-  "M-<up>" #'agentd-queue-move-up
-  "M-<down>" #'agentd-queue-move-down)
+  "k" #'agentd-kill-entry)
 
 (define-derived-mode agentd-queue-mode tabulated-list-mode "Agentd-Queue"
   "Prompt queue of an agentd conversation.
 Entries are stored in the conversation and displayed with `tabulated-list-mode'.
-The ID column names an entry, and the After column lists the entries it
-waits for before it is started.  Edit entries with `agentd-queue-edit',
-add or remove dependencies with `agentd-queue-add-dependency' and
-`agentd-queue-remove-dependency', and reorder them with
-`agentd-queue-move-up' and `agentd-queue-move-down'.
+The ID column names an entry; `agentd-kill-entry' deletes the entry at point.
 \\{agentd-queue-mode-map}"
   :interactive nil
-  (setq tabulated-list-format [("ID" 4 t) ("After" 10 t) ("Prompt" 0 nil)]
+  (setq tabulated-list-format [("ID" 4 t) ("Prompt" 0 nil)]
         tabulated-list-entries #'agentd--queue-entries
         tabulated-list-padding 0
         mode-line-process
         '(:eval (agentd--conversation-status agentd--buffer-conversation)))
   (tabulated-list-init-header))
-
-(defun agentd-queue-edit ()
-  "Edit the queued prompt on the current line in the minibuffer.
-Any context attached to the queued prompt is kept."
-  (declare (modes agentd-queue-mode))
-  (interactive)
-  (let* ((conversation (agentd--current-conversation))
-         (id (tabulated-list-get-id))
-         (entry (and id (assoc id (agentd--conversation-pending
-                                   conversation)))))
-    (unless entry (user-error "No queue entry at point"))
-    (let ((prompt (read-from-minibuffer
-                   "Edit queued prompt (C-q C-j for newline): "
-                   (cdr entry) nil nil nil)))
-      (when (string-empty-p (string-trim prompt))
-        (user-error "Empty prompt"))
-      (setcdr entry prompt)
-      (agentd--queue-refresh conversation)
-      (agentd--update-mode-lines conversation))))
-
-(defun agentd--queue-read-entry-id (conversation prompt &optional candidates)
-  "Read a queue entry id of CONVERSATION with PROMPT.
-CANDIDATES defaults to every pending entry.  Return the id."
-  (let* ((pending (agentd--conversation-pending conversation))
-         (entries (if candidates
-                      (cl-remove-if-not
-                       (lambda (entry) (memq (car entry) candidates))
-                       pending)
-                    pending))
-         (labels (mapcar (lambda (entry)
-                           (cons (format "%s  %s"
-                                         (agentd--queue-id-string (car entry))
-                                         (agentd--one-line (cdr entry)))
-                                 (car entry)))
-                         entries)))
-    (unless entries
-      (user-error "No queue entry to choose"))
-    (let ((choice (completing-read prompt labels nil t)))
-      (cdr (assoc choice labels)))))
-
-(defun agentd-queue-add-dependency ()
-  "Make the queued prompt on the current line wait for another entry."
-  (declare (modes agentd-queue-mode))
-  (interactive)
-  (let* ((conversation (agentd--current-conversation))
-         (id (tabulated-list-get-id))
-         (pending (agentd--conversation-pending conversation)))
-    (unless (assq id pending)
-      (user-error "No queue entry at point"))
-    (let* ((others (mapcar #'car (cl-remove id pending :key #'car :test #'eql)))
-           (dependency
-            (agentd--queue-read-entry-id
-             conversation "Wait for queue entry: " others)))
-      (agentd--queue-add-dependency conversation id dependency)
-      (agentd--queue-refresh conversation)
-      (agentd--update-mode-lines conversation))))
-
-(defun agentd-queue-remove-dependency ()
-  "Remove a dependency from the queued prompt on the current line."
-  (declare (modes agentd-queue-mode))
-  (interactive)
-  (let* ((conversation (agentd--current-conversation))
-         (id (tabulated-list-get-id))
-         (dependencies (and id (agentd--queue-entry-dependencies
-                                conversation id))))
-    (unless (assq id (agentd--conversation-pending conversation))
-      (user-error "No queue entry at point"))
-    (unless dependencies
-      (user-error "Queue entry has no dependencies"))
-    (let ((dependency
-           (if (cdr dependencies)
-               (agentd--queue-read-entry-id
-                conversation "Drop dependency: " dependencies)
-             (car dependencies))))
-      (agentd--queue-remove-dependency conversation id dependency)
-      (agentd--queue-refresh conversation)
-      (agentd--update-mode-lines conversation))))
-
-(defun agentd-queue-start ()
-  "Start the queued prompt on the current line now, if idle."
-  (declare (modes agentd-queue-mode))
-  (interactive)
-  (let* ((conversation (agentd--current-conversation))
-         (id (tabulated-list-get-id))
-         (entry (and id (assoc id (agentd--conversation-pending
-                                   conversation)))))
-    (unless entry (user-error "No queue entry at point"))
-    (when (string-empty-p (string-trim (cdr entry)))
-      (user-error "Empty prompt"))
-    (if (process-live-p (agentd--conversation-process conversation))
-        (message "agentd: entry remains queued while a prompt is running")
-      (let ((context (agentd--queue-entry-context conversation id)))
-        (agentd--clear-queue-context conversation id)
-        (setf (agentd--conversation-pending conversation)
-              (delq entry (agentd--conversation-pending conversation)))
-        (agentd--queue-forget-dependencies conversation id)
-        (agentd--queue-refresh conversation)
-        (agentd--update-mode-lines conversation)
-        (agentd--start-run conversation (cdr entry) context)))))
 
 (defun agentd-kill-entry ()
   "Delete the queued prompt on the current line without submitting it."
@@ -1294,21 +1036,8 @@ CANDIDATES defaults to every pending entry.  Return the id."
     (agentd--clear-queue-context conversation id)
     (setf (agentd--conversation-pending conversation)
           (delq entry (agentd--conversation-pending conversation)))
-    (agentd--queue-forget-dependencies conversation id)
     (agentd--queue-refresh conversation)
     (agentd--update-mode-lines conversation)))
-
-(defun agentd-queue-move-up ()
-  "Move the queue entry at point up one position."
-  (declare (modes agentd-queue-mode))
-  (interactive)
-  (agentd--queue-move-current -1))
-
-(defun agentd-queue-move-down ()
-  "Move the queue entry at point down one position."
-  (declare (modes agentd-queue-mode))
-  (interactive)
-  (agentd--queue-move-current 1))
 
 (defun agentd--make-queue-buffer (conversation)
   "Create and initialize CONVERSATION's queue buffer."
@@ -1784,11 +1513,9 @@ the region contains only whitespace."
                 source attributes text)))))
 
 ;;;###autoload
-(defun agentd-do (prompt &optional directory context after)
+(defun agentd-do (prompt &optional directory context)
   "Submit PROMPT to the agentd daemon for DIRECTORY, or queue it when busy.
 When CONTEXT is non-nil, pass it to the model alongside the prompt.
-AFTER optionally names queue entries that PROMPT waits for, as a queue id
-or a list of queue ids.
 Interactively, read PROMPT from the minibuffer and, when the region is
 active, send the region as context naming its file or buffer, line range,
 major mode, and whether it has unsaved changes.  Without a prefix argument
@@ -1809,12 +1536,12 @@ argument, prompt for a project."
      (list prompt directory context)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
          (conversation (agentd--conversation-for-command root)))
-    (agentd--submit-or-edit conversation prompt context after)
+    (agentd--submit-or-edit conversation prompt context)
     (display-buffer (agentd--ensure-transcript-buffer conversation))))
 
 ;;;###autoload
 (defun agentd-queue (&optional directory)
-  "Edit the pending prompt queue for DIRECTORY.
+  "Show the pending prompt queue for DIRECTORY.
 Interactively, use the current project's root, else `default-directory'.
 With a prefix argument, prompt for a project."
   (interactive (list (agentd--default-root nil current-prefix-arg)))
