@@ -2098,6 +2098,63 @@ def pump(seconds):
                 return
 def plain():
     return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Za-z0-9]|\x1b[=>]", "", out.decode(errors="replace"))
+def screen_lines(data):
+    # A minimal screen model: enough CR, LF, backspace, cursor-right, and clear-to-EOL
+    # to see what is left on a prompt line when rlwrap redisplays it after Enter.
+    lines = []
+    line = []
+    col = 0
+    i = 0
+    n = len(data)
+    while i < n:
+        c = data[i]
+        if c == "\r":
+            col = 0
+            i += 1
+        elif c == "\n":
+            lines.append("".join(line).rstrip())
+            line = []
+            col = 0
+            i += 1
+        elif c == "\x08":
+            if col > 0:
+                col -= 1
+            i += 1
+        elif c == "\x07":
+            i += 1
+        elif c == "\x1b":
+            if i + 1 < n and data[i + 1] == "]":
+                j = i + 2
+                while j < n and data[j] not in "\x07\x1b":
+                    j += 1
+                i = j + 1 if j < n else j
+            elif i + 1 < n and data[i + 1] == "[":
+                j = i + 2
+                while j < n and not ("@" <= data[j] <= "~"):
+                    j += 1
+                params = data[i + 2:j]
+                final = data[j] if j < n else ""
+                if final == "C":
+                    col += int(params) if params.isdigit() else 1
+                elif final == "D":
+                    col = max(0, col - (int(params) if params.isdigit() else 1))
+                elif final == "K" and params in ("", "0"):
+                    del line[col:]
+                i = j + 1
+            else:
+                i += 2
+        else:
+            while len(line) < col:
+                line.append(" ")
+            if col < len(line):
+                line[col] = c
+            else:
+                line.append(c)
+            col += 1
+            i += 1
+    if line:
+        lines.append("".join(line))
+    return lines
 pump(2.0)
 os.write(fd, b"first prompt\r")
 deadline = time.time() + 20
@@ -2125,6 +2182,7 @@ if status is None:
 print("exit=%s" % status)
 print("first=%s" % ("first answer" in plain()))
 print("second=%s" % ("second answer" in plain()))
+print("prompts=%s" % "|".join(l for l in screen_lines(out.decode(errors="replace")) if l.startswith("> ")))
 history = os.path.join(state, "agentd", "shell_history")
 print("history=%s" % (open(history).read().strip() if os.path.exists(history) else "missing"))
 |};
@@ -2141,6 +2199,11 @@ print("history=%s" % (open(history).read().strip() if os.path.exists(history) el
           check bool "rlwrapped shell exits cleanly on EOF" true (has "exit=0");
           check bool "both prompts were answered" true (has "first=True" && has "second=True");
           check bool "rlwrap history records the prompt" true (has "history=first prompt");
+          (* The completion bell and OSC 9 notifications are written before the transcript's
+             last newline; left after it, rlwrap would count them into the prompt width and
+             redraw the line shifted, duplicating its first letter on Enter. *)
+          check bool "Enter does not duplicate the prompt's first letter" true
+            (has "prompts=> first prompt|> first prompt");
           check bool "the shell did not fall back to a plain reader" false
             (contains_substring ~sub:"rlwrap: warning" result.stderr);
           with_env_var "XDG_STATE_HOME" t.state (fun () ->

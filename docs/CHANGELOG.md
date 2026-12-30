@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- The interactive shell's completion bell and OSC 9 job notifications are now written before the
+  newline that ends the transcript line instead of at the start of the next line. Under
+  `rlwrap(1)`, which takes everything a child writes after its last newline as the next prompt,
+  the control bytes were counted into the prompt's width, so pressing Enter redrew the input line
+  shifted and left the first letter of the prompt doubled on screen.
+
 - `agentctl continue` is now `agentctl do --resume=latest` end to end: the client resolves the
   newest session for the directory itself and sends its id as `resume_id`, and the daemon
   protocol no longer carries a `continue` parameter (generation 6). A missing session is

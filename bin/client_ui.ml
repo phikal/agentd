@@ -220,22 +220,64 @@ let queued_line event =
 
 (* Plain rendering of a streamed run: assistant text as it arrives, session records through
    [Render], retry notices on stderr. When [style] enables color (interactive REPL only) the
-   assistant text is bold cyan, tool lines are dimmed, and task reports are yellow. Returns the
-   printer and a finisher that closes a dangling line before anything else is printed. *)
+   assistant text is bold cyan, tool lines are dimmed, and task reports are yellow.
+
+   The newline that ends a line is held back until the next output or [finish], so the caller
+   can end the transcript's last line with zero-width sequences (the completion bell or an
+   OSC 9 notification) before its newline. rlwrap and other prompt wrappers take everything
+   the child writes after its last newline as the next prompt, and would count those control
+   bytes as visible width. Returns the printer and the finisher, which closes the open line and
+   reports whether it did; a notice passed to a finisher with no open line is left for the
+   caller to place. *)
 let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
-  let needs_newline = ref false in
+  (* Newlines that end rendered output are held here until more output needs them or [finish]
+     prints them; [line_open] means the current line has content but no newline yet. *)
+  let pending_newlines = ref "" in
+  let line_open = ref false in
   let sanitizer = Text.terminal_sanitizer () in
   (* Remember the tool behind each call_id so a result can be tied back to its call. *)
   let tool_names = Hashtbl.create 8 in
+  let flush_pending_newlines () =
+    if !pending_newlines <> "" then begin
+      print_string !pending_newlines;
+      pending_newlines := "";
+      flush stdout
+    end
+  in
+  (* End the current line before line-oriented output [stderr] that must not share it. *)
+  let end_line () =
+    flush_pending_newlines ();
+    if !line_open then begin
+      print_char '\n';
+      line_open := false;
+      flush stdout
+    end
+  in
   let on_event event =
     match Jsonu.get_string "kind" event with
     | Some "text_delta" -> (
         match Jsonu.get_string "text" event with
         | Some t ->
             let t = Text.sanitize_terminal_chunk sanitizer t in
-            print_string (Style.assistant style t);
-            flush stdout;
-            if t <> "" then needs_newline := t.[String.length t - 1] <> '\n'
+            if t <> "" then begin
+              flush_pending_newlines ();
+              let len = String.length t in
+              let i = ref len in
+              while !i > 0 && t.[!i - 1] = '\n' do
+                decr i
+              done;
+              let body = String.sub t 0 !i in
+              let trailing = String.sub t !i (len - !i) in
+              if body <> "" then begin
+                print_string (Style.assistant style body);
+                line_open := true;
+                flush stdout
+              end;
+              if trailing <> "" then begin
+                pending_newlines := trailing;
+                line_open := false
+              end
+            end
         | None -> ())
     | Some "item" -> (
         match Jsonu.get_obj "record" event with
@@ -258,18 +300,14 @@ let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
             in
             match rendered with
             | Some rendered ->
-                if !needs_newline then begin
-                  print_char '\n';
-                  needs_newline := false
-                end;
+                end_line ();
                 let rendered =
                   match Jsonu.get_string "kind" record with
                   | Some "tool_call" | Some "tool_result" -> Style.dim style rendered
                   | Some "user" -> Style.warning style rendered
                   | _ -> rendered
                 in
-                print_endline rendered;
-                flush stdout;
+                print_string rendered;
                 (* A finished background task is a job; surface it as an OSC 9 notification too. *)
                 (match Jsonu.get_string "origin" record with
                 | Some "task_note" ->
@@ -279,22 +317,39 @@ let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
                       | Some i -> String.sub text 0 i
                       | None -> text
                     in
-                    print_string (Style.notify style ("agentd: " ^ first_line));
-                    flush stdout
-                | _ -> ())
+                    print_string (Style.notify style ("agentd: " ^ first_line))
+                | _ -> ());
+                pending_newlines := "\n";
+                flush stdout
             | None -> ())
         | None -> ())
-    | Some "retry" -> prerr_plain_line (retry_line event)
-    | Some "queued" -> prerr_plain_line (queued_line event)
+    | Some "retry" ->
+        end_line ();
+        prerr_plain_line (retry_line event)
+    | Some "queued" ->
+        end_line ();
+        prerr_plain_line (queued_line event)
     | _ -> ()
   in
-  let finish () =
+  let finish ?(notice = "") () =
     Text.finish_terminal_text sanitizer;
-    if !needs_newline then begin
-      print_char '\n';
-      needs_newline := false
-    end;
-    flush stdout
+    let closed =
+      if !pending_newlines <> "" then begin
+        print_string notice;
+        print_string !pending_newlines;
+        pending_newlines := "";
+        true
+      end
+      else if !line_open then begin
+        print_string notice;
+        print_char '\n';
+        line_open := false;
+        true
+      end
+      else false
+    in
+    flush stdout;
+    closed
   in
   (on_event, finish)
 
@@ -381,8 +436,8 @@ let run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~pro
      instead. *)
   let render, flush_line =
     if mode = Plain then
-      let render, flush_line = stream_renderer ~verbose:opts.verbose () in
-      (Some render, flush_line)
+      let render, finish = stream_renderer ~verbose:opts.verbose () in
+      (Some render, fun () -> ignore (finish ()))
     else (None, fun () -> ())
   in
   let on_event event =
@@ -464,7 +519,7 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
          already produced output does not silently skip it. *)
       let after = 0 in
       let mode = output_mode opts in
-      let render, flush_line = stream_renderer ~verbose:opts.verbose () in
+      let render, finish = stream_renderer ~verbose:opts.verbose () in
       let on_event event =
         if not (emit_event_record ~mode ~cwd event) then
           match Jsonu.get_string "kind" event with
@@ -486,7 +541,7 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
               ~first:(fun ~on_event ->
                 Client.stream conn ~method_name:"attach" ~params ~on_event))
       in
-      if mode = Plain then flush_line ();
+      if mode = Plain then ignore (finish ());
       match result with
       | Error message ->
           prerr_plain_line (error_prefix ^ message);
@@ -542,34 +597,60 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
           ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
-  flush_line ();
   match result with
-  | Error message -> prerr_plain_line (error_prefix ^ message)
+  | Error message ->
+      ignore (flush_line ());
+      prerr_plain_line (error_prefix ^ message)
   | Ok result ->
       let outcome = Option.value (Jsonu.get_string "outcome" result) ~default:"error" in
+      (* Notify that the prompt finished; a cancelled run was acknowledged by the user's Ctrl-C.
+         The notice is written before the newline that ends the transcript, not after it: rlwrap
+         takes everything the child writes after its last newline as the next prompt, so control
+         bytes left there would be counted into the prompt's width and corrupt the line on
+         Enter. When nothing was streamed, the notice precedes the first report line instead. *)
+      let notice =
+        if outcome = "interrupted" then ""
+        else
+          Style.bell_notice style
+          ^ Style.notify style
+              (match outcome with
+              | "complete" -> "agentd: prompt finished"
+              | "error" -> "agentd: prompt failed"
+              | "max_turns" -> "agentd: stopped (max_turns)"
+              | _ -> "agentd: finished")
+      in
+      let closed = flush_line ~notice () in
+      let pending_notice = ref (if closed then "" else notice) in
+      (* Hand [notice] to the next stderr line, whose newline then ends the notice's line. *)
+      let release_notice () =
+        if !pending_notice <> "" then begin
+          print_string !pending_notice;
+          flush stdout;
+          pending_notice := ""
+        end
+      in
       if verbose then
         Option.iter
-          (fun model -> prerr_plain_line ("served model: " ^ model))
+          (fun model ->
+            release_notice ();
+            prerr_plain_line ("served model: " ^ model))
           (Jsonu.get_string "served_model" result);
       (match outcome with
       | "error" ->
+          release_notice ();
           prerr_endline
             (Style.error style
                ("error: " ^ Option.value (Jsonu.get_string "error" result) ~default:"run failed"))
       | "interrupted" -> prerr_endline (Style.warning style "[interrupted]")
-      | "max_turns" -> prerr_endline (Style.warning style "[max_turns]")
+      | "max_turns" ->
+          release_notice ();
+          prerr_endline (Style.warning style "[max_turns]")
       | _ -> ());
-      (* Notify that the prompt finished; a cancelled run was acknowledged by the user's Ctrl-C. *)
-      if outcome <> "interrupted" then begin
-        print_string (Style.bell_notice style);
-        print_string
-          (Style.notify style
-             (match outcome with
-             | "complete" -> "agentd: prompt finished"
-             | "error" -> "agentd: prompt failed"
-             | "max_turns" -> "agentd: stopped (max_turns)"
-             | _ -> "agentd: finished"));
-        flush stdout
+      if !pending_notice <> "" then begin
+        print_string !pending_notice;
+        print_char '\n';
+        flush stdout;
+        pending_notice := ""
       end;
       (match Jsonu.get_string "session_id" result with
       | Some id when id <> "" -> state.session_id <- Some id
