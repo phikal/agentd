@@ -14,8 +14,7 @@
    summarization request).
 
    A [turn_usage] item carries a [usage] object (input, output, cached, cache_write, cost) plus
-   elapsed_ms, in_tokens, cost_total, cost_estimated, context_limit, served_model, response_id,
-   model_label, and effort; absent values are omitted. Readers ignore record kinds and fields
+   elapsed_ms, cost_total, context_limit, served_model, response_id, model_label, and effort; absent values are omitted. Readers ignore record kinds and fields
    they do not recognize. *)
 
 type usage = {
@@ -54,9 +53,7 @@ let empty_provenance =
 type turn_usage = {
   usage : usage;
   elapsed_ms : int option;
-  uncached_input : int option;
   cost_total : float option;
-  cost_estimated : bool;
   context_limit : int option;
   provenance : provenance;
 }
@@ -175,9 +172,7 @@ let turn_usage_fields (u : turn_usage) : (string * Jsonu.t) list list =
   [
     Jsonu.field "usage" (usage_to_json u.usage);
     Jsonu.f_int "elapsed_ms" u.elapsed_ms;
-    Jsonu.f_int "in_tokens" u.uncached_input;
     Jsonu.f_float "cost_total" u.cost_total;
-    (if u.cost_estimated then Jsonu.field "cost_estimated" (`Bool true) else []);
     Jsonu.f_int "context_limit" u.context_limit;
   ]
   @ provenance_to_fields u.provenance
@@ -186,9 +181,7 @@ let turn_usage_of_json json =
   {
     usage = Jsonu.get_obj "usage" json |> Option.map usage_of_json |> Option.value ~default:empty_usage;
     elapsed_ms = Jsonu.get_int "elapsed_ms" json;
-    uncached_input = Jsonu.get_int "in_tokens" json;
     cost_total = Jsonu.get_float "cost_total" json;
-    cost_estimated = Jsonu.get_bool "cost_estimated" json |> Option.value ~default:false;
     context_limit = Jsonu.get_int "context_limit" json;
     provenance = provenance_of_json json;
   }

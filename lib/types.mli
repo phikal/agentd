@@ -28,9 +28,7 @@ val empty_provenance : provenance
 type turn_usage = {
   usage : usage;
   elapsed_ms : int option;
-  uncached_input : int option;
   cost_total : float option;
-  cost_estimated : bool;
   context_limit : int option;
   provenance : provenance;
 }

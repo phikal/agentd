@@ -28,9 +28,7 @@ let test_types_roundtrip () =
     {
       Types.usage;
       elapsed_ms = Some 123;
-      uncached_input = Some 8;
       cost_total = Some 0.25;
-      cost_estimated = false;
       context_limit = Some 128000;
       provenance =
         {
@@ -1016,9 +1014,7 @@ let test_session () =
                             cost = Some 0.5;
                           };
                         elapsed_ms = Some 5;
-                        uncached_input = None;
                         cost_total = Some 0.5;
-                        cost_estimated = false;
                         context_limit = Some 1000;
                         provenance = Types.empty_provenance;
                       };

@@ -277,9 +277,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                           {
                             usage = item_usage;
                             elapsed_ms = Some elapsed_ms;
-                            uncached_input = None;
                             cost_total;
-                            cost_estimated = false;
                             context_limit = Some (Config.context_limit cfg def);
                             provenance =
                               {
