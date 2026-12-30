@@ -47,9 +47,6 @@ type provenance = {
   response_id : string option;
 }
 
-let empty_provenance =
-  { model_label = None; effort = None; served_model = None; response_id = None }
-
 type turn_usage = {
   usage : usage;
   elapsed_ms : int option;
@@ -97,8 +94,6 @@ type item =
   | Turn_boundary
   | Turn_usage of { usage : turn_usage; origin : origin option }
 
-let user_text ?origin text = User { text; origin }
-
 (* Rough token estimate: four bytes per token. Good enough for compaction decisions. *)
 let text_token_estimate = function
   | None -> 0
@@ -128,8 +123,6 @@ let context_window items =
   let floor = context_floor items in
   let rec drop n l = if n <= 0 then l else match l with [] -> [] | _ :: t -> drop (n - 1) t in
   drop floor items
-
-let is_typed_prompt = function User { origin = None; _ } -> true | _ -> false
 
 (* ---- JSON serialization ---- *)
 

@@ -23,8 +23,6 @@ type provenance = {
   response_id : string option;
 }
 
-val empty_provenance : provenance
-
 type turn_usage = {
   usage : usage;
   elapsed_ms : int option;
@@ -58,8 +56,6 @@ type item =
   | Turn_boundary
   | Turn_usage of { usage : turn_usage; origin : origin option }
 
-val user_text : ?origin:origin -> string -> item
-
 (* Rough token estimate: four bytes per token. *)
 val text_token_estimate : string option -> int
 val item_token_estimate : item -> int
@@ -68,8 +64,6 @@ val tokens_of_items : item list -> int
 (* Index of the newest compaction seed, or 0 when there is none. *)
 val context_floor : item list -> int
 val context_window : item list -> item list
-
-val is_typed_prompt : item -> bool
 
 (* ---- JSON serialization ---- *)
 val usage_to_json : usage -> Jsonu.t

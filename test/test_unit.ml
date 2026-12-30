@@ -68,10 +68,7 @@ let test_types_roundtrip () =
   let compacted_mid = List.filteri (fun i _ -> i < 2) items @ (seed :: List.filteri (fun i _ -> i >= 2) items) in
   check int "context floor mid list" 2 (Types.context_floor compacted_mid);
   check int "window from mid seed" (List.length compacted_mid - 2)
-    (List.length (Types.context_window compacted_mid));
-  check bool "typed prompt" true (Types.is_typed_prompt (List.hd items));
-  check bool "synthetic not typed" false
-    (Types.is_typed_prompt (Types.User { text = "x"; origin = Some Types.Task_note }))
+    (List.length (Types.context_window compacted_mid))
 
 let test_diff () =
   Eio_main.run @@ fun env ->
@@ -998,7 +995,7 @@ let test_session () =
           check int "session files are private" 0o600 (Unix.stat path).st_perm;
           check int "session directories are private" 0o700
             (Unix.stat (Filename.dirname path)).st_perm;
-          Session.append_record path (Session.Item (Types.user_text "hello"));
+          Session.append_record path (Session.Item (Types.User { text = "hello"; origin = None }));
           Session.append_record path
             (Session.Item
                (Types.Turn_usage
@@ -1016,7 +1013,9 @@ let test_session () =
                         elapsed_ms = Some 5;
                         cost_total = Some 0.5;
                         context_limit = Some 1000;
-                        provenance = Types.empty_provenance;
+                        provenance =
+                          { Types.model_label = None; effort = None; served_model = None;
+                            response_id = None };
                       };
                     origin = None;
                   }));
@@ -1042,7 +1041,8 @@ let test_session () =
           let open_out = open_out_gen [ Open_append; Open_creat; Open_binary ] 0o600 partial_path in
           output_string open_out (Jsonu.to_string (Session.header_to_json header) ^ "\n{\"kind\":");
           close_out open_out;
-          Session.append_record partial_path (Session.Item (Types.user_text "after crash"));
+          Session.append_record partial_path
+            (Session.Item (Types.User { text = "after crash"; origin = None }));
           let repaired = Option.get (Session.parse_file partial_path) in
           check (list string) "record after a partial line survived" [ "after crash" ]
             (List.filter_map
@@ -1676,7 +1676,7 @@ let test_provider_json () =
       system = Some "SYS";
       items =
         [
-          Types.user_text "hi";
+          Types.User { text = "hi"; origin = None };
           Types.Turn_boundary;
           Types.Assistant { text = "calling"; origin = None };
           Types.Tool_call { call_id = "c1"; tool_name = "bash"; arguments = "{\"command\":\"true\"}" };
