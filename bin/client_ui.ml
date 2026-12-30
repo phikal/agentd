@@ -937,7 +937,7 @@ let print_run_summary (run : Jsonu.t) =
 let queue_usage = "usage: agentctl queue [DIR]"
 
 (* 'agentctl queue': list the runs the daemon inhabiting a directory knows about, so a run id
-   can be found later for 'agentctl attach' or 'agentctl cancel'. Never starts a daemon. *)
+   can be found later for 'agentctl attach'. Never starts a daemon. *)
 let runs_command ~(opts : opts) rest =
   let cwd = Paths.canonical (Sys.getcwd ()) in
   match rest with
