@@ -513,14 +513,6 @@ let has_live_runs st =
 
 let dispatch (st : state) conn ~id ~method_name ~params =
   match method_name with
-  | "hello" ->
-      Protocol.send conn
-        (Protocol.result ~id
-           [
-             Jsonu.field "version" (`String Version.version);
-             Jsonu.field "protocol" (`Int Protocol.version);
-             Jsonu.field "daemon" (daemon_json st.daemon);
-           ])
   | "status" -> handle_status st conn ~id
   | "resolve" -> handle_resolve st conn ~id ~params
   | "prompt" ->

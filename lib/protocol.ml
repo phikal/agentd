@@ -11,7 +11,6 @@
    it saw. A [cancel] message has no [id] and produces no response.
 
    Methods, with params and results:
-     hello           -                          version, protocol, daemon
      status          -                          version, protocol, daemon, children, tasks
      selection       -                          provider, model, effort
      resolve         cwd, selection, resume?, api_key_env?, api_key?
@@ -54,7 +53,7 @@
 
    Protocol generation: a daemon outlives the binary that spawned it, so a client that has just
    been rebuilt can meet a daemon that has never heard of the methods it needs and answers
-   "unknown method". [hello] and [status] report [protocol], the generation in [version] below,
+   "unknown method". [status] reports [protocol], the generation in [version] below,
    and a client replaces a daemon that reports another one. Bump it whenever a method, a
    parameter, or a result field changes shape.
 
@@ -74,7 +73,7 @@ type conn = {
 
 (* Wire protocol generation reported by [hello] and [status] and checked by every client before it
    sends a request. Daemons built before the field existed report nothing, which reads as 0. *)
-let version = 9
+let version = 10
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
   let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in

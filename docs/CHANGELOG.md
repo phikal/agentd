@@ -2,13 +2,14 @@
 
 ## [Unreleased]
 
-- The daemon no longer serves the `ping`, `providers`, `sessions`, `session_info`, `compact`,
-  `tasks`, and `task_kill` protocol methods, none of which a client called: `agentctl providers`
-  and `agentctl sessions` read configuration and session files locally, `agentctl status` reports
-  background tasks, compaction runs automatically inside a prompt run, and the `wait` tool kills
-  tasks. The `config` method is replaced by `selection`, which reports only the daemon's
-  provider, model, and effort instead of the whole settings list. The wire protocol is now
-  generation 9.
+- The daemon's handshake and `status` are one `status` method: `hello` is gone, and clients
+  learn the daemon's version and protocol generation from `status`. The daemon also no longer
+  serves the `ping`, `providers`, `sessions`, `session_info`, `compact`, `tasks`, and `task_kill`
+  methods, none of which a client called: `agentctl providers` and `agentctl sessions` read
+  configuration and session files locally, `agentctl status` reports background tasks, compaction
+  runs automatically inside a prompt run, and the `wait` tool kills tasks. The `config` method is
+  replaced by `selection`, which reports only the daemon's provider, model, and effort instead of
+  the whole settings list. The wire protocol is now generation 10.
 
 - The `read` tool now reports a directory as `is a directory` instead of `cannot read file`; the
   directory check ran after the file had already been read, so it never fired.

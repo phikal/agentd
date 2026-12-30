@@ -1159,7 +1159,7 @@ let spawn_fake_daemon ?protocol ~root () =
               let id = Jsonu.get_int "id" msg in
               let method_name = Option.value (Jsonu.get_string "method" msg) ~default:"" in
               let response =
-                if method_name = "hello" then
+                if method_name = "status" then
                   Protocol.result ~id
                     [
                       Jsonu.field "version" (`String "0.1.0");

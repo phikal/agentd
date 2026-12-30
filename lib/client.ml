@@ -99,13 +99,13 @@ let call ~(env : Eio_unix.Stdenv.base) ?(timeout = call_timeout) conn ~method_na
       Error (Printf.sprintf "agentd did not answer within %.0fs" timeout)
 
 (* What the handshake says about the daemon on the other end of [conn]. A daemon that answers
-   [hello] without a [protocol] field, or one built before the method existed ("unknown method"),
-   speaks generation 0. [Unresponsive] means the request timed out, which is a wedged daemon
-   rather than a disconnected one; [Lost] means the connection failed. *)
+   [status] without a [protocol] field, or one built before the field existed, speaks generation
+   0. [Unresponsive] means the request timed out, which is a wedged daemon rather than a
+   disconnected one; [Lost] means the connection failed. *)
 type probe = Protocol of int | Unresponsive | Lost
 
 let daemon_protocol ~(env : Eio_unix.Stdenv.base) conn =
-  match call ~env ~timeout:5.0 conn ~method_name:"hello" ~params:(Jsonu.obj []) with
+  match call ~env ~timeout:5.0 conn ~method_name:"status" ~params:(Jsonu.obj []) with
   | Ok result -> Protocol (Option.value (Jsonu.get_int "protocol" result) ~default:0)
   | Error message when String.starts_with ~prefix:"unknown method" message -> Protocol 0
   | Error message when String.starts_with ~prefix:"agentd did not answer" message -> Unresponsive
@@ -178,7 +178,7 @@ let kill_tree ~(env : Eio_unix.Stdenv.base) ~(daemon : Registry.daemon) =
 
    A daemon outlives the binary that spawned it, so a client that has just been rebuilt can meet
    a daemon that has never heard of the methods it needs. Such a daemon is detected by the
-   protocol generation it reports from [hello]: when it is older it is stopped and a daemon from
+   protocol generation it reports from [status]: when it is older it is stopped and a daemon from
    this binary takes over its root, and when it is newer the client reports that it is the one
    out of date.
 
