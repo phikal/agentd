@@ -93,7 +93,6 @@ let parse_record json =
 type loaded = {
   path : string;
   header : header;
-  records : record list;
   items : Types.item list;
   last_selection : Selection.t;
 }
@@ -126,7 +125,7 @@ let parse_file path =
               (fun acc -> function Selection_record s -> s | _ -> acc)
               header.selection records
           in
-          { path; header; records; items; last_selection })
+          { path; header; items; last_selection })
         !header
 
 (* Whether [path] ends with a newline. A daemon that dies mid-write can leave a partial line, and
