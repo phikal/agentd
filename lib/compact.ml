@@ -3,7 +3,8 @@
 (* Conversation compaction: summarize the current context window into a seed message. The
    daemon compacts automatically before a model request when estimated context usage crosses
    [compact.threshold] percent of [context_limit] (unless [compact.auto] is off). The seed is
-   appended to the session and later context windows start there. *)
+   appended to the session, and later context windows start there while keeping the newest user
+   prompt verbatim. *)
 
 type result = {
   summary : string option;
@@ -20,12 +21,12 @@ let system_prompt =
    outcomes, errors encountered, and remaining work. Be concise but complete, and preserve \
    exact paths, identifiers, and unresolved questions."
 
-let run ~session_id ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
+let run ~cwd ~session_id ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
     ~(def : Config.provider_def) ~(cancel : Cancel.t) ~model ~(items : Types.item list)
     ~(on_event : Llm.event -> unit) : result =
   let request : Llm.request =
     {
-      cwd = ".";
+      cwd;
       system = Some system_prompt;
       items;
       tools = [];

@@ -346,8 +346,8 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                       | _ -> ()
                     in
                     let summary_result =
-                      Compact.run ~session_id:(Some session_id) ~env ~cfg ~def ~cancel:req.cancel
-                        ~model ~items:window
+                      Compact.run ~cwd:req.cwd ~session_id:(Some session_id) ~env ~cfg ~def
+                        ~cancel:req.cancel ~model ~items:window
                         ~on_event:compact_events
                     in
                     match summary_result.Compact.summary with
