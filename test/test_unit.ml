@@ -1426,7 +1426,7 @@ let test_runs () =
   let run = Runs.create registry ~id:"r1" ~cwd:"/tmp" in
   check int "first seq" 1 (Runs.append run (event "started"));
   check int "second seq" 2 (Runs.append run (event "item"));
-  check int "last seq" 2 (Runs.last_seq run);
+  check int "summary reports last seq" 2 (Runs.summary registry run).Runs.last_seq;
   check int "all events" 2 (List.length (Runs.events_after run 0));
   check int "events after first" 1 (List.length (Runs.events_after run 1));
   check int "events after last" 0 (List.length (Runs.events_after run 2));
