@@ -28,8 +28,6 @@ let origin_label origin =
   | Some Continuation -> " (continuation)"
   | Some Interrupted -> " (interrupted)"
   | Some Skipped -> " (skipped)"
-  | Some Refused -> " (refused)"
-  | Some Summarized -> " (summarized)"
   | Some Task_note -> " (task update)"
   | Some Compaction -> " (compaction)"
 

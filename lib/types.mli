@@ -42,8 +42,6 @@ type origin =
   | Continuation
   | Interrupted
   | Skipped
-  | Refused
-  | Summarized
   | Task_note
   | Compaction
 
@@ -88,6 +86,6 @@ val origin_fields : origin option -> (string * Jsonu.t) list
 val item_to_json : item -> Jsonu.t
 val item_of_json : Jsonu.t -> item option
 
-type outcome = [ `Complete | `Error | `Interrupted | `Paused | `Max_turns ]
+type outcome = [ `Complete | `Error | `Interrupted | `Max_turns ]
 
 val outcome_name : outcome -> string

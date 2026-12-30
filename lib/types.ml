@@ -75,8 +75,6 @@ type origin =
   | Continuation
   | Interrupted
   | Skipped
-  | Refused
-  | Summarized
   | Task_note
   | Compaction
 
@@ -85,8 +83,6 @@ let origin_name = function
   | Continuation -> "continuation"
   | Interrupted -> "interrupted"
   | Skipped -> "skipped"
-  | Refused -> "refused"
-  | Summarized -> "summarized"
   | Task_note -> "task_note"
   | Compaction -> "compaction"
 
@@ -95,8 +91,6 @@ let origin_of_name = function
   | "continuation" -> Some Continuation
   | "interrupted" -> Some Interrupted
   | "skipped" -> Some Skipped
-  | "refused" -> Some Refused
-  | "summarized" -> Some Summarized
   | "task_note" -> Some Task_note
   | "compaction" -> Some Compaction
   | _ -> None
@@ -287,11 +281,10 @@ let item_of_json json =
   | Some "turn_usage" -> Some (Turn_usage { usage = turn_usage_of_json json; origin })
   | _ -> None
 
-type outcome = [ `Complete | `Error | `Interrupted | `Paused | `Max_turns ]
+type outcome = [ `Complete | `Error | `Interrupted | `Max_turns ]
 
 let outcome_name = function
   | `Complete -> "complete"
   | `Error -> "error"
   | `Interrupted -> "interrupted"
-  | `Paused -> "paused"
   | `Max_turns -> "max_turns"
