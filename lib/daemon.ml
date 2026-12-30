@@ -475,34 +475,10 @@ let handle_status (st : state) conn ~id =
                  (Hashtbl.fold (fun _ t acc -> t :: acc) st.tasks.tasks [])));
        ])
 
-let handle_config (st : state) conn ~id ~params =
-  let cfg = daemon_cfg st in
-  match Jsonu.get_string "key" params with
-  | Some key ->
-      let value =
-        match key with
-        | "provider" | "model" | "effort" -> Config.string cfg key
-        | _ -> Option.value (Config.string_opt cfg key) ~default:""
-      in
-      Protocol.send conn
-        (Protocol.result ~id
-           [
-             Jsonu.field "key" (`String key);
-             Jsonu.field "value" (`String value);
-           ])
-  | None ->
-      let settings =
-        Config.config_summary cfg
-        |> List.map (fun (key, value) ->
-               Jsonu.obj
-                 [
-                   Jsonu.field "key" (`String key);
-                   Jsonu.field "value" (`String value);
-                 ])
-      in
-      ignore st;
-      Protocol.send conn
-        (Protocol.result ~id [ Jsonu.field "settings" (`List settings) ])
+let handle_selection (st : state) conn ~id =
+  let selection = Selection.of_config (daemon_cfg st) in
+  Protocol.send conn
+    (Protocol.result ~id [ Jsonu.field "selection" (Selection.to_json selection) ])
 
 (* Cancellation is explicit: closing a client connection only detaches it, so the run stays
    available for re-attachment. A run that is still waiting in its directory queue is removed
@@ -554,7 +530,7 @@ let dispatch (st : state) conn ~id ~method_name ~params =
   | "attach" -> handle_attach st conn ~id ~params
   | "runs" -> handle_runs st conn ~id ~params
   | "tool" -> handle_tool st conn ~id ~params
-  | "config" -> handle_config st conn ~id ~params
+  | "selection" -> handle_selection st conn ~id
   | "child_started" | "child_stopped" ->
       Protocol.send conn (Protocol.result ~id [ Jsonu.field "ok" (`Bool true) ])
   | "stop" ->

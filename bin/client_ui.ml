@@ -1141,19 +1141,10 @@ let daemon_selection ~env ~cwd ~new_daemon =
   match daemon with
   | None -> Selection.empty
   | Some daemon -> (
-      match Client.call_daemon ~env ~timeout:0.5 daemon ~method_name:"config" with
+      match Client.call_daemon ~env ~timeout:0.5 daemon ~method_name:"selection" with
       | None -> Selection.empty
       | Some result ->
-          let settings = Option.value (Jsonu.get_list "settings" result) ~default:[] in
-          let value key =
-            List.find_map
-              (fun entry ->
-                if Jsonu.get_string "key" entry = Some key then Jsonu.get_string "value" entry
-                else None)
-              settings
-          in
-          Selection.normalize
-            { provider = value "provider"; model = value "model"; effort = value "effort" })
+          Selection.of_json (Option.value (Jsonu.get_obj "selection" result) ~default:(`Assoc [])))
 
 let with_daemon_selection ~env ~cwd ~new_daemon (cfg : Config.t) : Config.t =
   let daemon = daemon_selection ~env ~cwd ~new_daemon in

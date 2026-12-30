@@ -13,7 +13,7 @@
    Methods, with params and results:
      hello           -                          version, protocol, daemon
      status          -                          version, protocol, daemon, children, tasks
-     config          key?                       value, or the settings list
+     selection       -                          provider, model, effort
      resolve         cwd, selection, resume?, api_key_env?, api_key?
                                                provider, model, effort,
                                                session_id (fails if no model resolves)
@@ -74,7 +74,7 @@ type conn = {
 
 (* Wire protocol generation reported by [hello] and [status] and checked by every client before it
    sends a request. Daemons built before the field existed report nothing, which reads as 0. *)
-let version = 8
+let version = 9
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
   let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in

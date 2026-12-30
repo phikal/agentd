@@ -622,9 +622,3 @@ let resolved_selection cfg =
   let effort = pick "effort" in
   (provider, model, effort)
 
-let config_summary cfg : (string * string) list =
-  List.map
-    (fun (s : setting) ->
-      let value = Option.value (string_opt cfg s.key) ~default:"" in
-      (s.key, value))
-    settings

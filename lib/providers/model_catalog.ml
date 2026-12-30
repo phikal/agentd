@@ -5,14 +5,6 @@
    is better). Candidates are ranked: chat models only, stable releases over previews, newer
    versions, the preferred family, and full-sized over mini/nano tiers. *)
 
-let contains_substring needle haystack =
-  let n = String.length needle in
-  let rec go i =
-    i + n <= String.length haystack
-    && (String.sub haystack i n = needle || go (i + 1))
-  in
-  n = 0 || go 0
-
 let model_tokens id =
   let lower = String.lowercase_ascii id in
   let is_alnum c = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') in
@@ -83,7 +75,7 @@ let compare_candidates ~family_score a b =
 (* Pick the most suitable chat model out of a provider's [GET /models] catalog. *)
 let chat_candidate id =
   let lower = String.lowercase_ascii id in
-  String.trim id <> "" && not (List.exists (fun m -> contains_substring m lower) non_chat_markers)
+  String.trim id <> "" && not (List.exists (fun m -> Text.contains ~needle:m lower) non_chat_markers)
 
 let choose_model ~family_score (ids : string list) =
   let pool = List.filter chat_candidate ids in
