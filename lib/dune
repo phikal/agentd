@@ -1,5 +1,20 @@
 (include_subdirs unqualified)
 
+; Embed the manual page sources so the binaries can show the same manual 'man' installs.
+(rule
+ (targets man_pages.ml)
+ (deps ../docs/man/agentctl.1 ../docs/man/agentd.1)
+ (action
+  (with-stdout-to man_pages.ml
+   (progn
+    (echo "(* SPDX-License-Identifier: AGPL-3.0-or-later *)\n")
+    (echo "(* Generated from docs/man/ by dune. *)\n")
+    (echo "let agentctl = {page|\n")
+    (cat ../docs/man/agentctl.1)
+    (echo "\n|page}\nlet agentd = {page|\n")
+    (cat ../docs/man/agentd.1)
+    (echo "\n|page}\n")))))
+
 (library
  (name agentd_lib)
  (libraries

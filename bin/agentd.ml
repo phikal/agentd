@@ -3,8 +3,6 @@
 open Agentd_lib
 open Cmdliner
 
-let () = Child.handle_helper_mode ()
-
 let provider_term =
   let doc =
     "Select the provider for runs this daemon serves, overriding AGENTD_PROVIDER and the \
@@ -89,4 +87,20 @@ let cmd =
   let info = Cmd.info "agentd" ~version:Version.version ~doc in
   Cmd.v info Term.(const run $ provider_term $ model_term $ effort_term $ root_term)
 
-let () = exit (Cmd.eval' cmd)
+(* Whether the command line asks for help with -h or --help, before any "--". *)
+let wants_help argv =
+  let rec scan i =
+    i < Array.length argv
+    && match argv.(i) with
+       | "--" -> false
+       | "-h" | "--help" -> true
+       | _ -> scan (i + 1)
+  in
+  scan 1
+
+let () =
+  Child.handle_helper_mode ();
+  (* '-h' and '--help' show the manual page that 'man agentd' shows, rather than the generated
+     summary, which stays the fallback when no man renderer is installed. *)
+  if wants_help Sys.argv && Man_page.show "agentd" then exit 0;
+  exit (Cmd.eval' cmd)

@@ -2184,22 +2184,93 @@ let test_e2e_inspect_json () =
       check bool "plain runs names the finished runs" true
         (contains_substring ~sub:"finished  mock/mock  session " plain_runs.stdout))
 
-(* The command line agrees with the manual: -h is short help and usage errors exit 2 instead
-   of cmdliner's internal status. *)
+(* A manual renderer turns help into the same manual page that 'man' shows; without one the
+   binaries fall back to cmdliner's generated summary. *)
+let manual_renderer () =
+  match (Paths.which "man", Paths.which "mandoc") with
+  | Some _, _ | _, Some _ -> true
+  | None, None -> false
+
+(* '--help', '-h', and 'help' show the manual page itself: the text is what 'man' renders from
+   docs/man/, not a separately generated summary. *)
+let test_e2e_manual_help () =
+  let page name =
+    let exe_dir = Filename.dirname Sys.executable_name in
+    [
+      "../docs/man";
+      Filename.concat exe_dir "../../../docs/man";
+      "docs/man";
+    ]
+    |> List.find_map (fun dir ->
+           let path = Filename.concat dir (name ^ ".1") in
+           if Sys.file_exists path then Some (Paths.canonical path) else None)
+  in
+  match (Paths.which "man", page "agentctl", page "agentd") with
+  | Some man, Some agentctl_page, Some agentd_page ->
+      with_integration "manual-help" (fun t ->
+          let env = env_of t [] in
+          let pages =
+            [
+              ("agentctl", agentctl_page, t.agentctl);
+              ("agentd", agentd_page, t.agentd);
+            ]
+          in
+          let expected =
+            List.map
+              (fun (name, source, _) ->
+                let rendered = run_proc ~prog:man ~args:[ source ] ~env ~cwd:t.proj () in
+                check int (Printf.sprintf "man renders the %s manual" name) 0
+                  (exit_code rendered);
+                (name, rendered.stdout))
+              pages
+          in
+          let invocations =
+            [
+              ("agentctl", t.agentctl, [ "-h" ]);
+              ("agentctl", t.agentctl, [ "--help" ]);
+              ("agentctl", t.agentctl, [ "help" ]);
+              ("agentd", t.agentd, [ "-h" ]);
+              ("agentd", t.agentd, [ "--help" ]);
+            ]
+          in
+          List.iter
+            (fun (name, binary, args) ->
+              let shown = run_proc ~prog:binary ~args ~env ~cwd:t.proj () in
+              let invocation = String.concat " " ((Filename.basename binary) :: args) in
+              check int (invocation ^ " exits 0") 0 (exit_code shown);
+              let manual = List.assoc name expected in
+              check string (invocation ^ " prints the manual") manual shown.stdout)
+            invocations)
+  | _ -> ()
+
+(* The command line agrees with the manual: the top-level -h, --help, and 'help' show the manual
+   page, per-subcommand help is short, and usage errors exit 2 instead of cmdliner's internal
+   status. *)
 let test_e2e_cli_usage () =
   with_integration "cli-usage" (fun t ->
       let short = agentctl t [ "-h" ] [] in
       check int "-h exits 0" 0 (exit_code short);
+      let manual = manual_renderer () in
       check bool "-h prints help" true
-        (contains_substring ~sub:"agentctl - administer" short.stdout);
+        (if manual then contains_substring ~sub:"PROMPTS AND SHELL ESCAPES" short.stdout
+         else contains_substring ~sub:"agentctl - administer" short.stdout);
+      let long = agentctl t [ "--help" ] [] in
+      check int "--help exits 0" 0 (exit_code long);
+      check bool "--help prints the same text as -h" true (long.stdout = short.stdout);
       let bogus = agentd_do t [ "--bogus"; "hi" ] [] in
       check int "unknown option exits 2" 2 (exit_code bogus);
       (* 'help' and 'version' are subcommands, and per-subcommand help lists only the options
          that command accepts. *)
       let helped = agentctl t [ "help" ] [] in
       check int "help exits 0" 0 (exit_code helped);
-      check bool "help prints the top-level help" true
-        (contains_substring ~sub:"agentctl - administer" helped.stdout);
+      check bool "help prints the top-level help" true (helped.stdout = short.stdout);
+      let agentd_help =
+        run_proc ~prog:t.agentd ~args:[ "--help" ] ~env:(env_of t []) ~cwd:t.proj ()
+      in
+      check int "agentd --help exits 0" 0 (exit_code agentd_help);
+      check bool "agentd --help prints the agentd manual" true
+        (if manual then contains_substring ~sub:"SANDBOX" agentd_help.stdout
+         else contains_substring ~sub:"agentd - line-oriented" agentd_help.stdout);
       let do_help = agentd_do t [ "--help" ] [] in
       check int "agentctl do help exits 0" 0 (exit_code do_help);
       check bool "agentctl do help names the subcommand" true
@@ -2386,6 +2457,7 @@ let tests =
     test_case "repl rlwrap" `Quick test_e2e_repl_rlwrap;
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
     test_case "repl alias" `Quick test_e2e_repl_alias;
+    test_case "manual help" `Quick test_e2e_manual_help;
     test_case "cli usage" `Quick test_e2e_cli_usage;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
     test_case "inspect json" `Quick test_e2e_inspect_json;

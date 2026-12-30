@@ -374,10 +374,22 @@ let cmd =
   let term = Term.(const (fun opts -> protect (fun () -> run opts)) $ opts_term) in
   Cmd.v info term
 
-let () = print_top_help := (fun () -> ignore (Cmd.eval' ~argv:[| "agentctl"; "--help" |] cmd))
+(* The manual page that 'man agentctl' shows replaces the generated top-level summary; the
+   summary remains the fallback when no man renderer is installed. *)
+let () =
+  print_top_help :=
+    fun () ->
+      if not (Man_page.show "agentctl") then
+        ignore (Cmd.eval' ~argv:[| "agentctl"; "--help" |] cmd)
 
 let () =
   Child.handle_helper_mode ();
   reexec_under_rlwrap ();
+  (* Without a subcommand there is no short help, so '-h' and '--help' show the manual. *)
+  (match scan_argv Sys.argv with
+  | None, true ->
+      !print_top_help ();
+      exit 0
+  | _ -> ());
   let code = Cmd.eval' ~argv:(argv_with_short_help Sys.argv) cmd in
   exit (if code = Cmd.Exit.cli_error then 2 else code)

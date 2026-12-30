@@ -141,7 +141,10 @@ or one subcommand, and
 prints the version.
 With no subcommand,
 .Nm
-prints its top-level help.
+shows this manual, as does
+.Fl h
+or
+.Fl -help .
 .Pp
 Output is line-oriented plain text or newline-delimited JSON.
 Diagnostics go to standard error.
@@ -250,7 +253,11 @@ and
 .Cm shell ,
 select reasoning effort for this run.
 .It Fl h , Fl -help
-Show command help.
+With one subcommand, show a short help page for it listing only the options it
+accepts.
+Otherwise show this manual, the same page that
+.Xr man 1
+displays.
 .It Fl -version
 Show the version.
 .El
@@ -468,7 +475,7 @@ With
 write the same per-daemon objects as
 .Cm stop .
 .It Cm help Op Ar command
-Show the top-level help for
+Show this manual for
 .Nm
 without an argument, or a short help page for one subcommand listing only the
 options it accepts.

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- `agentctl --help`, `agentctl -h`, `agentctl help`, `agentd --help`, and `agentd -h` show the
+  manual page itself, as `man agentctl` and `man agentd` display it, instead of a separately
+  generated summary. The page sources in `docs/man/` are embedded in the binaries and handed to
+  `man(1)`, or to `mandoc(1)` when `man` is absent, which keeps paging and terminal formatting;
+  the generated summary remains the fallback when neither is installed. Per-subcommand help such
+  as `agentctl shell --help` is unchanged.
+
 - `agentctl repl` is accepted as an alias for `agentctl shell`, including for `--help` and
   `agentctl help repl`.
 
