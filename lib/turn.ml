@@ -113,12 +113,3 @@ let take_items t =
 
 let has_content t =
   t.items_rev <> [] || t.has_text || Hashtbl.length t.pending > 0
-
-let reset t =
-  t.items_rev <- [];
-  Buffer.clear t.text;
-  t.has_text <- false;
-  Hashtbl.clear t.pending;
-  t.order <- [];
-  t.saw_done <- false;
-  t.saw_error <- false
