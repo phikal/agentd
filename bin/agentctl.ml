@@ -144,7 +144,6 @@ let scan_argv argv =
     else
       match argv.(i) with
       | "-h" | "--help" -> go (i + 1) subcommand true
-      | "--version" -> go (i + 1) subcommand wants_help
       | arg when List.mem arg value_options -> go (i + 2) subcommand wants_help
       | arg when String.length arg > 0 && arg.[0] = '-' -> go (i + 1) subcommand wants_help
       | arg ->
