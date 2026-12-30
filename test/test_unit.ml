@@ -579,7 +579,7 @@ let test_config () =
           check bool "provider available with the key" true (Config.available keyed def)))
 
 let test_sandbox () =
-  with_isolated_xdg (fun ~dir:_ ~config:_ ~state:_ ->
+  with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
       let root = temp_dir "agentd-sandbox" in
       let cwd = Filename.concat root "proj" in
       let outside = Filename.concat root "outside" in
@@ -729,6 +729,28 @@ let test_sandbox () =
                    contains_substring ~sub:"--ro-bind /bin /bin" joined
                  else true)
           | Error e -> fail ("unexpected unveil sandbox error: " ^ e));
+          (* The user's Git configuration files are readable inside the sandbox, so sandboxed
+             Git commands resolve the configured identity instead of falling back to the
+             account database. *)
+          let home = Filename.concat root "home" in
+          Unix.mkdir home 0o755;
+          let home_config = Filename.concat home ".gitconfig" in
+          write_file home_config "[user]\n\tname = Sandbox User\n";
+          let xdg_config = Filename.concat dir "config/git/config" in
+          write_file xdg_config "[user]\n\temail = sandbox@example.com\n";
+          with_env_var "HOME" home (fun () ->
+              match Sandbox.command explicit ~cwd ~shell ~argv with
+              | Ok (_, args) ->
+                  let joined = String.concat " " args in
+                  check bool "home git config readable" true
+                    (contains_substring
+                       ~sub:("--ro-bind " ^ Paths.canonical home_config ^ " " ^ home_config)
+                       joined);
+                  check bool "xdg git config readable" true
+                    (contains_substring
+                       ~sub:("--ro-bind " ^ Paths.canonical xdg_config ^ " " ^ xdg_config)
+                       joined)
+              | Error e -> fail ("unexpected git config sandbox error: " ^ e));
           (* A linked worktree can reach its Git metadata: the per-worktree directory named by
              its .git file and the common repository directory named by commondir. *)
           let repo = Filename.concat outside "repo" in
@@ -762,6 +784,25 @@ let test_sandbox () =
                 ("AGENTD_SANDBOX", "on") :: ("AGENTD_SANDBOX_MECHANISM", "seatbelt") :: env;
             }
           in
+          let gitconfig_profile =
+            with_env_var "HOME" home (fun () ->
+                match
+                  Sandbox.command
+                    (seatbelt [ ("AGENTD_SANDBOX_SEATBELT", fake_sandbox_exec) ])
+                    ~cwd ~shell ~argv
+                with
+                | Ok (_, _ :: "-p" :: profile :: _) -> Some profile
+                | _ -> None)
+          in
+          check bool "seatbelt allows the home git config file" true
+            (match gitconfig_profile with
+            | Some profile ->
+                contains_substring
+                  ~sub:
+                    ("(literal " ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical home_config)
+                   ^ ")")
+                  profile
+            | None -> false);
           with_env_var "PATH" bin (fun () ->
               let cfg = seatbelt [] in
               match Sandbox.command cfg ~cwd ~shell ~argv with

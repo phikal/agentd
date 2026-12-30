@@ -955,6 +955,34 @@ let test_e2e_sandbox () =
             (Sys.file_exists (Filename.concat t.proj "root-native.txt"));
           check bool "write outside daemon root denied" false
             (Sys.file_exists (Filename.concat t.root "escape-native.txt")));
+      (* The sandbox exposes the user's Git configuration read-only, so commits made through
+         the bash tool use the configured committer instead of the account database. *)
+      let git_config_script =
+        "tool bash {\"command\": \"git init -q && printf hi > f.txt && git add f.txt && \
+         git commit -q -m hello && git log -1 --format='%cn|%ce'\"}\n\
+         end-turn\n\
+         text done\n\
+         end-turn\n"
+      in
+      with_integration ~script_text:"text seed\nend-turn\n" "sandbox-git-config" (fun t ->
+          write_file (Filename.concat t.home ".gitconfig")
+            "[user]\n\tname = Sandbox User\n\temail = sandbox@example.com\n";
+          write_file t.script git_config_script;
+          let result = agentd_do t [ "--provider"; "mock"; "--json"; "commit" ] [] in
+          check int "sandboxed commit run exit 0" 0 (exit_code result);
+          let records = json_lines result.stdout in
+          let outputs =
+            List.filter_map
+              (fun j ->
+                if Jsonu.get_string "kind" j = Some "tool_result" then
+                  Jsonu.get_string "output" j
+                else None)
+              records
+          in
+          check bool "sandboxed git reads the user's global configuration" true
+            (List.exists
+               (fun o -> contains_substring ~sub:"Sandbox User|sandbox@example.com" o)
+               outputs));
       (* The sandbox can be disabled explicitly. *)
       let disabled_script =
         "tool bash {\"command\": \"printf out > ../escape.txt && echo escaped\"}\n\

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- The sandbox exposes the user's Git configuration read-only (`$GIT_CONFIG_GLOBAL`, or
+  `$XDG_CONFIG_HOME/git/config` and `$HOME/.gitconfig`), so commits made through the `bash` tool
+  resolve the configured Git user instead of falling back to the account database and disagreeing
+  with the co-author identity the prompt advertises.
+
 - The interactive shell's completion bell and OSC 9 job notifications are now written before the
   newline that ends the transcript line instead of at the start of the next line. Under
   `rlwrap(1)`, which takes everything a child writes after its last newline as the next prompt,

@@ -501,8 +501,15 @@ stay writable.
 A client started in a subdirectory of the daemon's root therefore keeps access
 to the whole inhabited tree rather than only that subdirectory.
 Only a small default set of system directories, the agentd runtime
-directory, and the directory holding the agentd executable are exposed
-read-only; everything else, including
+directory, the directory holding the agentd executable, and the user's Git
+configuration files
+.Pa ~/.gitconfig
+and
+.Pa ~/.config/git/config
+(or the file named by
+.Ev GIT_CONFIG_GLOBAL )
+are exposed read-only, so Git commands resolve the configured identity;
+everything else, including
 .Pa /home ,
 is inaccessible unless listed in
 .Ev AGENTD_SANDBOX_UNVEIL .
