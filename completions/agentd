@@ -138,7 +138,7 @@ _agentd_prompt_options()
 _agentd_daemon_completion()
 {
     local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
-    local options='-e -m -p --effort --help --model --provider --version'
+    local options='-e -m -p --effort --help --model --no-sandbox --provider --version'
     COMPREPLY=()
     if _agentd_prompt_options "$current" "$previous"; then
         return
@@ -152,9 +152,9 @@ _agentd_daemon_completion()
 _agentctl_options_for()
 {
     case $1 in
-        do) printf '%s' '-e -h -m -p -r -v --effort --help --json --model --new --provider --resume --verbose --version' ;;
-        continue) printf '%s' '-e -h -m -p -v --effort --help --json --model --new --provider --verbose --version' ;;
-        shell|repl) printf '%s' '-e -h -m -p -r -v --effort --help --in-process --model --new --provider --resume --verbose --version' ;;
+        do) printf '%s' '-e -h -m -p -r -v --effort --help --json --model --new --no-sandbox --provider --resume --verbose --version' ;;
+        continue) printf '%s' '-e -h -m -p -v --effort --help --json --model --new --no-sandbox --provider --verbose --version' ;;
+        shell|repl) printf '%s' '-e -h -m -p -r -v --effort --help --in-process --model --new --no-sandbox --provider --resume --verbose --version' ;;
         attach) printf '%s' '-h -v --help --json --verbose --version' ;;
         sessions|list|status|queue|providers|models|stop|kill)
             printf '%s' '-h --help --json --version'

@@ -33,10 +33,11 @@ let canonical_command name =
   match List.assoc_opt name command_aliases with Some name -> name | None -> name
 
 let allowed_options = function
-  | "do" -> [ "json"; "verbose"; "new"; "resume"; "provider"; "model"; "effort" ]
-  | "continue" -> [ "json"; "verbose"; "new"; "provider"; "model"; "effort" ]
+  | "do" -> [ "json"; "verbose"; "new"; "no-sandbox"; "resume"; "provider"; "model"; "effort" ]
+  | "continue" -> [ "json"; "verbose"; "new"; "no-sandbox"; "provider"; "model"; "effort" ]
   | "shell" ->
-      [ "verbose"; "new"; "in-process"; "resume"; "provider"; "model"; "effort" ]
+      [ "verbose"; "new"; "in-process"; "no-sandbox"; "resume"; "provider"; "model";
+        "effort" ]
   | "attach" -> [ "json"; "verbose" ]
   | "sessions" | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" ->
       [ "json" ]
@@ -51,6 +52,7 @@ let supplied_options (opts : Client_ui.opts) =
       ("--verbose", opts.verbose);
       ("--new", opts.new_daemon);
       ("--in-process", opts.in_process);
+      ("--no-sandbox", opts.no_sandbox);
       ("--resume", opts.resume <> None);
       ("--provider", opts.provider <> None);
       ("--model", opts.model <> None);
@@ -90,6 +92,10 @@ let in_process_doc =
   "With 'shell', run the daemon in the shell process instead of spawning a separate one, so it \
    exits when the shell does."
 
+let no_sandbox_doc =
+  "Disable the filesystem sandbox for the runs this client starts, without changing the \
+   configuration of the daemon serving other clients."
+
 let resume_doc =
   "Resume a session by ID or unique prefix, or 'latest' for the most recent session. Use \
    'agentctl sessions' to list recorded sessions."
@@ -106,6 +112,7 @@ let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
 let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)
 let new_term = Arg.(value & flag & info [ "new" ] ~doc:new_doc)
 let in_process_term = Arg.(value & flag & info [ "in-process" ] ~doc:in_process_doc)
+let no_sandbox_term = Arg.(value & flag & info [ "no-sandbox" ] ~doc:no_sandbox_doc)
 
 let resume_term =
   Arg.(
@@ -214,6 +221,7 @@ let print_command_help command =
       ("verbose", "-v, --verbose", verbose_doc);
       ("new", "--new", new_doc);
       ("in-process", "--in-process", in_process_doc);
+      ("no-sandbox", "--no-sandbox", no_sandbox_doc);
       ("resume", "-r, --resume=ID", resume_doc);
       ("provider", "-p, --provider=NAME", provider_doc);
       ("model", "-m, --model=ID", model_doc);
@@ -342,8 +350,21 @@ let reexec_under_rlwrap () =
         let argv = Array.of_list ((rlwrap :: history) @ (self :: extra)) in
         (try Unix.execve rlwrap argv env with Unix.Unix_error _ -> ())
 
-let make_opts json verbose new_daemon in_process resume provider model effort prompt_args =
-  Client_ui.{ json; verbose; new_daemon; in_process; resume; provider; model; effort; prompt_args }
+let make_opts json verbose new_daemon in_process no_sandbox resume provider model effort
+    prompt_args =
+  Client_ui.
+    {
+      json;
+      verbose;
+      new_daemon;
+      in_process;
+      no_sandbox;
+      resume;
+      provider;
+      model;
+      effort;
+      prompt_args;
+    }
 
 let prompt_args_term =
   let doc =
@@ -375,8 +396,8 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ json_term $ verbose_term $ new_term $ in_process_term $ resume_term
-      $ provider_term $ model_term $ effort_term $ prompt_args_term)
+      const make_opts $ json_term $ verbose_term $ new_term $ in_process_term
+      $ no_sandbox_term $ resume_term $ provider_term $ model_term $ effort_term $ prompt_args_term)
   in
   let protect f = try f () with Sys_error message when message = "Broken pipe" -> 0 in
   let term = Term.(const (fun opts -> protect (fun () -> run opts)) $ opts_term) in

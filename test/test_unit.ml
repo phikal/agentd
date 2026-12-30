@@ -328,6 +328,23 @@ let test_request_credentials () =
   check (option string) "an empty key does not erase the daemon key" (Some "stale")
     (Config.getenv (Daemon.with_request_credentials ~cfg empty_key) "OPENROUTER_API_KEY")
 
+(* A prompt client's --no-sandbox overrides the sandbox setting for its own request without
+   touching the configuration the daemon keeps for other requests. *)
+let test_request_sandbox () =
+  let cfg = { Config.env = [ ("AGENTD_SANDBOX", "auto"); ("UNRELATED", "kept") ] } in
+  let params = Jsonu.obj [ Jsonu.field "sandbox" (`String "off") ] in
+  let updated = Daemon.with_request_sandbox ~cfg params in
+  check string "the request disables the sandbox" "off" (Config.string updated "sandbox");
+  check (option string) "other settings are retained" (Some "kept")
+    (Config.getenv updated "UNRELATED");
+  check string "the daemon configuration is unchanged" "auto" (Config.string cfg "sandbox");
+  let absent = Jsonu.obj [ Jsonu.field "prompt" (`String "hello") ] in
+  check string "a request without the field keeps the daemon setting" "auto"
+    (Config.string (Daemon.with_request_sandbox ~cfg absent) "sandbox");
+  let blank = Jsonu.obj [ Jsonu.field "sandbox" (`String "  ") ] in
+  check string "a blank field keeps the daemon setting" "auto"
+    (Config.string (Daemon.with_request_sandbox ~cfg blank) "sandbox")
+
 let test_protocol () =
   let request =
     Protocol.request ~id:7 ~method_name:"resolve"
@@ -2064,6 +2081,7 @@ let tests =
     test_case "text helpers" `Quick test_text;
     test_case "protocol messages" `Quick test_protocol;
     test_case "request credentials" `Quick test_request_credentials;
+    test_case "request sandbox" `Quick test_request_sandbox;
     test_case "diff" `Quick test_diff;
     test_case "config and selection" `Quick test_config;
     test_case "selection resolution" `Quick test_selection;

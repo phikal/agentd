@@ -23,6 +23,13 @@ let effort_term =
   in
   Arg.(value & opt (some string) None & info [ "e"; "effort" ] ~docv:"LEVEL" ~doc)
 
+let no_sandbox_term =
+  let doc =
+    "Disable the filesystem sandbox for runs this daemon serves, overriding AGENTD_SANDBOX and \
+     the configuration script."
+  in
+  Arg.(value & flag & info [ "no-sandbox" ] ~doc)
+
 let root_term =
   let doc =
     "Directory this daemon inhabits, including subdirectories without a daemon of their own. \
@@ -70,13 +77,14 @@ let daemonize () =
   with Unix.Unix_error (error, operation, path) ->
     fail error_fd (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
 
-let run provider model effort root =
+let run provider model effort no_sandbox root =
   if Sys.getenv_opt "AGENTD_DAEMONIZE" = Some "1" then daemonize ();
   let root = if root = "" then Sys.getcwd () else root in
   let selection = Selection.normalize { Selection.provider; model; effort } in
+  let sandbox = if no_sandbox then Some "off" else None in
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
-  match Daemon.run ~env ~root ~selection () with
+  match Daemon.run ~env ~root ~selection ?sandbox () with
   | Ok () -> 0
   | Error message ->
       prerr_endline ("agentd: " ^ message);
@@ -85,7 +93,8 @@ let run provider model effort root =
 let cmd =
   let doc = "line-oriented multi-agent coding assistant server" in
   let info = Cmd.info "agentd" ~version:Version.version ~doc in
-  Cmd.v info Term.(const run $ provider_term $ model_term $ effort_term $ root_term)
+  Cmd.v info
+    Term.(const run $ provider_term $ model_term $ effort_term $ no_sandbox_term $ root_term)
 
 (* Whether the command line asks for help with -h or --help, before any "--". *)
 let wants_help argv =

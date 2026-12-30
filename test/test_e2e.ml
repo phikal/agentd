@@ -75,6 +75,18 @@ let count_substring ~sub text =
     in
     count 0 0
 
+let wait_for_file path timeout =
+  let deadline = Unix.gettimeofday () +. timeout in
+  let rec go () =
+    if Sys.file_exists path then true
+    else if Unix.gettimeofday () > deadline then false
+    else begin
+      Unix.sleepf 0.02;
+      go ()
+    end
+  in
+  go ()
+
 let test_e2e_model_alias () =
   with_integration ~script_text:"text hello\nend-turn\ntext again\nend-turn\n" "aliases" (fun t ->
       let model = "deepseek/deepseek-v4.1-flash-1214" in
@@ -956,7 +968,56 @@ let test_e2e_sandbox () =
           let result = agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
           check int "sandbox disabled exit 0" 0 (exit_code result);
           check bool "bash writes outside when disabled" true
-            (Sys.file_exists (Filename.concat t.root "escape.txt")))
+            (Sys.file_exists (Filename.concat t.root "escape.txt")));
+      (* A prompt client turns the sandbox off for the runs it starts without changing the
+         daemon's configuration for other runs. The model-facing transcript records whether the
+         serving configuration confines the run. *)
+      let confined_runs transcript =
+        match Paths.read_file_opt transcript with
+        | Some text -> count_substring ~sub:"Filesystem sandbox" text
+        | None -> 0
+      in
+      with_integration ~script_text:"text done\nend-turn\n" "sandbox-client-off" (fun t ->
+          let transcript = Filename.concat t.root "transcript.txt" in
+          let transcript_env = [ ("AGENTD_TRANSCRIPT", transcript) ] in
+          let result =
+            agentd_do t
+              [ "--provider"; "mock"; "--json"; "--no-sandbox"; "hello" ]
+              transcript_env
+          in
+          check int "no-sandbox run exit 0" 0 (exit_code result);
+          check int "a no-sandbox run is not confined" 0 (confined_runs transcript);
+          let input = Filename.concat t.root "shell-input.txt" in
+          write_file input "hello\n";
+          let shell =
+            agentd_shell ~stdin_path:input t [ "--provider"; "mock"; "--no-sandbox" ] transcript_env
+          in
+          check int "no-sandbox shell exit 0" 0 (exit_code shell);
+          check int "a no-sandbox shell is not confined" 0 (confined_runs transcript);
+          (* A following run without the flag is confined again. *)
+          let confined =
+            agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] transcript_env
+          in
+          check int "confined run exit 0" 0 (exit_code confined);
+          check int "a run without the flag is confined" 1 (confined_runs transcript));
+      (* A daemon started with --no-sandbox serves every run unconfined, overriding the
+         configuration script. *)
+      with_integration ~script_text:"text done\nend-turn\n" "sandbox-daemon-off" (fun t ->
+          let transcript = Filename.concat t.root "transcript.txt" in
+          write_file (Filename.concat t.config "agentd/config.sh") "export AGENTD_SANDBOX=on\n";
+          let started =
+            run_proc ~prog:t.agentd
+              ~args:[ "--provider"; "mock"; "--no-sandbox"; Paths.canonical t.proj ]
+              ~env:(env_of t [ ("AGENTD_DAEMONIZE", "1"); ("AGENTD_TRANSCRIPT", transcript) ])
+              ~cwd:t.proj ()
+          in
+          check int "daemon starts with --no-sandbox" 0 (exit_code started);
+          with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+              let socket = Registry.socket_for_root (Paths.canonical t.proj) in
+              check bool "daemon registers" true (wait_for_file socket 10.));
+          let result = agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
+          check int "run on a no-sandbox daemon exit 0" 0 (exit_code result);
+          check int "a no-sandbox daemon serves unconfined runs" 0 (confined_runs transcript))
 
 let test_e2e_resume () =
   let script =
@@ -1246,18 +1307,6 @@ let spawn_fake_daemon ?protocol ~root () =
     Unix._exit 0
   end
   else pid
-
-let wait_for_file path timeout =
-  let deadline = Unix.gettimeofday () +. timeout in
-  let rec go () =
-    if Sys.file_exists path then true
-    else if Unix.gettimeofday () > deadline then false
-    else begin
-      Unix.sleepf 0.02;
-      go ()
-    end
-  in
-  go ()
 
 (* A daemon started by hand can be given its provider, model, and effort on the command
    line. The flags override the daemon's environment, and clients use them without setting the
@@ -2362,6 +2411,11 @@ let test_e2e_cli_usage () =
       check int "--json is rejected for shell" 2 (exit_code shell_json);
       check bool "the rejected option is named" true
         (contains_substring ~sub:"--json is not valid with 'agentctl shell'" shell_json.stderr);
+      let list_no_sandbox = agentctl t [ "list"; "--no-sandbox" ] [] in
+      check int "--no-sandbox is rejected for list" 2 (exit_code list_no_sandbox);
+      check bool "the rejected --no-sandbox is named" true
+        (contains_substring ~sub:"--no-sandbox is not valid with 'agentctl list'"
+           list_no_sandbox.stderr);
       let shell_args = agentctl t [ "shell"; "extra" ] [] in
       check int "shell rejects positional arguments" 2 (exit_code shell_args);
       check bool "the shell usage error is printed" true

@@ -9,6 +9,7 @@
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
 .Op Fl e , Fl -effort Ar level
+.Op Fl -no-sandbox
 .Op Ar directory
 .Sh DESCRIPTION
 .Nm
@@ -78,6 +79,10 @@ a model is inferred from the provider's
 listing as usual.
 .It Fl e , Fl -effort Ar level
 Select the reasoning effort for runs served by this daemon.
+.It Fl -no-sandbox
+Disable the filesystem sandbox for every run this daemon serves, overriding
+.Ev AGENTD_SANDBOX
+and the configuration script.
 .It Fl h , Fl -help
 Show this manual, the same page that
 .Xr man 1
@@ -86,10 +91,15 @@ displays.
 Show the version.
 .El
 .Pp
-The selection flags apply to this daemon for its lifetime; restart it to change
-them, or set the selection in its environment or
+The selection flags and
+.Fl -no-sandbox
+apply to this daemon for its lifetime; restart it to change
+them, or set the selection and sandbox in its environment or
 .Pa config.sh
 before starting it.
+A prompt client can still turn the sandbox off for the runs it starts with
+.Xr agentctl 1 Ns 's
+.Fl -no-sandbox .
 .Sh CONFIGURATION
 Configuration is optional.
 Settings are

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- The filesystem sandbox can be turned off without changing configuration:
+  `agentctl do --no-sandbox`, `agentctl continue --no-sandbox`, and
+  `agentctl shell --no-sandbox` send the override with the requests they make, so only the runs of
+  that client are unconfined while the daemon keeps confining everything else, and
+  `agentd --no-sandbox` starts a daemon that serves every run unconfined, overriding
+  `AGENTD_SANDBOX` and the configuration script.
+
 - The new `no_network` setting (`AGENTD_NO_NETWORK`) denies shell commands and background tasks
   network access through the sandbox mechanism: `bwrap` gets a private network namespace and
   `seatbelt` denies all network operations. It applies even when `sandbox` is off, in which case

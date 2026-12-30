@@ -23,6 +23,7 @@ type opts = {
   verbose : bool;
   new_daemon : bool;
   in_process : bool;
+  no_sandbox : bool;
   resume : string option;
   provider : string option;
   model : string option;
@@ -100,7 +101,15 @@ let credential_fields (credentials : credentials) =
     Jsonu.f_string "api_key" credentials.api_key;
   ]
 
-let prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id ~continue ~credentials =
+(* --no-sandbox asks the daemon to turn the sandbox off for the runs this client starts, without
+   changing the daemon's configuration for other clients. *)
+let sandbox_of_opts (opts : opts) = if opts.no_sandbox then Some "off" else None
+
+let sandbox_fields = function
+  | Some mode -> [ Jsonu.field "sandbox" (`String mode) ]
+  | None -> []
+
+let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~resume_id ~continue ~credentials =
   Jsonu.obj
     ([
        Jsonu.field "cwd" (`String cwd);
@@ -109,16 +118,19 @@ let prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id ~continue ~credenti
        Jsonu.field "continue" (`Bool continue);
      ]
     @ selection_fields selection
+    @ sandbox_fields sandbox
     @ credential_fields credentials
     @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
 
 (* Ask the daemon to resolve the provider and model for [selection], including model inference,
    so one-shot runs and the REPL can fail before taking a prompt. *)
-let resolve_selection ~model_hint ~env conn ~cwd ~selection ~resume_id ~continue ~credentials =
+let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~resume_id ~continue
+    ~credentials =
   let params =
     Jsonu.obj
       ([ Jsonu.field "cwd" (`String cwd); Jsonu.f_string "model_hint" model_hint ]
       @ selection_fields selection
+      @ sandbox_fields sandbox
       @ [ Jsonu.field "continue" (`Bool continue) ]
       @ credential_fields credentials
       @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
@@ -365,7 +377,8 @@ let run_once ~continue ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~creden
   let mode = output_mode opts in
   let run_id = Ids.uuid () in
   let params =
-    prompt_params ~cwd ~prompt ~run_id ~selection ~resume_id:!session ~continue ~credentials
+    prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox:(sandbox_of_opts opts)
+      ~resume_id:!session ~continue ~credentials
   in
   (* Plain output streams the same annotations as the REPL, so tool calls and background
      task reports are visible as they happen; structured record modes stream records
@@ -514,12 +527,13 @@ let local_session_json ~cwd =
            ])
 
 let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~auto_spawn
-    ~text =
+    ~no_sandbox ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
   state.pending_context <- [];
   let run_id = Ids.uuid () in
+  let sandbox = if no_sandbox then Some "off" else None in
   let params =
-    prompt_params ~cwd ~prompt ~run_id ~selection:state.selection
+    prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox
       ~resume_id:state.session_id ~continue:false ~credentials:state.credentials
   in
   let on_event, flush_line = stream_renderer ~style ~verbose () in
@@ -697,8 +711,8 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
     }
   in
   match
-    resolve_selection ~model_hint ~env conn ~cwd ~selection ~resume_id:opts.resume ~continue:false
-      ~credentials
+    resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox:(sandbox_of_opts opts)
+      ~resume_id:opts.resume ~continue:false ~credentials
   with
   | Error message ->
       prerr_plain_line (error_prefix ^ message);
@@ -743,7 +757,7 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
                   loop ()
               | None ->
                   run_repl_prompt ~env ~conn ~daemon ~cwd ~state ~style ~verbose:opts.verbose
-                    ~auto_spawn:(not opts.in_process) ~text:trimmed;
+                    ~auto_spawn:(not opts.in_process) ~no_sandbox:opts.no_sandbox ~text:trimmed;
                   loop ()
       in
       loop ()
@@ -1250,7 +1264,8 @@ let do_main ~continue opts rest =
     let resolved =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
-            resolve_selection ~model_hint ~env conn ~cwd ~selection ~resume_id ~continue ~credentials)
+            resolve_selection ~model_hint ~env conn ~cwd ~selection
+              ~sandbox:(sandbox_of_opts opts) ~resume_id ~continue ~credentials)
       with
       | Error e -> Error e
       | Ok result -> result

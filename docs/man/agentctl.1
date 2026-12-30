@@ -10,6 +10,7 @@
 .Op Fl -json
 .Op Fl v , Fl -verbose
 .Op Fl -new
+.Op Fl -no-sandbox
 .Op Fl r , Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
@@ -20,6 +21,7 @@
 .Op Fl -json
 .Op Fl v , Fl -verbose
 .Op Fl -new
+.Op Fl -no-sandbox
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
 .Op Fl e , Fl -effort Ar level
@@ -29,6 +31,7 @@
 .Op Fl v , Fl -verbose
 .Op Fl -new
 .Op Fl -in-process
+.Op Fl -no-sandbox
 .Op Fl r , Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
@@ -220,6 +223,18 @@ killed takes it with it.
 When a daemon already inhabits the directory the shell would root it in,
 .Fl -in-process
 reports that daemon and exits instead of starting a second one.
+.It Fl -no-sandbox
+With
+.Cm do ,
+.Cm continue ,
+and
+.Cm shell ,
+run commands and background tasks of the runs this client starts without the
+filesystem sandbox, as if
+.Ev AGENTD_SANDBOX
+were
+.Cm off .
+The daemon's configuration is unchanged, so its other runs stay confined.
 .It Fl r , Fl -resume Op = Ns Ar id
 With
 .Cm do

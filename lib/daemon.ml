@@ -11,6 +11,7 @@ type state = {
   sw : Switch.t;
   daemon : Registry.daemon;
   selection : Selection.t;
+  sandbox : string option;
   tasks : Task.registry;
   runs : Runs.registry;
   jobs : (string, unit -> Agent.result) Hashtbl.t;
@@ -43,15 +44,31 @@ let with_request_credentials ~cfg params =
       { Config.env = (name, key) :: cfg.Config.env }
   | _ -> cfg
 
-(* A selection given to the daemon on startup overrides the provider, model, and effort in its
-   environment and configuration script for every request it serves. *)
-let cfg_with_selection selection : Config.t =
-  { Config.env = Selection.env_entries selection @ (Config.load ()).Config.env }
+(* Environment entry overriding the setting [key] with [value]. *)
+let setting_entry key value =
+  match Config.env_binding key with name :: _ -> [ (name, value) ] | [] -> []
 
-let daemon_cfg st = cfg_with_selection st.selection
+(* A selection given to the daemon on startup overrides the provider, model, and effort in its
+   environment and configuration script for every request it serves; a sandbox mode given on
+   startup overrides the sandbox setting the same way. *)
+let cfg_with_overrides ?sandbox selection : Config.t =
+  let sandbox_entries =
+    match sandbox with Some mode -> setting_entry "sandbox" mode | None -> []
+  in
+  { Config.env = sandbox_entries @ Selection.env_entries selection @ (Config.load ()).Config.env }
+
+let daemon_cfg st = cfg_with_overrides ?sandbox:st.sandbox st.selection
+
+(* A prompt client's --no-sandbox turns off the sandbox for its own requests, overriding the
+   daemon's configuration without persisting the choice. *)
+let with_request_sandbox ~cfg params =
+  match Jsonu.get_string "sandbox" params with
+  | Some mode when String.trim mode <> "" ->
+      { Config.env = setting_entry "sandbox" (String.trim mode) @ cfg.Config.env }
+  | _ -> cfg
 
 let config_of_params st params =
-  with_request_credentials ~cfg:(daemon_cfg st) params
+  with_request_sandbox ~cfg:(with_request_credentials ~cfg:(daemon_cfg st) params) params
 
 let daemon_json (d : Registry.daemon) =
   Jsonu.obj
@@ -757,7 +774,7 @@ let handle_connection (st : state) flow =
 
 let run ?(install_signals = true)
     ?(on_ready = fun (_ : (Registry.daemon, string) result) -> ())
-    ~(env : Eio_unix.Stdenv.base) ~root ~selection () =
+    ?sandbox ~(env : Eio_unix.Stdenv.base) ~root ~selection () =
   let exception Shutdown in
   let root = Paths.canonical root in
   let ready_reported = ref false in
@@ -819,7 +836,7 @@ let run ?(install_signals = true)
             | Error message -> (Error message : (unit, string) result)
             | Ok (listener, daemon) ->
                 daemon_ref := Some daemon;
-                let cfg = cfg_with_selection selection in
+                let cfg = cfg_with_overrides ?sandbox selection in
                 let tasks =
                   Task.create_registry ~max_running:(max 1 (Config.int cfg "task.max_running"))
                 in
@@ -829,6 +846,7 @@ let run ?(install_signals = true)
                     sw;
                     daemon;
                     selection;
+                    sandbox;
                     tasks;
                     runs = Runs.create_registry ~keep:16;
                     jobs = Hashtbl.create 8;
