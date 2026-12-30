@@ -182,44 +182,52 @@ let read_tool ctx args =
           | Some output -> output
           | None -> (
               let path = Paths.resolve ~cwd:ctx.cwd raw_path in
-              match Paths.read_file_opt path with
-              | None -> Printf.sprintf "read: %s: cannot read file" (display_tool_path ctx path)
-              | Some content ->
-                  if is_binary content then
-                    Printf.sprintf "read: %s: binary file (not shown)" (display_tool_path ctx path)
-                  else if Sys.is_directory path then
-                    Printf.sprintf "read: %s: is a directory" (display_tool_path ctx path)
-                  else
-                    let lines = String.split_on_char '\n' content in
-                    let lines =
-                      if content <> "" && content.[String.length content - 1] = '\n' then
-                        List.rev (List.tl (List.rev lines))
-                      else lines
-                    in
-                    let total = List.length lines in
-                    let start = match offset with Some o when o >= 1 -> o - 1 | Some _ -> 
-                        max_int (* invalid handled below *) | None -> 0 in
-                    if (match offset with Some o when o < 1 -> true | _ -> false) then
-                      "'offset' must be >= 1"
-                    else if (match limit with Some l when l < 1 -> true | _ -> false) then
-                      "'limit' must be >= 1"
-                    else if start >= total && total > 0 then
-                      Printf.sprintf "%s has %d lines; offset %d is past the end"
-                        (display_tool_path ctx path) total (start + 1)
+              let display = display_tool_path ctx path in
+              (* Check before reading: opening a directory succeeds on Linux, but reading it fails,
+                 so [read_file_opt] would report a directory as an unreadable file. *)
+              if (try Sys.is_directory path with Sys_error _ -> false) then
+                Printf.sprintf "read: %s: is a directory" display
+              else
+                match Paths.read_file_opt path with
+                | None -> Printf.sprintf "read: %s: cannot read file" display
+                | Some content ->
+                    if is_binary content then
+                      Printf.sprintf "read: %s: binary file (not shown)" display
                     else
-                      let selected =
-                        match limit with
-                        | Some l -> List.filteri (fun i _ -> i >= start && i < start + l) lines
-                        | None -> List.filteri (fun i _ -> i >= start) lines
+                      let lines = String.split_on_char '\n' content in
+                      let lines =
+                        if content <> "" && content.[String.length content - 1] = '\n' then
+                          List.rev (List.tl (List.rev lines))
+                        else lines
                       in
-                      let buf = Buffer.create 4096 in
-                      List.iteri
-                        (fun i line ->
-                          Buffer.add_string buf
-                            (Printf.sprintf "%6d->%s\n" (start + i + 1) line))
-                        selected;
-                      if Buffer.length buf = 0 && total = 0 then ""
-                      else Buffer.contents buf)))
+                      let total = List.length lines in
+                      let start =
+                        match offset with
+                        | Some o when o >= 1 -> o - 1
+                        | Some _ -> max_int (* invalid handled below *)
+                        | None -> 0
+                      in
+                      if (match offset with Some o when o < 1 -> true | _ -> false) then
+                        "'offset' must be >= 1"
+                      else if (match limit with Some l when l < 1 -> true | _ -> false) then
+                        "'limit' must be >= 1"
+                      else if start >= total && total > 0 then
+                        Printf.sprintf "%s has %d lines; offset %d is past the end" display total
+                          (start + 1)
+                      else
+                        let selected =
+                          match limit with
+                          | Some l -> List.filteri (fun i _ -> i >= start && i < start + l) lines
+                          | None -> List.filteri (fun i _ -> i >= start) lines
+                        in
+                        let buf = Buffer.create 4096 in
+                        List.iteri
+                          (fun i line ->
+                            Buffer.add_string buf
+                              (Printf.sprintf "%6d->%s\n" (start + i + 1) line))
+                          selected;
+                        if Buffer.length buf = 0 && total = 0 then ""
+                        else Buffer.contents buf)))
 
 let read_description =
   "Read a file from disk and return its contents in `cat -n` style: each line is prefixed with \

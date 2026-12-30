@@ -1349,6 +1349,23 @@ let test_tools () =
         && contains_substring ~sub:"+THREE" multi);
       check string "multi edit applied in order" "ONE\nTWO\nTHREE\n"
         (Option.get (Paths.read_file_opt (Filename.concat dir "a.txt")));
+      (* The read tool slices by line number and reports its own failures. *)
+      check string "read slice" "     2->TWO\n"
+        (Tools.run ctx ~name:"read" ~args:{|{"path":"a.txt","offset":2,"limit":1}|});
+      check string "offset must be positive" "'offset' must be >= 1"
+        (Tools.run ctx ~name:"read" ~args:{|{"path":"a.txt","offset":0}|});
+      check string "limit must be positive" "'limit' must be >= 1"
+        (Tools.run ctx ~name:"read" ~args:{|{"path":"a.txt","limit":0}|});
+      check string "offset past the end" "a.txt has 3 lines; offset 9 is past the end"
+        (Tools.run ctx ~name:"read" ~args:{|{"path":"a.txt","offset":9}|});
+      check string "missing file" "read: missing.txt: cannot read file"
+        (Tools.run ctx ~name:"read" ~args:{|{"path":"missing.txt"}|});
+      Unix.mkdir (Filename.concat dir "subdir") 0o755;
+      check string "directory" "read: subdir: is a directory"
+        (Tools.run ctx ~name:"read" ~args:{|{"path":"subdir"}|});
+      Paths.write_file (Filename.concat dir "bin.dat") "a\000b";
+      check string "binary file" "read: bin.dat: binary file (not shown)"
+        (Tools.run ctx ~name:"read" ~args:{|{"path":"bin.dat"}|});
       (* A failing item leaves the file untouched. *)
       let failed =
         Tools.run ctx ~name:"edit"

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The `read` tool now reports a directory as `is a directory` instead of `cannot read file`; the
+  directory check ran after the file had already been read, so it never fired.
+
 - Commits made through the `bash` tool inside the filesystem sandbox now use the user's
   configured Git identity as committer. The sandbox hides the user's Git configuration, so Git
   fell back to the account database and disagreed with the `Co-authored-by` identity the prompt
