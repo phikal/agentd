@@ -7,7 +7,8 @@
    A turn should end with [end-turn]. Lines are directives; blank lines and lines starting with
    # are ignored:
      text TEXT                        stream assistant text (\n, \t, \\ escapes; {{CWD}} expands
-                                      to the session directory)
+                                      to the session directory; {{CWD}} also expands in the
+                                      script path itself)
      reasoning TEXT                   emit a reasoning delta
      tool NAME ARGS_JSON              emit a complete tool call
      delay MS                         sleep before the next directive (interruptible)
@@ -155,7 +156,10 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
   ignore def;
   Cancel.check cancel;
   let clock = Eio.Stdenv.clock env in
-  let script_path = Config.string_opt cfg "providers.mock.script" in
+  let script_path =
+    Config.string_opt cfg "providers.mock.script"
+    |> Option.map (expand_cwd request.Llm.cwd)
+  in
   match script_path with
   | None ->
       let text = "mock response" in

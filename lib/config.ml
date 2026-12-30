@@ -65,6 +65,10 @@ let settings : setting list =
     { key = "no_env"; env = "AGENTD_NO_ENV"; default = "0" };
     { key = "no_skills"; env = "AGENTD_NO_SKILLS"; default = "0" };
     { key = "no_tasks"; env = "AGENTD_NO_TASKS"; default = "0" };
+    { key = "no_subagents"; env = "AGENTD_NO_SUBAGENTS"; default = "0" };
+    { key = "agent_name"; env = "AGENTD_AGENT_NAME"; default = "" };
+    { key = "subagent.max_running"; env = "AGENTD_SUBAGENT_MAX_RUNNING"; default = "8" };
+    { key = "subagent.wait_timeout"; env = "AGENTD_SUBAGENT_WAIT_TIMEOUT"; default = "10m" };
     { key = "tool_output_cap"; env = "AGENTD_TOOL_OUTPUT_CAP"; default = "50k" };
     { key = "bash.timeout"; env = "AGENTD_BASH_TIMEOUT"; default = "2m" };
     { key = "bash.timeout_max"; env = "AGENTD_BASH_TIMEOUT_MAX"; default = "30m" };

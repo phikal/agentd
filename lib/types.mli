@@ -37,6 +37,7 @@ type origin =
   | Interrupted
   | Skipped
   | Task_note
+  | Agent_note
   | Compaction
 
 val origin_name : origin -> string

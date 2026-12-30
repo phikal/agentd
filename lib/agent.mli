@@ -50,6 +50,7 @@ type run_request = {
   on_event : event -> unit;
   cancel : Cancel.t;
   remote : path:string -> tool:string -> args:string -> string option;
+  cluster : Tools.cluster option;
 }
 
 (* A result for a run that ended before a provider was contacted, such as a queued run

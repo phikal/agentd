@@ -33,7 +33,8 @@ let env_with_overrides overrides =
     in
     Array.of_list (inherited @ List.map (fun (k, v) -> k ^ "=" ^ v) overrides)
 
-let spawn_daemon ~(env : Eio_unix.Stdenv.base) ~root : (unit, string) result =
+let spawn_daemon ?(env_overrides = []) ~(env : Eio_unix.Stdenv.base) ~root () :
+    (unit, string) result =
   let exe = find_agentd_binary () in
   if not (Sys.file_exists exe) then
     Error (Printf.sprintf "agentd executable not found: %s" exe)
@@ -54,7 +55,7 @@ let spawn_daemon ~(env : Eio_unix.Stdenv.base) ~root : (unit, string) result =
               (1, null, `Blocking);
               (2, Eio_unix.Resource.fd error_w, `Blocking);
             ]
-          ~env:(env_with_overrides [ ("AGENTD_DAEMONIZE", "1") ])
+          ~env:(env_with_overrides (("AGENTD_DAEMONIZE", "1") :: env_overrides))
           ~executable:exe [ exe; root ]
       in
       Eio.Flow.close error_w;
@@ -202,7 +203,7 @@ let with_daemon ?(new_daemon = false) ?(auto_spawn = true) ?(attempts = 80)
         spawn_error := Some message;
         Error message
     | Ok () ->
-        (match spawn_daemon ~env ~root with
+        (match spawn_daemon ~env ~root () with
         | Ok () -> spawn_error := None
         | Error message -> spawn_error := Some message);
         let rec wait_ready n =

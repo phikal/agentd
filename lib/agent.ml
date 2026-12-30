@@ -49,6 +49,7 @@ type run_request = {
   on_event : event -> unit;
   cancel : Cancel.t;
   remote : path:string -> tool:string -> args:string -> string option;
+  cluster : Tools.cluster option;
 }
 
 let empty_result ~provider ~model ~effort ~outcome ?error ?session_id () =
@@ -229,12 +230,20 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                     match !served_model with Some m when m <> model -> m | _ -> model
                   in
                   let prompt_cache = ref None in
+                  let agent_id, agent_name =
+                    match req.cluster with
+                    | Some cluster -> (Some cluster.Tools.self_id, Some cluster.self_name)
+                    | None -> (None, None)
+                  in
                   let system () =
                     let label = attributed_model () in
                     match !prompt_cache with
                     | Some (cached, text) when cached = label -> text
                     | _ ->
-                        let text = Prompt.build ~root:req.root ~cfg ~cwd:req.cwd ~model:label () in
+                        let text =
+                          Prompt.build ~root:req.root ~cfg ~cwd:req.cwd ~model:label ?agent_id
+                            ?agent_name ()
+                        in
                         prompt_cache := Some (label, text);
                         text
                   in
@@ -393,6 +402,13 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                       List.iter
                         (fun text -> append_item (Types.User { text; origin = Some Types.Task_note }))
                         notes;
+                      (match req.cluster with
+                      | Some cluster ->
+                          cluster.Tools.receive ~session_id:owner_id
+                          |> List.iter (fun text ->
+                                 append_item
+                                   (Types.User { text; origin = Some Types.Agent_note }))
+                      | None -> ());
                       append_item Types.Turn_boundary;
                       let turn = Turn.init () in
                       let done_info = ref None in
@@ -532,9 +548,11 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                                           session_id = owner_id;
                                           tasks;
                                           cfg;
+                                          selection = effective_selection;
                                           model = attributed_model ();
                                           cancel = req.cancel;
                                           remote = req.remote;
+                                          cluster = req.cluster;
                                         }
                                       in
                                       let output =

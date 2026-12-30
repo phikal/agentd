@@ -396,16 +396,17 @@ List running daemons with their root and process id.
 With
 .Fl -json
 write one JSON object per daemon carrying
-.Cm id , root , socket , pid ,
+.Cm id , root , socket , pid , started ,
 and
-.Cm started ;
+.Cm name
+when the daemon was named;
 the output is empty when no daemon is running.
 .It Cm status Op Ar directory
 Show the daemon inhabiting
 .Ar directory
 (default: current directory): its
-root, process id, protocol generation, version, children, and background
-tasks.
+root, process id, optional agent name, protocol generation, version, children,
+and background tasks.
 With
 .Fl -json
 write the daemon's status response as one JSON object with
@@ -649,6 +650,23 @@ tool call, with the id or name of the background task.
 .It Cm [task] Ar name Ns Cm \&: Ar status
 A background task finished, with its exit status; the rest of its output is on
 the tab-indented rows that follow.
+.It Cm [agent] Ar text
+A message or completion report from another agent in the group arrived as an
+agent note; multi-line detail is on the tab-indented rows that follow.
+.It Cm [subagent] Ar path
+A
+.Cm subagent
+tool call, with the delegated subdirectory.
+.It Cm [message] Ar recipient
+A
+.Cm message
+tool call, with the recipient chosen for the message.
+.It Cm [messages] , Cm [agents]
+A
+.Cm messages
+or
+.Cm agents
+tool call.
 .It Cm [compacted]
 A compaction seed replaced the older context.
 .It Cm [interrupted]
@@ -688,7 +706,7 @@ is given.
 The model receives the base system prompt
 .Pq plus configured additions ,
 an Environment section
-.Pq working directory, home, OS, shell, local time as HH:MM, model, Git root, available command-line tools ,
+.Pq working directory, agent id and name when agent tools are enabled, home, OS, shell, local time as HH:MM, model, Git root, available command-line tools ,
 discovered
 .Pa AGENTS.md
 instructions and skill descriptions, and the tools.
@@ -715,9 +733,9 @@ and
 switch the sections off.
 .Sh TOOLS AND BACKGROUND TASKS
 The model can call
-.Cm read , edit , write , bash ,
+.Cm read , edit , write , bash , wait , subagent , message , messages ,
 and
-.Cm wait .
+.Cm agents .
 File tools resolve relative paths against the session directory; when another
 daemon inhabits the target path, the serving daemon forwards the call to that
 daemon.
@@ -728,6 +746,29 @@ report the change as a unified diff produced by
 .Xr diff 1 ;
 without it the summary line is returned without hunks, and the edit still
 happens.
+.Pp
+.Cm subagent
+spawns a temporary subagent daemon rooted at an existing subdirectory inside
+the daemon's root and runs a delegated prompt there with the same provider,
+model, effort, credential, sandbox, and compaction settings.
+By default the call waits for the subagent's report; with
+.Cm background
+it returns immediately with an id that
+.Cm wait
+collects, and the temporary daemon is stopped once the delegated prompt
+finishes.
+.Cm message , messages ,
+and
+.Cm agents
+let every daemon rooted below the same topmost daemon exchange messages as an
+agent group.
+Incoming messages and finished background-subagent reports are appended as
+agent notes at turn boundaries.
+See
+.Sx SUBSAGENTS AND GROUPS
+in
+.Xr agentd 1
+for the group, addressing, and lifecycle rules.
 .Pp
 .Cm bash
 runs commands in the session directory with combined standard output and

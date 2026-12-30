@@ -13,6 +13,9 @@
    Methods, with params and results:
      status          -                          version, protocol, daemon, children, tasks
      selection       -                          provider, model, effort
+     agents          -                          leader, agents (daemon group membership)
+     message         from, to, text             delivered, to (message through the group leader)
+     messages        agent                      messages (drain an agent's mailbox)
      resolve         cwd, selection, resume?, api_key_env?, api_key?
                                                provider, model, effort,
                                                session_id (fails if no model resolves)
@@ -63,7 +66,11 @@
    matching its working directory. A daemon that receives a request for a directory inhabited by a
    peer relays the request, its events, and its response; file tools aimed at a peer's path are
    forwarded the same way. Daemons exchange child_started and child_stopped notifications with
-   the nearest ancestor daemon on startup and shutdown. *)
+   the nearest ancestor daemon on startup and shutdown. Nested daemons form a group rooted at the
+   topmost ancestor; message and messages are served by that group leader, which holds the
+   mailboxes, and agents lists the group. A daemon that receives a message, messages, or agents
+   request forwards it to the leader when it is not the leader itself; the same handlers serve a
+   daemon's own subagent and messaging tools. *)
 
 type conn = {
   reader : Eio.Buf_read.t;
@@ -73,7 +80,7 @@ type conn = {
 
 (* Wire protocol generation reported by [status] and checked by every client before it sends a
    request. Daemons built before the field existed report nothing, which reads as 0. *)
-let version = 10
+let version = 11
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
   let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in

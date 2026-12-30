@@ -15,6 +15,9 @@ type state = {
   no_compact : bool;
   tasks : Task.registry;
   runs : Runs.registry;
+  group : Group.t;
+  subagents : Subagent.registry;
+  spawn_mutex : Eio.Mutex.t;
   jobs : (string, unit -> Agent.result) Hashtbl.t;
   stop_flag : bool ref;
   stopping : bool ref;
@@ -88,13 +91,14 @@ let config_of_params st params =
 
 let daemon_json (d : Registry.daemon) =
   Jsonu.obj
-    [
-      Jsonu.field "id" (`String d.id);
-      Jsonu.field "root" (`String d.root);
-      Jsonu.field "socket" (`String d.socket);
-      Jsonu.field "pid" (`Int d.pid);
-      Jsonu.field "started" (`Float d.started);
-    ]
+    ([
+       Jsonu.field "id" (`String d.id);
+       Jsonu.field "root" (`String d.root);
+       Jsonu.field "socket" (`String d.socket);
+       Jsonu.field "pid" (`Int d.pid);
+       Jsonu.field "started" (`Float d.started);
+     ]
+    @ [ Jsonu.f_string "name" d.name ])
 
 let agent_event_json = function
   | Agent.Started { session_id; provider; model; effort; auto_selected; resumed } ->
@@ -191,6 +195,452 @@ let call_remote ?(timeout = 5.0) ~(env : Eio_unix.Stdenv.base) ~socket ~method_n
 let notify_daemon ~(env : Eio_unix.Stdenv.base) ~socket ~method_name ~params =
   match call_remote ~env ~socket ~method_name ~params () with _ -> ()
 
+(* ---- Agent groups and temporary subagents ---- *)
+
+let registry_self (st : state) entries =
+  match List.find_opt (fun (d : Registry.daemon) -> d.id = st.daemon.id) entries with
+  | Some d -> d
+  | None -> st.daemon
+
+let group_context (st : state) =
+  let entries = Registry.list () in
+  let self = registry_self st entries in
+  let leader, members = Registry.group_members_for entries self in
+  (entries, self, leader, members)
+
+let group_message_member entries (leader : Registry.daemon) (d : Registry.daemon) :
+    Group.member =
+  {
+    Group.id = d.id;
+    name = Registry.agent_name ~leader d;
+    root = d.root;
+    parent_id =
+      Option.map (fun (p : Registry.daemon) -> p.id) (Registry.parent_of_entries entries d.root);
+  }
+
+let agents_result (st : state) =
+  let entries, self, leader, members = group_context st in
+  let agent_json (d : Registry.daemon) =
+    let member = group_message_member entries leader d in
+    Jsonu.obj
+      ([
+         Jsonu.field "id" (`String d.id);
+         Jsonu.field "root" (`String d.root);
+         Jsonu.field "name" (`String member.Group.name);
+         Jsonu.field "self" (`Bool (d.id = self.id));
+       ]
+      @ [ Jsonu.f_string "parent" member.Group.parent_id ])
+  in
+  Jsonu.obj
+    [
+      Jsonu.field "leader"
+        (Jsonu.obj
+           [
+             Jsonu.field "id" (`String leader.id);
+             Jsonu.field "root" (`String leader.root);
+             Jsonu.field "name" (`String (Registry.agent_name ~leader leader));
+           ]);
+      Jsonu.field "agents" (`List (List.map agent_json members));
+    ]
+
+let format_agents (st : state) =
+  let entries, self, leader, members = group_context st in
+  let sorted =
+    List.sort
+      (fun (a : Registry.daemon) (b : Registry.daemon) ->
+        if a.id = leader.id then -1
+        else if b.id = leader.id then 1
+        else compare a.root b.root)
+      members
+  in
+  let lines =
+    List.map
+      (fun (d : Registry.daemon) ->
+        let name = Registry.agent_name ~leader d in
+        let marker = if d.id = self.id then "*" else "-" in
+        let parent =
+          match Registry.parent_of_entries entries d.root with
+          | Some (p : Registry.daemon) -> " parent=" ^ p.id
+          | None -> ""
+        in
+        let self_note = if d.id = self.id then " (self)" else "" in
+        Printf.sprintf "%s %s (%s)%s root=%s%s" marker name d.id self_note
+          (Paths.display_path d.root) parent)
+      sorted
+  in
+  String.concat "\n" lines
+
+(* Deliver a message through the group leader, which owns the mailboxes. Returns the leader's
+   result object on success. *)
+let deliver_message (st : state) ~from_id ~to_ ~text : (Jsonu.t, string) result =
+  let _, _, leader, _ = group_context st in
+  if leader.Registry.id <> st.daemon.id then
+    let params =
+      Jsonu.obj
+        [
+          Jsonu.field "from" (`String from_id);
+          Jsonu.field "to" (`String to_);
+          Jsonu.field "text" (`String text);
+        ]
+    in
+    call_remote ~env:st.env ~socket:leader.socket ~method_name:"message" ~params ()
+  else
+    let entries, self, leader, members =
+      group_context st
+    in
+    ignore self;
+    let group_members = List.map (group_message_member entries leader) members in
+    match Group.resolve_target ~members:group_members ~sender_id:from_id ~to_ with
+    | Error message -> Error message
+    | Ok recipients ->
+        let sender_name =
+          match List.find_opt (fun (m : Group.member) -> m.id = from_id) group_members with
+          | Some member -> member.Group.name
+          | None -> from_id
+        in
+        List.iter
+          (fun (recipient : Group.member) ->
+            ignore
+              (Group.deliver st.group ~from_id ~from_name:sender_name
+                 ~to_id:recipient.Group.id ~text))
+          recipients;
+        Ok
+          (Jsonu.obj
+             [
+               Jsonu.field "delivered" (`Int (List.length recipients));
+               Jsonu.field "to"
+                 (`List (List.map (fun (r : Group.member) -> `String r.Group.name) recipients));
+             ])
+
+(* Drain [agent_id]'s mailbox; messages are stored by the group leader. *)
+let drain_agent_messages (st : state) ~agent_id : (Group.message list, string) result =
+  let _, _, leader, _ = group_context st in
+  if leader.Registry.id <> st.daemon.id then
+    let params = Jsonu.obj [ Jsonu.field "agent" (`String agent_id) ] in
+    match call_remote ~env:st.env ~socket:leader.socket ~method_name:"messages" ~params () with
+    | Error message -> Error message
+    | Ok result ->
+        let messages =
+          Option.value (Jsonu.get_list "messages" result) ~default:[]
+          |> List.filter_map Group.of_json
+        in
+        Ok messages
+  else Ok (Group.drain st.group ~agent_id)
+
+let wait_for_child_daemon (st : state) ~root ~attempts =
+  let rec loop remaining =
+    match Registry.find_by_root root with
+    | Some daemon -> Ok daemon
+    | None ->
+        if remaining <= 0 then
+          Error (Printf.sprintf "subagent daemon did not start in %s" (Paths.display_path root))
+        else begin
+          Eio.Time.sleep (clock st) 0.05;
+          loop (remaining - 1)
+        end
+  in
+  loop attempts
+
+let subagent_result_of_json json : Subagent.result =
+  {
+    Subagent.outcome = Option.value (Jsonu.get_string "outcome" json) ~default:"error";
+    text = Jsonu.get_string "text" json;
+    error = Jsonu.get_string "error" json;
+    session_id = Jsonu.get_string "session_id" json;
+    turns = Jsonu.get_int "turns" json;
+    elapsed_ms = Jsonu.get_int "elapsed_ms" json;
+  }
+
+let subagent_request_params (cfg : Config.t) (selection : Selection.t) ~cwd ~prompt ~run_id =
+  let selection_fields =
+    [
+      Jsonu.f_string "provider" (Selection.nonempty selection.Selection.provider);
+      Jsonu.f_string "model" (Selection.nonempty selection.Selection.model);
+      Jsonu.f_string "effort" (Selection.nonempty selection.Selection.effort);
+    ]
+  in
+  let credential_fields =
+    match selection.Selection.provider with
+    | None -> []
+    | Some id -> (
+        match Config.find_provider cfg id with
+        | None -> []
+        | Some def -> (
+            match (def.Config.api_key_env, Config.api_key cfg def) with
+            | Some env, Some key ->
+                [
+                  Jsonu.field "api_key_env" (`String env);
+                  Jsonu.field "api_key" (`String key);
+                ]
+            | _ -> []))
+  in
+  let sandbox_fields =
+    match Config.string_opt cfg "sandbox" with
+    | Some mode -> [ Jsonu.field "sandbox" (`String mode) ]
+    | None -> []
+  in
+  let no_compact_fields =
+    if Config.bool cfg "compact.auto" then [] else [ Jsonu.field "no_compact" (`Bool true) ]
+  in
+  Jsonu.obj
+    ([
+       Jsonu.field "cwd" (`String cwd);
+       Jsonu.field "prompt" (`String prompt);
+       Jsonu.field "run_id" (`String run_id);
+       Jsonu.field "after" (`Int 0);
+     ]
+    @ selection_fields @ sandbox_fields @ no_compact_fields @ credential_fields)
+
+let stop_subagent_daemon ~env (child : Registry.daemon) =
+  let outcomes = Client.stop_tree ~env ~daemon:child in
+  if List.exists (fun (_, stopped) -> not stopped) outcomes then
+    ignore (Client.kill_tree ~env ~daemon:child)
+
+(* Run the delegated prompt in the child daemon, stop the temporary daemon, then publish the
+   result on the handle. The child's run is cancelled when the parent run's cancellation fires. *)
+let run_subagent_worker (st : state) ~cfg ~selection ~target ~prompt ~handle ~parent_cancel =
+  let child = handle.Subagent.child in
+  let run_id = handle.Subagent.run_id in
+  let params = subagent_request_params cfg selection ~cwd:target ~prompt ~run_id in
+  let stream_child ~sw =
+    if Cancel.is_cancelled parent_cancel then Error "subagent cancelled"
+    else
+    try
+      let flow = Eio.Net.connect ~sw (net st) (`Unix child.socket) in
+      Protocol.with_connection
+        (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t)
+        (fun conn ->
+          Protocol.send conn (Protocol.request ~id:1 ~method_name:"prompt" ~params ());
+          if Cancel.is_cancelled parent_cancel then
+            Client.send_cancel ~env:st.env ~socket:child.socket ~run_id;
+          let rec loop () =
+            match Protocol.recv conn with
+            | None -> Error "subagent daemon closed the connection"
+            | Some msg ->
+                if Jsonu.get_int "id" msg <> Some 1 then loop ()
+                else (
+                  match Jsonu.get_bool "ok" msg with
+                  | Some true ->
+                      let json =
+                        Option.value (Jsonu.get_obj "result" msg) ~default:(`Assoc [])
+                      in
+                      Ok (subagent_result_of_json json)
+                  | Some false ->
+                      Error
+                        (Option.value (Jsonu.get_string "error" msg)
+                           ~default:"subagent run failed")
+                  | None -> loop ())
+          in
+          loop ())
+    with Eio.Io _ | Unix.Unix_error _ | End_of_file -> Error "subagent daemon unreachable"
+  in
+  let outcome =
+    try
+      let stream_result = ref None in
+      (* The watcher lives on its own switch: a switch waits for forked fibers when the body
+         returns, so it is failed explicitly to cancel the watcher once the stream is done. *)
+      (try
+         Eio.Switch.run @@ fun watch_sw ->
+         Eio.Fiber.fork ~sw:watch_sw (fun () ->
+             Cancel.await parent_cancel;
+             if Cancel.is_cancelled parent_cancel then
+               Client.send_cancel ~env:st.env ~socket:child.socket ~run_id);
+         Eio.Switch.run @@ fun io_sw ->
+         stream_result := Some (stream_child ~sw:io_sw);
+         Eio.Switch.fail watch_sw Exit
+       with Exit -> ());
+      match !stream_result with
+      | Some result -> result
+      | None -> Error "subagent stream did not run"
+    with
+    | Eio.Cancel.Cancelled _ -> Error "subagent cancelled"
+    | exn -> Error (Printexc.to_string exn)
+  in
+  let result =
+    match outcome with
+    | Ok result -> result
+    | Error message ->
+        {
+          Subagent.outcome = (if Cancel.is_cancelled parent_cancel then "interrupted" else "error");
+          text = None;
+          error = Some message;
+          session_id = None;
+          turns = None;
+          elapsed_ms = None;
+        }
+  in
+  (try stop_subagent_daemon ~env:st.env child with _ -> ());
+  Subagent.finish handle result
+
+let spawn_subagent (st : state) ~cfg ~selection ~cwd ~session_id ~path ~prompt ~name
+    ~parent_cancel =
+  Eio.Mutex.use_rw ~protect:false st.spawn_mutex (fun () ->
+      let root = Paths.canonical st.daemon.root in
+      let target = Paths.canonical (Paths.resolve ~cwd path) in
+      if (not (Paths.is_subpath ~root target)) || target = root then
+        Error
+          (Printf.sprintf "subagent path must be a subdirectory of %s"
+             (Paths.display_path root))
+      else if not (try Sys.is_directory target with Sys_error _ -> false) then
+        Error (Printf.sprintf "subagent path is not a directory: %s" (Paths.display_path target))
+      else
+        let entries, _self, leader, members = group_context st in
+        match
+          List.find_opt
+            (fun (d : Registry.daemon) -> Paths.is_subpath ~root:target d.root)
+            entries
+        with
+        | Some daemon when daemon.root = target ->
+            Error (Printf.sprintf "a daemon already inhabits %s" (Paths.display_path daemon.root))
+        | Some daemon ->
+            Error
+              (Printf.sprintf "a daemon inhabits %s below %s"
+                 (Paths.display_path daemon.root) (Paths.display_path target))
+        | None ->
+            if Subagent.running_count st.subagents >= st.subagents.max_running then
+              Error
+                (Printf.sprintf
+                   "too many running subagents (max %d): wait on or stop one first"
+                   st.subagents.max_running)
+            else
+              let used_names = List.map (Registry.agent_name ~leader) members in
+              let allowed c =
+                (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || c = '-' || c = '_' || c = '.'
+              in
+              let choose_name =
+                match name with
+                | Some raw ->
+                    let raw = String.trim raw in
+                    if raw = "" then Error "'name' must not be empty"
+                    else if String.length raw > 64 then
+                      Error "subagent name must be at most 64 characters"
+                    else if not (String.for_all allowed raw) then
+                      Error "subagent name may contain only letters, digits, '-', '_' and '.'"
+                    else if List.mem raw used_names then
+                      Error (Printf.sprintf "an agent named %s already exists in this group" raw)
+                    else Ok raw
+                | None ->
+                    let relative = Registry.relative_root ~leader_root:leader.root target in
+                    let base =
+                      String.map (fun c -> if allowed c then c else '-') relative
+                    in
+                    let base =
+                      if base = "" then "subagent"
+                      else if String.length base > 48 then String.sub base 0 48
+                      else base
+                    in
+                    let rec unique n =
+                      let candidate = if n = 1 then base else Printf.sprintf "%s-%d" base n in
+                      if List.mem candidate used_names then unique (n + 1) else candidate
+                    in
+                    Ok (unique 1)
+              in
+              (match choose_name with
+              | Error message -> Error message
+              | Ok chosen_name -> (
+                  match
+                    Client.spawn_daemon ~env:st.env ~root:target
+                      ~env_overrides:[ ("AGENTD_AGENT_NAME", chosen_name) ] ()
+                  with
+                  | Error message -> Error message
+                  | Ok () -> (
+                      match wait_for_child_daemon st ~root:target ~attempts:80 with
+                      | Error message -> Error message
+                      | Ok child ->
+                          let run_id = Ids.uuid () in
+                          let handle =
+                            Subagent.create st.subagents ~name:chosen_name ~session_id
+                              ~root:target ~child ~run_id ~prompt
+                          in
+                          let display =
+                            Registry.relative_root ~leader_root:leader.root target
+                          in
+                          let description =
+                            Printf.sprintf "started subagent %s (%s) in %s" chosen_name handle.id
+                              display
+                          in
+                          ignore
+                            (Fiber.fork ~sw:st.sw (fun () ->
+                                 run_subagent_worker st ~cfg ~selection ~target ~prompt ~handle
+                                   ~parent_cancel));
+                          Ok (handle.id, description)))))
+
+let wait_subagent (st : state) ~cancel ~id ~timeout_ms ~kill =
+  match Subagent.lookup st.subagents id with
+  | None -> None
+  | Some handle ->
+      let clock = clock st in
+      let deadline = Eio.Time.now clock +. (float_of_int timeout_ms /. 1000.) in
+      if kill then begin
+        if timeout_ms > 0 then Subagent.wait_until ~clock ~cancel ~deadline handle;
+        (match Subagent.status handle with
+        | Subagent.Finished _ -> ()
+        | Subagent.Running ->
+            (try Client.send_cancel ~env:st.env ~socket:handle.child.socket ~run_id:handle.run_id
+             with _ -> ());
+            let grace_deadline = Eio.Time.now clock +. 1.0 in
+            Subagent.wait_until ~clock ~cancel ~deadline:grace_deadline handle;
+            (match Subagent.status handle with
+            | Subagent.Finished _ -> ()
+            | Subagent.Running ->
+                Subagent.finish handle
+                  {
+                    Subagent.outcome = "interrupted";
+                    text = None;
+                    error = None;
+                    session_id = None;
+                    turns = None;
+                    elapsed_ms = None;
+                  };
+                (try ignore (Client.kill_tree ~env:st.env ~daemon:handle.child) with _ -> ())));
+        Subagent.mark_announced handle;
+        Some (Subagent.format_report handle)
+      end
+      else begin
+        Subagent.wait_until ~clock ~cancel ~deadline handle;
+        (match Subagent.status handle with
+        | Subagent.Finished _ -> Subagent.mark_announced handle
+        | Subagent.Running -> ());
+        Some (Subagent.format_report handle)
+      end
+
+let make_cluster (st : state) ~cancel : Tools.cluster =
+  let _entries, self, leader, _members = group_context st in
+  let self_name = Registry.agent_name ~leader self in
+  {
+    Tools.self_id = st.daemon.id;
+    self_name;
+    spawn =
+      (fun ~cwd ~cfg ~selection ~session_id ~path ~prompt ~name ->
+        spawn_subagent st ~cfg ~selection ~cwd ~session_id ~path ~prompt ~name
+          ~parent_cancel:cancel);
+    wait =
+      (fun ~cancel:tool_cancel ~id ~timeout_ms ~kill ->
+        wait_subagent st ~cancel:tool_cancel ~id ~timeout_ms ~kill);
+    send =
+      (fun ~to_ ~text ->
+        match deliver_message st ~from_id:st.daemon.id ~to_ ~text with
+        | Error message -> Error message
+        | Ok result ->
+            let names =
+              Option.value (Jsonu.get_list "to" result) ~default:[]
+              |> List.filter_map Jsonu.string
+            in
+            Ok (Printf.sprintf "sent message to %s" (String.concat ", " names)));
+    receive =
+      (fun ~session_id ->
+        let messages =
+          match drain_agent_messages st ~agent_id:st.daemon.id with
+          | Ok messages -> List.map Group.format_message messages
+          | Error _ -> []
+        in
+        messages @ Subagent.drain_finished st.subagents ~session_id);
+    members = (fun () -> format_agents st);
+  }
+
 let forward_tool (st : state) ~path ~tool ~args =
   match Registry.owner_of path with
   | Some owner when owner.Registry.id <> st.daemon.id ->
@@ -270,6 +720,9 @@ let follow_run conn ~id (run : Runs.run) ~after =
    journal; attached clients render them. *)
 let start_run (st : state) (run : Runs.run) ~cwd ~params =
   let cfg = config_of_params st params in
+  let cluster =
+    if Config.bool cfg "no_subagents" then None else Some (make_cluster st ~cancel:run.cancel)
+  in
   let on_event event =
     (match event with
     | Agent.Started { session_id; provider; model; _ } ->
@@ -291,6 +744,7 @@ let start_run (st : state) (run : Runs.run) ~cwd ~params =
       on_event;
       cancel = run.cancel;
       remote = (fun ~path ~tool ~args -> forward_tool st ~path ~tool ~args);
+      cluster;
     }
   in
   let job () =
@@ -448,15 +902,50 @@ let handle_tool (st : state) conn ~id ~params =
           session_id = "remote-tool";
           tasks = st.tasks;
           cfg;
+          selection = Selection.empty;
           model = Config.string cfg "model";
           cancel = Cancel.create ();
           remote = (fun ~path:_ ~tool:_ ~args:_ -> None);
+          cluster = None;
         }
       in
       let output = Tools.run tool_ctx ~name:tool ~args in
       Protocol.send conn
         (Protocol.result ~id [ Jsonu.field "output" (`String output) ])
   | _ -> Protocol.send conn (Protocol.error ~id "missing tool or args parameter")
+
+let json_fields = function
+  | `Assoc fields -> List.map (fun (key, value) -> [ (key, value) ]) fields
+  | other -> [ [ ("result", other) ] ]
+
+let handle_agents (st : state) conn ~id =
+  Protocol.send conn (Protocol.result ~id (json_fields (agents_result st)))
+
+let handle_message (st : state) conn ~id ~params =
+  match
+    ( Jsonu.get_string "from" params,
+      Jsonu.get_string "to" params,
+      Jsonu.get_string "text" params )
+  with
+  | Some from_id, Some to_, Some text -> (
+      match deliver_message st ~from_id ~to_ ~text with
+      | Ok result -> Protocol.send conn (Protocol.result ~id (json_fields result))
+      | Error message -> Protocol.send conn (Protocol.error ~id message))
+  | _ -> Protocol.send conn (Protocol.error ~id "missing from, to, or text parameter")
+
+let handle_messages (st : state) conn ~id ~params =
+  match Jsonu.get_string "agent" params with
+  | None -> Protocol.send conn (Protocol.error ~id "missing agent parameter")
+  | Some agent_id -> (
+      match drain_agent_messages st ~agent_id with
+      | Error message -> Protocol.send conn (Protocol.error ~id message)
+      | Ok messages ->
+          Protocol.send conn
+            (Protocol.result ~id
+               [
+                 Jsonu.field "messages"
+                   (`List (List.map Group.to_json messages));
+               ]))
 
 let handle_status (st : state) conn ~id =
   let children =
@@ -539,6 +1028,9 @@ let dispatch (st : state) conn ~id ~method_name ~params =
   | "runs" -> handle_runs st conn ~id ~params
   | "tool" -> handle_tool st conn ~id ~params
   | "selection" -> handle_selection st conn ~id
+  | "agents" -> handle_agents st conn ~id
+  | "message" -> handle_message st conn ~id ~params
+  | "messages" -> handle_messages st conn ~id ~params
   | "child_started" | "child_stopped" ->
       Protocol.send conn (Protocol.result ~id [ Jsonu.field "ok" (`Bool true) ])
   | "stop" ->
@@ -621,6 +1113,8 @@ let run ?(install_signals = true)
     | Ok () ->
     let socket_path = Registry.socket_for_root root in
     let daemon_ref = ref None in
+    let cfg = cfg_with_overrides ?sandbox ~no_compact selection in
+    let agent_name = Config.string_opt cfg "agent_name" in
     let outcome =
       try
         Switch.run @@ fun sw ->
@@ -651,6 +1145,7 @@ let run ?(install_signals = true)
                       socket = socket_path;
                       pid = Unix.getpid ();
                       started = Unix.gettimeofday ();
+                      name = agent_name;
                     }
                   in
                   Registry.write_entry_locked daemon;
@@ -660,7 +1155,6 @@ let run ?(install_signals = true)
             | Error message -> (Error message : (unit, string) result)
             | Ok (listener, daemon) ->
                 daemon_ref := Some daemon;
-                let cfg = cfg_with_overrides ?sandbox ~no_compact selection in
                 let tasks =
                   Task.create_registry ~max_running:(max 1 (Config.int cfg "task.max_running"))
                 in
@@ -674,6 +1168,12 @@ let run ?(install_signals = true)
                     no_compact;
                     tasks;
                     runs = Runs.create_registry ~keep:16;
+                    group = Group.create ();
+                    subagents =
+                      Subagent.create_registry
+                        ~max_running:(max 1 (Config.int cfg "subagent.max_running"))
+                        ();
+                    spawn_mutex = Eio.Mutex.create ();
                     jobs = Hashtbl.create 8;
                     stop_flag = ref false;
                     stopping = ref false;
@@ -717,6 +1217,7 @@ let run ?(install_signals = true)
                 let busy () =
                   !(st.connections) > 0 || has_live_runs st
                   || Task.running_count st.tasks > 0
+                  || Subagent.running_count st.subagents > 0
                 in
                 let rec wait_for_exit () =
                   if !(st.stop_flag) then ()

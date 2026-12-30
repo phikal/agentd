@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+- Daemons can now spawn temporary subagents and agents in a containment tree can
+  communicate as a group. The new `subagent` tool starts a daemon rooted at an
+  existing subdirectory of the calling daemon's root, runs a delegated prompt
+  there with the parent's resolved provider, model, effort, credentials,
+  sandbox, and compaction settings, and returns its report or, with
+  `background: true`, an id for `wait`; the temporary daemon is stopped when
+  the delegated prompt finishes, and parent cancellation cancels the child.
+  Every nested daemon belongs to the agent group rooted at its topmost
+  ancestor: the new `message`, `messages`, and `agents` tools address agents by
+  name, id, `parent`, or `all`, with mailboxes held by the group leader and
+  incoming messages and finished subagent reports appended as `agent_note`
+  records at turn boundaries. Agents are named by the new `agent_name` setting
+  (`AGENTD_AGENT_NAME`) or by their root relative to the group leader, and
+  `no_subagents` (`AGENTD_NO_SUBAGENTS`), `subagent.max_running`
+  (`AGENTD_SUBAGENT_MAX_RUNNING`), and `subagent.wait_timeout`
+  (`AGENTD_SUBAGENT_WAIT_TIMEOUT`) configure the tools. The wire protocol is now
+  generation 11 with the `agents`, `message`, and `messages` methods, the
+  `wait` tool handles subagents as well as background tasks, and the scripted
+  mock provider expands `{{CWD}}` in its script path so tests can give a parent
+  and its child different scripts.
+
 - Automatic compaction no longer drops the prompt that triggered a run. Compaction ran after
   the new prompt was recorded and appended its seed behind it, so after compaction the model's
   context started at the seed and the current prompt was gone; the model answered an earlier

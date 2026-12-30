@@ -10,9 +10,9 @@
    label naming the kind of record, followed by a one-line summary. Tool calls use the tool
    name as the label ("[bash] ls", "[read] path"), so the annotation matches the tool_name
    recorded in the session file and in the --json stream; the other kinds use "[task]",
-   "[compacted]", "[interrupted]", and "[max_turns]". Multi-line detail — tool results and a
-   background task's output — follows on tab-indented rows, so it reads as output and never as
-   another annotation. *)
+   "[agent]", "[compacted]", "[interrupted]", and "[max_turns]". Multi-line detail — tool
+   results, a background task's output, and an agent note — follows on tab-indented rows, so it
+   reads as output and never as another annotation. *)
 
 let summarize_arguments tool_name args =
   match Jsonu.parse_opt args with
@@ -30,6 +30,15 @@ let summarize_arguments tool_name args =
           match Jsonu.get_string "id" json with
           | Some id -> Text.one_line id
           | None -> Text.one_line args)
+      | "subagent" -> (
+          match Jsonu.get_string "path" json with
+          | Some p -> Text.one_line p
+          | None -> Text.one_line args)
+      | "message" -> (
+          match Jsonu.get_string "to" json with
+          | Some to_ -> Text.one_line to_
+          | None -> Text.one_line args)
+      | "messages" | "agents" -> ""
       | _ -> Text.one_line args)
   | None -> Text.one_line args
 
@@ -60,6 +69,11 @@ let render_item json =
             match String.trim body with
             | "" -> Some ("[task] " ^ head)
             | _ -> Some ("[task] " ^ head ^ "\n" ^ gutter_lines body))
+        | Some "agent_note" -> (
+            let head, body = task_report text in
+            match String.trim body with
+            | "" -> Some ("[agent] " ^ head)
+            | _ -> Some ("[agent] " ^ head ^ "\n" ^ gutter_lines body))
         | Some "compact_seed" -> Some "[compacted]"
         | Some "continuation" -> None
         | Some _ -> None
@@ -71,7 +85,9 @@ let render_item json =
             Jsonu.get_string "arguments" json )
         with
         | Some name, Some args ->
-            Some (Printf.sprintf "[%s] %s" name (summarize_arguments name args))
+            let summary = summarize_arguments name args in
+            if summary = "" then Some (Printf.sprintf "[%s]" name)
+            else Some (Printf.sprintf "[%s] %s" name summary)
         | _ -> None)
     | Some "tool_result" -> (
         match Jsonu.get_string "output" json with

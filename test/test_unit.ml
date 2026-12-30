@@ -463,7 +463,7 @@ let test_registry () =
       let mk id root pid =
         let socket = Registry.socket_for_root root in
         write_file socket "";
-        { Registry.id; root; socket; pid; started = 0. }
+        { Registry.id; root; socket; pid; started = 0.; name = None }
       in
       let daemon_a = mk "a" root_a (Unix.getpid ()) in
       let daemon_b = mk "b" root_b (Unix.getpid ()) in
@@ -1261,6 +1261,266 @@ let test_repl () =
 
 (* Every rendered record is one bracketed lowercase label naming its kind, a one-line summary,
    and tab-indented detail, so output rows can never be read as annotations. *)
+let test_registry_groups () =
+  with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
+      let root = Filename.concat dir "proj" in
+      let sub = Filename.concat root "sub" in
+      let deep = Filename.concat sub "deep" in
+      List.iter (fun d -> Unix.mkdir d 0o755) [ root; sub; deep ];
+      let mk id root name =
+        let socket = Registry.socket_for_root root in
+        write_file socket "";
+        { Registry.id; root; socket; pid = Unix.getpid (); started = 0.; name }
+      in
+      let top = mk "top" root None in
+      let middle = mk "middle" sub (Some "helper") in
+      let bottom = mk "bottom" deep None in
+      List.iter (fun d -> ignore (Registry.register d)) [ top; middle; bottom ];
+      let entries = Registry.list () in
+      let leader, members = Registry.group_members_for entries bottom in
+      check string "the topmost daemon leads the group" "top" leader.Registry.id;
+      check int "the group includes every nested daemon" 3 (List.length members);
+      check (option string) "the nearest parent is the containing daemon"
+        (Some "middle")
+        (Option.map (fun (d : Registry.daemon) -> d.id) (Registry.parent_of_entries entries deep));
+      check string "explicit names win" "helper"
+        (Registry.agent_name ~leader middle);
+      check string "unnamed agents use their path relative to the leader" "sub/deep"
+        (Registry.agent_name ~leader bottom);
+      check string "the leader uses its directory name" "proj"
+        (Registry.agent_name ~leader top);
+      let other_root = Filename.concat dir "other" in
+      Unix.mkdir other_root 0o755;
+      let other = mk "other" other_root None in
+      ignore (Registry.register other);
+      let entries = Registry.list () in
+      let other_leader, other_members = Registry.group_members_for entries other in
+      check string "a separate tree has its own leader" "other" other_leader.Registry.id;
+      check int "a separate tree has its own group" 1 (List.length other_members);
+      Registry.unregister bottom;
+      Registry.unregister middle;
+      Registry.unregister top;
+      Registry.unregister other)
+
+let test_group () =
+  Eio_main.run @@ fun _ ->
+  let group = Group.create () in
+  let members : Group.member list =
+    [
+      { Group.id = "root-id"; name = "root"; root = "/proj"; parent_id = None };
+      { Group.id = "child-id"; name = "child"; root = "/proj/sub"; parent_id = Some "root-id" };
+      { Group.id = "other-id"; name = "other"; root = "/proj/other"; parent_id = Some "root-id" };
+      { Group.id = "child2-id"; name = "child2"; root = "/proj/sub2"; parent_id = Some "root-id" };
+    ]
+  in
+  let recipient_names ~sender_id to_ =
+    match Group.resolve_target ~members ~sender_id ~to_ with
+    | Ok recipients -> Some (List.map (fun (m : Group.member) -> m.Group.name) recipients)
+    | Error _ -> None
+  in
+  check (option (list string)) "an exact name resolves" (Some [ "child" ])
+    (recipient_names ~sender_id:"root-id" "child");
+  check (option (list string)) "an id prefix resolves" (Some [ "other" ])
+    (recipient_names ~sender_id:"root-id" "other");
+  check (option (list string)) "parent resolves to the parent daemon" (Some [ "root" ])
+    (recipient_names ~sender_id:"child-id" "parent");
+  check (option (list string)) "the leader has no parent" None
+    (recipient_names ~sender_id:"root-id" "parent");
+  check (option (list string)) "broadcast reaches every other agent"
+    (Some [ "root"; "other"; "child2" ])
+    (recipient_names ~sender_id:"child-id" "all");
+  check (option (list string)) "an unknown recipient is an error" None
+    (recipient_names ~sender_id:"root-id" "missing");
+  check (option (list string)) "an unknown sender is an error" None
+    (recipient_names ~sender_id:"missing" "child");
+  ignore
+    (Group.deliver group ~from_id:"root-id" ~from_name:"root" ~to_id:"child-id"
+       ~text:"hello");
+  ignore
+    (Group.deliver group ~from_id:"other-id" ~from_name:"other" ~to_id:"child-id"
+       ~text:"second");
+  let messages = Group.drain group ~agent_id:"child-id" in
+  check int "drain returns all pending messages" 2 (List.length messages);
+  check (list string) "messages keep their order"
+    [ "from root: hello"; "from other: second" ]
+    (List.map Group.format_message messages);
+  check int "drain clears the mailbox" 0 (List.length (Group.drain group ~agent_id:"child-id"));
+  let json = Group.to_json (List.hd messages) in
+  (match Group.of_json json with
+  | Some decoded ->
+      check string "message json roundtrip" (Group.format_message (List.hd messages))
+        (Group.format_message decoded)
+  | None -> fail "group message did not decode")
+
+let test_subagents () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let registry = Subagent.create_registry ~max_running:2 ~keep:1 () in
+  let child =
+    {
+      Registry.id = "child-daemon";
+      root = "/tmp/proj/sub";
+      socket = "/tmp/sub.sock";
+      pid = Unix.getpid ();
+      started = 0.;
+      name = Some "sub";
+    }
+  in
+  let handle =
+    Subagent.create registry ~name:"sub" ~session_id:"session" ~root:"/tmp/proj/sub"
+      ~child ~run_id:"run-1" ~prompt:"work"
+  in
+  check string "first subagent id" "a1" handle.Subagent.id;
+  check int "one running subagent" 1 (Subagent.running_count registry);
+  check bool "lookup by id" true (Subagent.lookup registry "a1" <> None);
+  check bool "lookup by name" true (Subagent.lookup registry "sub" <> None);
+  check bool "unknown lookup" true (Subagent.lookup registry "nope" = None);
+  check string "running report" "a1 (sub): running" (Subagent.format_report handle);
+  check int "a running subagent is not drained" 0
+    (List.length (Subagent.drain_finished registry ~session_id:"session"));
+  Subagent.finish handle
+    {
+      Subagent.outcome = "complete";
+      text = Some "child answer";
+      error = None;
+      session_id = Some "child-session";
+      turns = Some 2;
+      elapsed_ms = Some 10;
+    };
+  Subagent.finish handle
+    {
+      Subagent.outcome = "error";
+      text = None;
+      error = Some "late error";
+      session_id = None;
+      turns = None;
+      elapsed_ms = None;
+    };
+  check string "first result wins" "a1 (sub): complete\nchild answer"
+    (Subagent.format_report handle);
+  check int "a finished subagent is drained once" 1
+    (List.length (Subagent.drain_finished registry ~session_id:"session"));
+  check int "its report is announced only once" 0
+    (List.length (Subagent.drain_finished registry ~session_id:"session"));
+  check int "another session does not consume it" 0
+    (List.length (Subagent.drain_finished registry ~session_id:"other"));
+  check int "no running subagents after completion" 0 (Subagent.running_count registry);
+  Subagent.wait_until ~clock ~cancel:(Cancel.create ())
+    ~deadline:(Eio.Time.now clock) handle;
+  (* Pruning drops finished handles beyond keep while keeping live ones. *)
+  let second =
+    Subagent.create registry ~name:"second" ~session_id:"session" ~root:"/tmp/proj/second"
+      ~child ~run_id:"run-2" ~prompt:"more"
+  in
+  Subagent.finish second
+    {
+      Subagent.outcome = "complete";
+      text = Some "second answer";
+      error = None;
+      session_id = None;
+      turns = Some 1;
+      elapsed_ms = Some 1;
+    };
+  let third =
+    Subagent.create registry ~name:"third" ~session_id:"session" ~root:"/tmp/proj/third"
+      ~child ~run_id:"run-3" ~prompt:"third"
+  in
+  check bool "oldest finished handle is pruned" true (Subagent.lookup registry "a1" = None);
+  check bool "newest finished handle is kept" true (Subagent.lookup registry "a2" <> None);
+  check bool "a live handle survives pruning" true (Subagent.lookup registry "a3" <> None);
+  ignore third;
+  (* wait_until stops when the deadline passes even while running. *)
+  let start = Eio.Time.now clock in
+  Subagent.wait_until ~clock ~cancel:(Cancel.create ()) ~deadline:(start +. 0.05) third;
+  check bool "wait returns on timeout" true (Eio.Time.now clock >= start)
+
+let test_subagent_tools () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let cfg = Config.load () in
+  let spawned = ref None in
+  let sent = ref None in
+  let pending = ref [ "from helper: hi" ] in
+  let cluster : Tools.cluster =
+    {
+      self_id = "self";
+      self_name = "root";
+      spawn =
+        (fun ~cwd ~cfg:_ ~selection:_ ~session_id:_ ~path ~prompt ~name ->
+          spawned := Some (cwd, path, prompt, name);
+          Ok ("a1", "started subagent sub (a1) in sub"));
+      wait =
+        (fun ~cancel:_ ~id ~timeout_ms:_ ~kill:_ ->
+          if id = "a1" then Some "a1 (sub): complete\nchild answer" else None);
+      send =
+        (fun ~to_ ~text ->
+          sent := Some (to_, text);
+          Ok ("sent message to " ^ to_));
+      receive =
+        (fun ~session_id:_ ->
+          let messages = !pending in
+          pending := [];
+          messages);
+      members = (fun () -> "* root (self)");
+    }
+  in
+  let ctx : Tools.ctx =
+    {
+      env;
+      sw;
+      cwd = "/tmp/proj";
+      root = "/tmp/proj";
+      session_id = "session";
+      tasks = Task.create_registry ~max_running:1;
+      cfg;
+      selection = Selection.empty;
+      model = "mock";
+      cancel = Cancel.create ();
+      remote = (fun ~path:_ ~tool:_ ~args:_ -> None);
+      cluster = Some cluster;
+    }
+  in
+  let subagent = Tools.run ctx ~name:"subagent"
+      ~args:{|{"path":"sub","prompt":"do it"}|} in
+  check string "foreground spawn returns the child report" "a1 (sub): complete\nchild answer"
+    subagent;
+  (match !spawned with
+  | Some ("/tmp/proj", "sub", "do it", None) -> ()
+  | _ -> fail "subagent spawn did not receive its arguments");
+  let background = Tools.run ctx ~name:"subagent"
+      ~args:{|{"path":"sub","prompt":"do it","background":true,"name":"helper"}|} in
+  check bool "background spawn returns the id hint" true
+    (contains_substring ~sub:"use wait with id \"a1\"" background);
+  check bool "named spawn passes the name" true
+    (match !spawned with Some (_, _, _, Some "helper") -> true | _ -> false);
+  check string "message tool sends" "sent message to helper"
+    (Tools.run ctx ~name:"message" ~args:{|{"to":"helper","text":"hello"}|});
+  check (option (pair string string)) "message arguments" (Some ("helper", "hello")) !sent;
+  check string "messages tool drains" "from helper: hi"
+    (Tools.run ctx ~name:"messages" ~args:"{}");
+  check string "messages tool reports empty" "no messages"
+    (Tools.run ctx ~name:"messages" ~args:{|{"timeout_seconds":0}|});
+  check string "agents tool lists members" "* root (self)"
+    (Tools.run ctx ~name:"agents" ~args:"{}");
+  check string "wait tool resolves subagents" "a1 (sub): complete\nchild answer"
+    (Tools.run ctx ~name:"wait" ~args:{|{"id":"a1","timeout_seconds":0}|});
+  check string "wait tool reports unknown ids" "no such task: nope"
+    (Tools.run ctx ~name:"wait" ~args:{|{"id":"nope","timeout_seconds":0}|});
+  check bool "messaging without a cluster is reported" true
+    (contains_substring ~sub:"subagents are not available"
+       (Tools.run { ctx with cluster = None } ~name:"message"
+          ~args:{|{"to":"x","text":"y"}|}));
+  check bool "subagent tool refuses an empty prompt" true
+    (contains_substring ~sub:"must not be empty"
+       (Tools.run ctx ~name:"subagent" ~args:{|{"path":"sub","prompt":"  "}|}));
+  let disabled = { Config.env = [ ("AGENTD_NO_SUBAGENTS", "1") ] } in
+  let names = List.map (fun (tool : Tools.t) -> tool.name) (Tools.definitions disabled) in
+  check bool "no_subagents hides every agent tool" false
+    (List.exists
+       (fun name -> List.mem name [ "subagent"; "message"; "messages"; "agents" ])
+       names);
+  check bool "no_subagents keeps wait for tasks" true (List.mem "wait" names)
+
 let test_render () =
   let item json = Render.render_item (Option.get (Jsonu.parse_opt json)) in
   check (option string) "bash call" (Some "[bash] ls -la")
@@ -1275,6 +1535,14 @@ let test_render () =
     (item {|{"kind":"user","origin":"task_note","text":"t1: exited 0\nbuild ok"}|});
   check (option string) "task report without output" (Some "[task] t1: exited 3")
     (item {|{"kind":"user","origin":"task_note","text":"t1: exited 3"}|});
+  check (option string) "agent note" (Some "[agent] from helper: done")
+    (item {|{"kind":"user","origin":"agent_note","text":"from helper: done"}|});
+  check (option string) "subagent call" (Some "[subagent] sub")
+    (item {|{"kind":"tool_call","tool_name":"subagent","arguments":"{\"path\":\"sub\",\"prompt\":\"x\"}"}|});
+  check (option string) "message call" (Some "[message] parent")
+    (item {|{"kind":"tool_call","tool_name":"message","arguments":"{\"to\":\"parent\",\"text\":\"x\"}"}|});
+  check (option string) "agents call has no arguments" (Some "[agents]")
+    (item {|{"kind":"tool_call","tool_name":"agents","arguments":"{}"}|});
   check (option string) "compaction seed" (Some "[compacted]")
     (item
        {|{"kind":"user","origin":"compact_seed","text":"Summary of earlier conversation:\n\nstuff"}|});
@@ -1306,9 +1574,11 @@ let test_tools () =
           session_id = "test";
           tasks;
           cfg;
+          selection = Selection.empty;
           model = "mock";
           cancel = Cancel.create ();
           remote = (fun ~path:_ ~tool:_ ~args:_ -> None);
+          cluster = None;
         }
       in
       let output = Tools.run ctx ~name:"write" ~args:{|{"path":"a.txt","content":"one\ntwo\n"}|} in
@@ -2024,6 +2294,7 @@ let test_discovery_cancellation () =
               match event with Done result -> done_events := result :: !done_events | _ -> ());
           cancel;
           remote = (fun ~path:_ ~tool:_ ~args:_ -> None);
+          cluster = None;
         }
       in
       let result, resolve_result = Eio.Promise.create () in
@@ -2072,6 +2343,10 @@ let tests =
     test_case "config and selection" `Quick test_config;
     test_case "selection resolution" `Quick test_selection;
     test_case "daemon registry" `Quick test_registry;
+    test_case "daemon groups" `Quick test_registry_groups;
+    test_case "group messages" `Quick test_group;
+    test_case "subagent registry" `Quick test_subagents;
+    test_case "subagent tools" `Quick test_subagent_tools;
     test_case "sandbox" `Quick test_sandbox;
     test_case "session persistence" `Quick test_session;
     test_case "turn state machine" `Quick test_turn;

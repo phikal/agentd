@@ -47,6 +47,10 @@ a daemon left over from an older build instead of failing on methods it has
 never heard of.
 A daemon notifies the nearest ancestor daemon when a nested daemon starts or
 stops.
+Daemons rooted below the same topmost daemon form one agent group: every member
+can exchange messages with every other member, and an agent can spawn a
+temporary subagent daemon rooted at a subdirectory to take care of the work
+there.
 .Pp
 Prompt runs execute one at a time per working directory in submission order.
 A run that arrives while another run is active for the same directory waits in a
@@ -209,6 +213,20 @@ Disable background tasks and
 .Cm wait ;
 default
 .Cm 0 .
+.It Ev AGENTD_NO_SUBAGENTS
+Disable the subagent, message, messages, and agents tools;
+default
+.Cm 0 .
+.It Ev AGENTD_AGENT_NAME
+Name this daemon's agent in its group; default is its directory root relative
+to the group leader (the leader's directory name, or the relative path of a
+nested daemon).
+.It Ev AGENTD_SUBAGENT_MAX_RUNNING
+Maximum running temporary subagents per daemon; default
+.Cm 8 .
+.It Ev AGENTD_SUBAGENT_WAIT_TIMEOUT
+Default wait for a foreground subagent; default
+.Cm 10m .
 .It Ev AGENTD_TOOL_OUTPUT_CAP
 Maximum tool output bytes returned to the model; default
 .Cm 50k .
@@ -625,6 +643,85 @@ change applies to the next run.
 Provider keys supplied by the current client are refreshed per request as
 described in
 .Sx ENVIRONMENT .
+.Sh SUBSAGENTS AND GROUPS
+The daemons rooted below one topmost daemon form an agent group.
+Each agent has a daemon id and a name, set by
+.Ev AGENTD_AGENT_NAME
+or derived from its directory root relative to the group leader.
+The group leader holds the group's mailboxes; a daemon that is not the leader
+forwards message and mailbox requests to it.
+.Pp
+An agent can spawn a temporary subagent with the
+.Cm subagent
+tool, which takes an existing subdirectory of the daemon's root,
+.Cm path ,
+a delegated
+.Cm prompt ,
+an optional
+.Cm name ,
+and an optional
+.Cm background
+flag.
+The target subdirectory must not already have a daemon rooted at it, and the
+daemon's
+.Ev AGENTD_SUBAGENT_MAX_RUNNING
+limit is enforced.
+Spawning starts a daemon rooted at that subdirectory and runs the prompt there
+with the parent run's resolved provider, model, effort, credentials, sandbox,
+and compaction settings.
+A foreground spawn waits for the child's prompt to finish and returns its final
+report.
+With
+.Cm background=true
+the call returns immediately with the child's id, and
+.Cm wait
+collects its result later.
+The child daemon joins the same agent group as the parent and is stopped once
+its delegated prompt finishes.
+An interrupted or cancelled parent cancels the child's run, and
+.Cm wait
+with
+.Cm kill
+cancels the child and stops its daemon.
+.Pp
+Agents in a group communicate with the
+.Cm message ,
+.Cm messages ,
+and
+.Cm agents
+tools:
+.Bl -tag -width Ds
+.It Cm message
+Send
+.Cm text
+to an agent name or id (a unique id prefix is accepted),
+.Cm parent
+for the containing daemon that spawned or houses this one,
+.Cm all
+or
+.Cm *
+to broadcast to every other agent in the group.
+.It Cm messages
+Read and clear this agent's pending messages and finished-subagent reports.
+An optional
+.Cm timeout_seconds
+waits that long for a message instead of returning immediately.
+.It Cm agents
+List the group's leader and members with name, id, directory root, parent, and
+which entry is this agent.
+.El
+.Pp
+Messages and completion reports for background subagents are also appended as
+synthetic user records with origin
+.Cm agent_note
+at the receiving agent's next turn boundary, so an agent that is not polling
+with
+.Cm messages
+still sees them.
+A message can be sent to an idle agent; it is delivered when that agent next
+runs a turn.
+Temporary children are pruned from their parent's handle list like recent runs,
+and a parent daemon stays alive while one of its subagents is running.
 .Sh SESSIONS
 Conversations are recorded as append-only JSONL files under
 .Pa $XDG_STATE_HOME Ns /agentd/sessions/<encoded-cwd>/ ,

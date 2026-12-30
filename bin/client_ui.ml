@@ -906,7 +906,11 @@ let status_command ~(opts : opts) rest =
                         | None -> ());
                         (match Jsonu.get_int "pid" d with
                         | Some pid -> print_plain_line (Printf.sprintf "pid: %d" pid)
-                        | None -> ())
+                        | None -> ());
+                        (match Jsonu.get_string "name" d with
+                        | Some name when name <> "" ->
+                            print_plain_line (Printf.sprintf "name: %s" name)
+                        | _ -> ())
                     | None -> ());
                     (match Jsonu.get_string "version" result with
                     | Some v -> print_plain_line (Printf.sprintf "version: %s" v)

@@ -2,7 +2,9 @@
 
 (* Daemon registry: which directory each agentd inhabits, where its socket lives, and how
    requests resolve to the closest inhabiting daemon. Residence is determined by the longest
-   matching directory root; roots may nest, and duplicate roots are refused. *)
+   matching directory root; roots may nest, and duplicate roots are refused. Nested daemons form
+   a group rooted at the topmost ancestor; each daemon carries an optional agent name used to
+   address it in group messages. *)
 
 type daemon = {
   id : string;
@@ -10,6 +12,7 @@ type daemon = {
   socket : string;
   pid : int;
   started : float;
+  name : string option;
 }
 
 let runtime_dir () = Paths.runtime_dir ()
@@ -24,13 +27,14 @@ let entry_file_for_root root =
 
 let to_json (d : daemon) : Jsonu.t =
   Jsonu.obj
-    [
-      Jsonu.field "id" (`String d.id);
-      Jsonu.field "root" (`String d.root);
-      Jsonu.field "socket" (`String d.socket);
-      Jsonu.field "pid" (`Int d.pid);
-      Jsonu.field "started" (`Float d.started);
-    ]
+    ([
+       Jsonu.field "id" (`String d.id);
+       Jsonu.field "root" (`String d.root);
+       Jsonu.field "socket" (`String d.socket);
+       Jsonu.field "pid" (`Int d.pid);
+       Jsonu.field "started" (`Float d.started);
+     ]
+    @ [ Jsonu.f_string "name" d.name ])
 
 let of_json json =
   match
@@ -47,6 +51,7 @@ let of_json json =
           socket;
           pid;
           started = Option.value (Jsonu.get_float "started" json) ~default:0.;
+          name = Jsonu.get_string "name" json;
         }
   | _ -> None
 
@@ -164,14 +169,52 @@ let owner_of path =
   in
   best
 
-let parent_of root =
+(* The nearest ancestor daemon among [entries] for [root]. *)
+let parent_of_entries entries root =
   let root = Paths.normalize root in
   let parent_path = Filename.dirname root in
   if parent_path = root then None
   else
-    match owner_of parent_path with
-    | Some d when d.root <> root -> Some d
-    | _ -> None
+    List.fold_left
+      (fun best (d : daemon) ->
+        if d.root <> root && Paths.is_subpath ~root:d.root parent_path then
+          match best with
+          | None -> Some d
+          | Some b when String.length d.root > String.length b.root -> Some d
+          | _ -> best
+        else best)
+      None entries
+
+let parent_of root = parent_of_entries (list ()) root
+
+(* The topmost daemon of the containment tree containing [d]. *)
+let rec leader_of_entries entries (d : daemon) =
+  match parent_of_entries entries d.root with
+  | Some parent when parent.id <> d.id -> leader_of_entries entries parent
+  | _ -> d
+
+let group_members_for entries (self : daemon) =
+  let leader = leader_of_entries entries self in
+  ( leader,
+    List.filter (fun (d : daemon) -> (leader_of_entries entries d).id = leader.id) entries )
+
+(* The name an agent is addressed by in its group: its configured name when it has one, else its
+   directory root relative to the group leader. *)
+let relative_root ~leader_root root =
+  let leader_root = Paths.normalize leader_root in
+  let root = Paths.normalize root in
+  if root = leader_root then
+    if leader_root = "/" then "/" else Filename.basename leader_root
+  else
+    let prefix = if leader_root = "/" then "/" else leader_root ^ "/" in
+    if String.starts_with ~prefix root then
+      String.sub root (String.length prefix) (String.length root - String.length prefix)
+    else Filename.basename root
+
+let agent_name ~leader (d : daemon) =
+  match d.name with
+  | Some name when String.trim name <> "" -> String.trim name
+  | _ -> relative_root ~leader_root:leader.root d.root
 
 let children_of root =
   let root = Paths.normalize root in

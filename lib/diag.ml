@@ -29,6 +29,7 @@ let origin_label origin =
   | Some Interrupted -> " (interrupted)"
   | Some Skipped -> " (skipped)"
   | Some Task_note -> " (task update)"
+  | Some Agent_note -> " (agent message)"
   | Some Compaction -> " (compaction)"
 
 let render_item = function

@@ -32,8 +32,12 @@ let make_integration ?(script_text = "text hello\nusage in=3 out=2\nend-turn\n")
   { root; proj; home; config; state; runtime; script; agentctl; agentd }
 
 let env_of t extra =
+  let base =
+    if List.mem_assoc "AGENTD_MOCK_SCRIPT" extra then []
+    else [ ("AGENTD_MOCK_SCRIPT", t.script) ]
+  in
   integration_env ~home:t.home ~config:t.config ~state:t.state ~runtime:t.runtime
-    (("AGENTD_MOCK_SCRIPT", t.script) :: extra)
+    (base @ extra)
 
 let agentctl ?stdin_path ?closed_stdout t args extra =
   run_proc ?stdin_path ?closed_stdout ~prog:t.agentctl ~args ~env:(env_of t extra) ~cwd:t.proj ()
@@ -1138,6 +1142,211 @@ let test_e2e_cross_daemon () =
       check bool "parent reports child" true
         (String.contains status.stdout '1' && String.starts_with ~prefix:"root: " status.stdout))
 
+(* A daemon spawns a temporary subagent rooted at a subdirectory. The child daemon gets the
+   delegated prompt, runs with the same provider selection, and is stopped once the delegated
+   prompt finishes; a synchronous spawn returns the child's final report. *)
+let test_e2e_subagent () =
+  let parent_script =
+    "tool subagent {\"path\": \"sub\", \"prompt\": \"child task\"}\n\
+     end-turn\n\
+     text parent done\n\
+     end-turn\n\
+     tool subagent {\"path\": \"../outside\", \"prompt\": \"nope\"}\n\
+     end-turn\n\
+     text refused\n\
+     end-turn\n"
+  in
+  let child_script =
+    "tool write {\"path\": \"child.txt\", \"content\": \"child ok\\n\"}\n\
+     end-turn\n\
+     text child finished\n\
+     end-turn\n"
+  in
+  with_integration ~script_text:parent_script "subagent" (fun t ->
+      let sub = Filename.concat t.proj "sub" in
+      Unix.mkdir sub 0o755;
+      write_file (Filename.concat t.proj "mock.txt") parent_script;
+      write_file (Filename.concat sub "mock.txt") child_script;
+      let env = [ ("AGENTD_MOCK_SCRIPT", "{{CWD}}/mock.txt") ] in
+      let result =
+        agentd_do t
+          [ "--provider"; "mock"; "--model"; "mock"; "--json"; "delegate" ]
+          env
+      in
+      check int "subagent run exits 0" 0 (exit_code result);
+      let records = json_lines result.stdout in
+      let outputs =
+        List.filter_map
+          (fun j ->
+            if Jsonu.get_string "kind" j = Some "tool_result" then
+              Jsonu.get_string "output" j
+            else None)
+          records
+      in
+      check bool "the parent receives the child's report" true
+        (List.exists
+           (fun output ->
+             contains_substring ~sub:"a1 (sub): complete" output
+             && contains_substring ~sub:"child finished" output)
+           outputs);
+      check string "the child wrote inside its subdirectory" "child ok\n"
+        (Option.value (Paths.read_file_opt (Filename.concat sub "child.txt")) ~default:"");
+      let final =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "result") records
+      in
+      check (option string) "the parent finishes afterwards" (Some "parent done")
+        (Jsonu.get_string "text" final);
+      with_env_var "XDG_STATE_HOME" t.state (fun () ->
+          match Session.newest ~cwd:sub with
+          | Some loaded ->
+              check (option string) "the child session records its prompt" (Some "child task")
+                (Session.first_prompt loaded.Session.items)
+          | None -> fail "the child session was not recorded");
+      with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+          check bool "the temporary child daemon is stopped" true
+            (Registry.find_by_root (Paths.canonical sub) = None));
+      (* A path outside the daemon root is refused instead of spawning elsewhere. *)
+      let second =
+        agentd_do t [ "--provider"; "mock"; "--model"; "mock"; "--resume=latest"; "--json"; "again" ]
+          env
+      in
+      check int "second parent prompt exits 0" 0 (exit_code second);
+      let second_outputs =
+        json_lines second.stdout
+        |> List.filter_map (fun j ->
+               if Jsonu.get_string "kind" j = Some "tool_result" then
+                 Jsonu.get_string "output" j
+               else None)
+      in
+      check bool "a subagent path outside the root is refused" true
+        (List.exists
+           (fun output -> contains_substring ~sub:"must be a subdirectory" output)
+           second_outputs))
+
+(* Two background subagents and their parent form one group: the parent broadcasts to both,
+   the subagents exchange messages with a sibling and with the parent, and completions and
+   messages reach their recipients as tool results and agent notes. *)
+let test_e2e_subagent_group () =
+  let parent_script =
+    "tool subagent {\"path\": \"a\", \"prompt\": \"task a\", \"background\": true}\n\
+     end-turn\n\
+     tool subagent {\"path\": \"b\", \"prompt\": \"task b\", \"background\": true}\n\
+     end-turn\n\
+     tool message {\"to\": \"all\", \"text\": \"go team\"}\n\
+     end-turn\n\
+     tool wait {\"id\": \"a\", \"timeout_seconds\": 10}\n\
+     end-turn\n\
+     tool wait {\"id\": \"b\", \"timeout_seconds\": 10}\n\
+     end-turn\n\
+     text all done\n\
+     end-turn\n"
+  in
+  let a_script =
+    "tool messages {\"timeout_seconds\": 5}\n\
+     end-turn\n\
+     tool agents {}\n\
+     end-turn\n\
+     tool message {\"to\": \"b\", \"text\": \"from a\"}\n\
+     end-turn\n\
+     tool write {\"path\": \"a.txt\", \"content\": \"a ok\\n\"}\n\
+     end-turn\n\
+     text a done\n\
+     end-turn\n"
+  in
+  let b_script =
+    "tool messages {\"timeout_seconds\": 5}\n\
+     end-turn\n\
+     tool messages {\"timeout_seconds\": 1}\n\
+     end-turn\n\
+     tool message {\"to\": \"parent\", \"text\": \"from b\"}\n\
+     end-turn\n\
+     tool write {\"path\": \"b.txt\", \"content\": \"b ok\\n\"}\n\
+     end-turn\n\
+     text b done\n\
+     end-turn\n"
+  in
+  with_integration ~script_text:parent_script "subagent-group" (fun t ->
+      let dir_a = Filename.concat t.proj "a" in
+      let dir_b = Filename.concat t.proj "b" in
+      Unix.mkdir dir_a 0o755;
+      Unix.mkdir dir_b 0o755;
+      write_file (Filename.concat t.proj "mock.txt") parent_script;
+      write_file (Filename.concat dir_a "mock.txt") a_script;
+      write_file (Filename.concat dir_b "mock.txt") b_script;
+      let result =
+        agentd_do t
+          [ "--provider"; "mock"; "--model"; "mock"; "--json"; "delegate" ]
+          [ ("AGENTD_MOCK_SCRIPT", "{{CWD}}/mock.txt") ]
+      in
+      check int "group run exits 0" 0 (exit_code result);
+      let records = json_lines result.stdout in
+      let final =
+        List.find (fun j -> Jsonu.get_string "type" j = Some "result") records
+      in
+      check (option string) "the parent finishes after both waits" (Some "all done")
+        (Jsonu.get_string "text" final);
+      let tool_outputs =
+        List.filter_map
+          (fun j ->
+            if Jsonu.get_string "kind" j = Some "tool_result" then
+              Jsonu.get_string "output" j
+            else None)
+          records
+      in
+      check bool "broadcast names both recipients" true
+        (List.exists
+           (fun output ->
+             contains_substring ~sub:"sent message to" output
+             && contains_substring ~sub:"a" output
+             && contains_substring ~sub:"b" output)
+           tool_outputs);
+      check bool "both background subagents complete" true
+        (List.exists (fun output -> contains_substring ~sub:"a done" output) tool_outputs
+        && List.exists (fun output -> contains_substring ~sub:"b done" output) tool_outputs);
+      check bool "the parent receives a message as an agent note" true
+        (List.exists
+           (fun j ->
+             Jsonu.get_string "origin" j = Some "agent_note"
+             && contains_substring
+                  ~sub:"from b: from b"
+                  (Option.value (Jsonu.get_string "text" j) ~default:""))
+           records);
+      check string "agent a wrote in its directory" "a ok\n"
+        (Option.value (Paths.read_file_opt (Filename.concat dir_a "a.txt")) ~default:"");
+      check string "agent b wrote in its directory" "b ok\n"
+        (Option.value (Paths.read_file_opt (Filename.concat dir_b "b.txt")) ~default:"");
+      with_env_var "XDG_STATE_HOME" t.state (fun () ->
+          (match Session.newest ~cwd:dir_a with
+          | Some loaded ->
+              let text =
+                List.map Types.item_to_json loaded.Session.items
+                |> List.map (fun j ->
+                       Option.value (Jsonu.get_string "output" j) ~default:
+                         (Option.value (Jsonu.get_string "text" j) ~default:""))
+                |> String.concat "\n"
+              in
+              check bool "a child receives the broadcast" true
+                (contains_substring ~sub:"go team" text);
+              check bool "the agents tool lists the group" true
+                (contains_substring ~sub:"(self)" text
+                && contains_substring ~sub:"parent=" text)
+          | None -> fail "agent a has no session");
+          (match Session.newest ~cwd:dir_b with
+          | Some loaded ->
+              let text =
+                List.map Types.item_to_json loaded.Session.items
+                |> List.map (fun j ->
+                       Option.value (Jsonu.get_string "output" j) ~default:"")
+                |> String.concat "\n"
+              in
+              check bool "b receives a sibling message" true
+                (contains_substring ~sub:"from a: from a" text)
+          | None -> fail "agent b has no session"));
+      with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+          check bool "both temporary child daemons are stopped" true
+            (Registry.find_by_root (Paths.canonical dir_a) = None
+            && Registry.find_by_root (Paths.canonical dir_b) = None)))
+
 let test_e2e_interrupt () =
   with_integration ~script_text:"text partial\ndelay 8000\ntext never\nend-turn\n" "interrupt"
     (fun t ->
@@ -1233,6 +1442,7 @@ let spawn_fake_daemon ?protocol ~root () =
               socket = socket_path;
               pid = Unix.getpid ();
               started = Unix.gettimeofday ();
+              name = None;
             }));
     let read_line fd =
       let buf = Buffer.create 256 in
@@ -2670,6 +2880,8 @@ let tests =
     test_case "parent daemon" `Quick test_e2e_parent_daemon;
     test_case "daemon selection flags" `Quick test_e2e_daemon_selection_flags;
     test_case "cross daemon" `Quick test_e2e_cross_daemon;
+    test_case "subagent" `Quick test_e2e_subagent;
+    test_case "subagent group" `Quick test_e2e_subagent_group;
     test_case "stale daemon" `Quick test_e2e_stale_daemon;
     test_case "newer daemon" `Quick test_e2e_newer_daemon;
     test_case "current credentials replace stale daemon keys" `Quick test_e2e_current_credentials;

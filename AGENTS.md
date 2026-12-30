@@ -43,8 +43,10 @@ Modules under `lib/`:
   catalog ranking (`model_catalog.ml`).
 - `agent.ml`, `runs.ml`, and `compact.ml`: the turn loop and tool dispatch, the per-directory
   run queue and event journal, and context compaction.
-- `tools.ml`, `task.ml`, and `sandbox.ml`: read/write/edit/bash/wait tools (including the
-  unified diffs they get from `diff(1)`), background process tasks, and the filesystem sandbox.
+- `tools.ml`, `task.ml`, and `sandbox.ml`: read/write/edit/bash/wait/subagent/message/messages/agents
+  tools (including the unified diffs they get from `diff(1)`), background process tasks, and the
+  filesystem sandbox. `group.ml` and `subagent.ml` hold the agent-group mailboxes and temporary
+  subagent handles.
 - `daemon.ml`, `registry.ml`, `protocol.ml`, and `client.ml`: daemon, directory residence
   registry, JSONL RPC framing, and client connection and daemon-spawning helpers.
 - `cancel.ml` and `child.ml`: cooperative cancellation and child-process handling (SIGPIPE

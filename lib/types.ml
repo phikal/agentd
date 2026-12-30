@@ -11,8 +11,9 @@
    [turn_usage].
 
    [origin] marks synthetic records: compact_seed (a compaction summary), continuation,
-   interrupted, skipped, task_note (a background-task report), and compaction (a turn_usage for a
-   summarization request).
+   interrupted, skipped, task_note (a background-task report), agent_note (a message or
+   completion report from another agent), and compaction (a turn_usage for a summarization
+   request).
 
    A [turn_usage] item carries a [usage] object (input, output, cached, cache_write, cost) plus
    elapsed_ms, cost_total, context_limit, served_model, response_id, model_label, and effort; absent values are omitted. Readers ignore record kinds and fields
@@ -62,6 +63,7 @@ type origin =
   | Interrupted
   | Skipped
   | Task_note
+  | Agent_note
   | Compaction
 
 let origin_name = function
@@ -70,6 +72,7 @@ let origin_name = function
   | Interrupted -> "interrupted"
   | Skipped -> "skipped"
   | Task_note -> "task_note"
+  | Agent_note -> "agent_note"
   | Compaction -> "compaction"
 
 let origin_of_name = function
@@ -78,6 +81,7 @@ let origin_of_name = function
   | "interrupted" -> Some Interrupted
   | "skipped" -> Some Skipped
   | "task_note" -> Some Task_note
+  | "agent_note" -> Some Agent_note
   | "compaction" -> Some Compaction
   | _ -> None
 

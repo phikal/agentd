@@ -110,10 +110,12 @@ let current_time () =
   let tm = Unix.localtime (Unix.time ()) in
   Printf.sprintf "%02d:%02d" tm.Unix.tm_hour tm.Unix.tm_min
 
-let environment_section ~cwd ~root ~model ~shell ~cfg =
+let environment_section ~cwd ~root ~model ~shell ~cfg ?agent_id ?agent_name () =
   let buf = Buffer.create 512 in
   let line label value = Buffer.add_string buf (Printf.sprintf "- %s: %s\n" label value) in
   line "Working directory" (Paths.display_path cwd);
+  (match agent_id with Some id -> line "Agent id" id | None -> ());
+  (match agent_name with Some name -> line "Agent name" name | None -> ());
   line "Home directory" (Paths.display_path (Paths.home ()));
   line "Operating system" (uname_string ());
   line "Command shell" shell;
@@ -297,7 +299,7 @@ let skills_section ~cwd =
       skills;
     Buffer.contents buf
 
-let build ?root ~(cfg : Config.t) ~cwd ~model () =
+let build ?root ?agent_id ?agent_name ~(cfg : Config.t) ~cwd ~model () =
   let root = Option.value root ~default:cwd in
   let base_value = Config.string_opt cfg "system_prompt" in
   match base_value with
@@ -328,7 +330,7 @@ let build ?root ~(cfg : Config.t) ~cwd ~model () =
       if not (Config.bool cfg "no_env") then
         add_part
           (environment_section ~cwd ~root ~model:(if model = "" then None else Some model)
-             ~shell:(Paths.shell ()) ~cfg);
+             ~shell:(Paths.shell ()) ~cfg ?agent_id ?agent_name ());
       if not (Config.bool cfg "no_agents_md") then begin
         let files = agents_files ~cwd in
         if files <> [] then begin
