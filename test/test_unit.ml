@@ -1139,8 +1139,6 @@ let test_turn () =
   Turn.consume turn (Llm.Error { message = "boom"; http_status = Some 500; usage = None });
   Turn.consume turn (Llm.Text_delta "never");
   check int "an error yields no items" 0 (List.length (Turn.take_items turn));
-  check bool "an errored turn has no content" false (Turn.has_content turn);
-  check bool "a fresh turn has no content" false (Turn.has_content (Turn.init ()));
   (* Reasoning flushes preceding text and is dropped when the turn is interrupted. *)
   let turn = Turn.init () in
   Turn.consume turn (Llm.Text_delta "before");

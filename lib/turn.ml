@@ -110,6 +110,3 @@ let interrupt t =
 let take_items t =
   flush_text t;
   List.rev t.items_rev
-
-let has_content t =
-  t.items_rev <> [] || t.has_text || Hashtbl.length t.pending > 0
