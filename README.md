@@ -158,8 +158,9 @@ Treat the mailbox as a remote control for the directory in `AGENTD_MAIL_DIR`:
 - Replies are plain text; attachments, HTML formatting, and inline images are ignored.
 - Deliveries are at-least-once: if the process dies after the agent answered but before the
   reply was sent, the message is retried and the thread advances one more turn.
-- Compaction, sessions, and background tasks work as usual through `agentctl`; run
-  `agentctl sessions` in `AGENTD_MAIL_DIR` to inspect the session the poller created.
+- Compaction, sessions, and background tasks work as usual through `agentctl`; the poller's
+  session is the directory's session in `AGENTD_MAIL_DIR`, so `agentctl continue` or
+  `agentctl shell` there picks up the mailbox conversation.
 - Polling (`AGENTD_MAIL_POLL_SECONDS`) is used instead of IMAP IDLE so the script stays small
   and works with every server.
 
