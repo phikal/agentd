@@ -1,8 +1,7 @@
 # Terminal front end
 
 `agentd-tui` is a small full-screen front end for agentd with the same conversation workflow as
-the Emacs client (`examples/emacs`). It opens a transcript for the current directory: a new
-conversation, or a run known to the daemon replayed through `agentctl attach --json`. A prompt is
+the Emacs client (`examples/emacs`). It opens a transcript for the current directory. A prompt is
 one `agentctl do --json` or `agentctl continue --json` process whose record stream is rendered
 directly; prompts typed while a run is working are queued and can be edited, reordered, started,
 or deleted before they run, each continuing the same directory session. The first prompt starts
@@ -25,10 +24,7 @@ agentd-tui                     # in the directory the agent should work on
 
 ## Transcript
 
-On startup, when the daemon for the directory knows runs, a picker offers a new transcript or one
-of those runs to attach to; `Enter` selects and `Esc` starts a new transcript. Attaching replays
-the run's journal from the beginning, and submitting a prompt afterwards continues its session.
-Without a daemon, or when no runs exist, the transcript starts empty.
+The transcript starts empty, and the first prompt starts the directory's session.
 
 Tool output arrives folded behind its tool call, as in the Emacs client; `Tab` shows or hides all
 tool output together. Error, interruption, task, retry, and queue notices are transcribed the
@@ -95,6 +91,6 @@ from this session.
 ## Environment
 
 `AGENTD_TUI_AGENTCTL` overrides the client executable (default `agentctl` on `PATH`), which runs
-prompts with `do` and `continue` and provides `attach`, `queue`, `providers`, and `models`. Session,
+prompts with `do` and `continue` and provides `providers` and `models`. Session,
 configuration, and daemon state are the user's usual XDG directories, so the daemon it starts is
 shared with the other clients for that directory.

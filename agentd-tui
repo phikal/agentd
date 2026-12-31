@@ -2,13 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A small terminal front end for agentd.
 
-Like the Emacs client, it opens a transcript for the current directory: a new
-conversation, or a run known to the daemon replayed with `agentctl attach
---json`.  A prompt is one `agentctl do --json` or `agentctl continue --json`
-process (the first starts a session, later prompts continue the directory's
-newest one) whose record stream is rendered directly; prompts typed while a
-run is working are queued and can be edited, reordered, started, or deleted
-before they run.  The transcript uses
+It opens a transcript for the current directory: the first prompt starts a
+session and later prompts continue the directory's newest one.  A prompt is
+one `agentctl do --json` or `agentctl continue --json` process whose record
+stream is rendered directly; prompts typed while a run is working are queued
+and can be edited, reordered, started, or deleted before they run.  The
+transcript uses
 plain text and semantic markers (`> `, `[tool] `, tab-indented tool output)
 instead of terminal attributes or backgrounds.  Plain curses and the standard
 library only.
@@ -39,7 +38,7 @@ class App:
         self.selected_provider = ""
         self.selected_model = ""
         self.selected_effort = ""
-        self.picker = self.startup_picker()
+        self.picker = None
         self.queue_view = None  # {"index": n} while the pending queue is shown
         self.editing_queue_id = None
         self.queue_resume_index = 0
@@ -49,8 +48,7 @@ class App:
         self.history_pos = None  # index while browsing history; None when editing fresh
         self.pending = []  # [{"id": n, "prompt": text}]
         self.next_pending_id = 0
-        self.process = None  # running `agentctl do`/`agentctl attach` process
-        self.run_id = ""
+        self.process = None  # running `agentctl do`/`agentctl continue` process
         self.local_prompt = None
         self.stderr = []
         self.fold_tool_output = True
@@ -86,30 +84,6 @@ class App:
             except ValueError:
                 pass
         return records, None
-
-    def startup_picker(self):
-        """Choose a new transcript or a run known to the daemon, as in Emacs."""
-        runs, error = self.agentctl_json(["queue", "--json"])
-        if error or not runs:
-            return None
-        options = [("new transcript", ("new", None))]
-        for run in runs:
-            run_id = run.get("run_id")
-            if not run_id:
-                continue
-            label = "run %s  %s  %s/%s" % (run_id,
-                                           run.get("state", "?"),
-                                           run.get("provider", "?"),
-                                           run.get("model", "?"))
-            options.append((label, ("attach", run_id)))
-        if len(options) <= 1:
-            return None
-        return {
-            "kind": "transcript",
-            "title": "open transcript: Enter selects, Esc starts new",
-            "options": options,
-            "index": 0,
-        }
 
     @property
     def busy(self):
@@ -169,7 +143,6 @@ class App:
 
     def start(self, prompt):
         self.scroll = 0
-        self.run_id = ""
         self.local_prompt = prompt
         self.entries.append(("user", "> " + prompt))
         command = ["continue" if self.session else "do", "--json"]
@@ -181,12 +154,6 @@ class App:
             command += ["--effort", self.selected_effort]
         command += ["--", prompt]
         self.launch(command, "do")
-
-    def start_attach(self, run_id):
-        self.scroll = 0
-        self.local_prompt = None
-        self.run_id = run_id
-        self.launch(["attach", "--json", run_id], "attach")
 
     # ---- applying what the run reported ----
 
@@ -238,8 +205,6 @@ class App:
             self.effort = record.get("effort") or ""
         elif record_type == "result":
             outcome = record.get("outcome") or "error"
-            if record.get("run_id"):
-                self.run_id = record["run_id"]
             if record.get("session_id"):
                 self.session = record["session_id"]
             if record.get("provider"):
@@ -469,10 +434,6 @@ class App:
         elif kind == "effort":
             self.selected_effort = "" if value == "" else value
             self.entries.append(("notice", "effort: %s" % (value or "default")))
-        elif kind == "transcript":
-            choice, data = value
-            if choice == "attach" and data:
-                self.start_attach(data)
 
     # ---- the pending queue ----
 
@@ -644,8 +605,6 @@ class App:
         right = []
         if self.pending:
             right.append("queued %d" % len(self.pending))
-        if self.run_id:
-            right.append("run %s" % self.run_id[:8])
         suffix = (" " + " | ".join(right) + " ") if right else ""
         gap = max(0, width - len(suffix) - len(left))
         return left + " " * gap + suffix
@@ -805,13 +764,13 @@ class App:
 def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
         print("usage: agentd-tui\n\n"
-              "Type a prompt and press Enter. On startup, choose a new transcript or a run\n"
-              "known to the daemon to attach to. Prompts typed while the agent is working\n"
-              "are queued; Enter sends or queues, Up/Down recall earlier prompts, C-u clears\n"
-              "the input line or drops the newest queued prompt when it is empty, Tab shows\n"
-              "or hides tool output, and /queue edits, starts, deletes, or moves queued\n"
-              "prompts. PgUp/PgDn scroll, C-c interrupts a run or quits, C-d quits when\n"
-              "idle.\n\n"
+              "Type a prompt and press Enter. The first prompt starts a session for the\n"
+              "directory and later prompts continue it. Prompts typed while the agent is\n"
+              "working are queued; Enter sends or queues, Up/Down recall earlier prompts,\n"
+              "C-u clears the input line or drops the newest queued prompt when it is empty,\n"
+              "Tab shows or hides tool output, and /queue edits, starts, deletes, or moves\n"
+              "queued prompts. PgUp/PgDn scroll, C-c interrupts a run or quits, C-d quits\n"
+              "when idle.\n\n"
               "/provider opens a provider picker (or /provider ID selects one), /model opens a\n"
               "model picker for the provider (or /model ID selects one; /model auto\n"
               "infers a model from /models), and /effort chooses the reasoning effort.")
