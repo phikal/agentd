@@ -9,7 +9,7 @@
 (executable
  (name agentctl)
  (public_name agentctl)
- (modules agentctl client_ui)
+ (modules agentctl)
  (package agentd)
  (modes byte_complete native)
  (libraries agentd_lib eio eio.unix eio_main cmdliner unix))

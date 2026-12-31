@@ -57,10 +57,10 @@ Modules under `lib/`:
 - `repl.ml`, `render.ml`, `style.ml`, and `diag.ml`: client-side REPL shell escapes, plain
   rendering, terminal styling, and optional trace/transcript logs.
 
-The executables live in `bin/`: `agentd.ml` starts a daemon, `agentctl.ml` defines and
-validates the command line, and `client_ui.ml` implements the subcommands, REPL, and output
-rendering. Pure client-side helpers (`repl.ml`, `render.ml`, `style.ml`) stay in `lib/` so the
-unit tests reach them without the binaries.
+The executables live in `bin/`: `agentd.ml` starts a daemon, and `agentctl.ml` defines and
+validates the command line and implements the subcommands, REPL, and output rendering. Pure
+client-side helpers (`repl.ml`, `render.ml`, `style.ml`) stay in `lib/` so the unit tests reach
+them without the binaries.
 
 The examples built on the CLI rather than on new core code live on their own branches rather
 than in this tree: `examples/mail` is an email front end that drives `agentctl do --json` and
