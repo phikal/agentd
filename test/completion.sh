@@ -12,7 +12,6 @@ cat > "$work/bin/agentctl" <<'SH'
 case $1 in
     providers) printf '%s\n' 'mock  Mock  available' 'openai  OpenAI  unavailable' ;;
     models) printf '%s\n' 'mock-chat' 'mock-reasoning' ;;
-    queue) printf '%s\n' 'run123  running  mock/model  session abc123' ;;
 esac
 SH
 chmod +x "$work/bin/agentctl"
@@ -52,7 +51,6 @@ check --model=mock-chat _agentd_daemon_completion agentd --provider=mock --model
 check --in-process _agentctl_completion agentctl shell --i
 check status _agentctl_completion agentctl st
 check repl _agentctl_completion agentctl re
-check --verbose _agentctl_completion agentctl attach --v
 check --json _agentctl_completion agentctl list --j
 check kill _agentctl_completion agentctl help k
 check --help=plain _agentctl_completion agentctl do --help=p
@@ -61,7 +59,6 @@ check mock _agentctl_completion agentctl do --provider m
 check --provider=mock _agentctl_completion agentctl shell --provider=m
 check mock-chat _agentctl_completion agentctl do --provider mock --model m
 check --model=mock-chat _agentctl_completion agentctl shell --provider=mock --model=m
-check run123 _agentctl_completion agentctl attach r
 check mock _agentctl_completion agentctl models m
 
 mkdir -p 'a directory'

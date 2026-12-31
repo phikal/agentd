@@ -56,7 +56,7 @@ Prompt runs execute one at a time per working directory in submission order.
 A run that arrives while another run is active for the same directory waits in a
 queue, reports its position, and can be cancelled before it starts.
 Run output stays in a daemon-side journal so clients render all output
-themselves and can attach, detach, and re-attach to a run without losing
+themselves and can re-attach to a run after a lost connection without losing
 events.
 .Pp
 The daemon does not write user-facing rendered output; it serves structured
@@ -812,9 +812,7 @@ same root, are written to standard error and exit 1.
 Daemons and their sockets can be inspected with
 .Cm agentctl list
 and
-.Cm agentctl status ,
-and a daemon's active and recent runs with
-.Cm agentctl queue .
+.Cm agentctl status .
 .Pp
 .Ev AGENTD_TRACE Ns = Ns Ar path
 logs redacted provider request bodies and every SSE line received,

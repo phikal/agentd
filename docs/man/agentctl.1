@@ -3,7 +3,7 @@
 .Os
 .Sh NAME
 .Nm agentctl
-.Nd run prompts and administer agentd daemons and runs
+.Nd run prompts and administer agentd daemons
 .Sh SYNOPSIS
 .Nm
 .Cm do
@@ -38,19 +38,10 @@
 .Op Fl m , Fl -model Ar id
 .Op Fl e , Fl -effort Ar level
 .Nm
-.Cm attach
-.Op Fl -json
-.Op Fl v , Fl -verbose
-.Op Ar id
-.Nm
 .Cm list
 .Op Fl -json
 .Nm
 .Cm status
-.Op Fl -json
-.Op Ar directory
-.Nm
-.Cm queue
 .Op Fl -json
 .Op Ar directory
 .Nm
@@ -105,13 +96,10 @@ this is described under
 in
 .Xr agentd 1 .
 .Pp
-.Cm agentctl attach
-follows a run already executing in the daemon.
-.Cm agentctl list ,
-.Cm agentctl status ,
+.Cm agentctl list
 and
-.Cm agentctl queue
-inspect daemons and their runs.
+.Cm agentctl status
+inspect daemons.
 .Cm agentctl providers
 and
 .Cm agentctl models
@@ -145,12 +133,8 @@ and
 write a JSONL stream of conversation and result records instead of plain
 text.
 With
-.Cm attach ,
-write a JSONL stream of conversation and result records.
-With
 .Cm list ,
 .Cm status ,
-.Cm queue ,
 .Cm providers ,
 .Cm models ,
 .Cm stop ,
@@ -176,12 +160,6 @@ tool calls.
 With
 .Cm shell ,
 also show the served model after each prompt and file contents returned by
-.Cm read
-tool calls.
-With
-.Cm attach ,
-show the provider and model on separate lines on standard error and include
-file contents returned by
 .Cm read
 tool calls.
 Other subcommands do not accept this option.
@@ -290,8 +268,8 @@ One-shot and
 output never contains escape sequences.
 The final assistant message and tool annotations go to standard output.
 Queue and retry notices go to standard error as they happen; the provider and
-model, usage statistics, and the continue and re-attach hints go to standard
-error and are shown only with
+model, usage statistics, and the continue hint go to standard error and are
+shown only with
 .Fl -verbose ;
 errors always go to standard error.
 Model output is printed with terminal control sequences removed.
@@ -313,13 +291,10 @@ record carrying
 .Cm outcome
 .Pq Cm complete , error , interrupted , No or Cm max_turns ,
 .Cm text , error , turns , elapsed_ms , context_tokens , cost , session_id ,
-.Cm provider , model , and run_id ,
-which is usable with
-.Cm agentctl attach Ar id
-to revisit the run's journal.
-When the provider reports a model different from the one requested, the result
-also carries
-.Cm served_model .
+.Cm provider , model ,
+and
+.Cm served_model
+when the provider reports a model different from the one requested.
 Errors and warnings go to standard error in both modes.
 .It Cm continue Op Ar prompt ...
 Run a prompt in the most recent session for the current directory.
@@ -339,17 +314,6 @@ which
 was started; later prompts continue the directory's session under that
 selection.
 There are no slash commands that change it.
-.It Cm attach Op Ar id
-Follow a run already executing in the daemon instead of starting a new one.
-With an id, attach to that run, including a finished one; without one, attach
-to the newest running run for this directory, or to a queued run when nothing
-is executing.
-The run's journal is replayed from the beginning, so output produced before
-attaching is not lost; in
-.Fl -json
-mode the session header is replayed first.
-Plain output uses the annotations described under
-.Sx OUTPUT ANNOTATIONS .
 .It Cm list
 List running daemons with their root and process id.
 With
@@ -373,28 +337,6 @@ write the daemon's status response as one JSON object with
 and
 .Cm tasks
 fields.
-.It Cm queue Op Ar directory
-List the runs the daemon inhabiting
-.Ar directory
-(default: current directory) knows about, newest first, with each run's id,
-state
-.Pq Cm queued , Cm running , No or Cm finished ,
-provider and model, and session id; a queued run also shows its position as
-.Ql q Ns Ar n .
-Pass an id to
-.Cm agentctl attach
-to replay a detached or finished run's journal.
-With
-.Fl -json
-write one JSON object per run carrying
-.Cm run_id , cwd , session_id , provider , model , prompt , started ,
-.Cm last_seq , state , active ,
-and
-.Cm queue_position
-when queued.
-.Cm agentctl queue
-never starts a daemon and exits 1 when no daemon inhabits
-.Ar directory .
 .It Cm providers
 List the configured providers with their display name, wire kind, whether each
 is usable, and any default model.
@@ -529,16 +471,16 @@ NO_COLOR, CLICOLOR=0, and
 disable color, CLICOLOR_FORCE and FORCE_COLOR enable it even off a terminal,
 and otherwise color is used only when standard output is a terminal.
 One-shot and structured output never contain these escape sequences.
-.Sh RUNS, QUEUEING, AND RE-ATTACHMENT
+.Sh QUEUEING AND INTERRUPTION
 A prompt submitted through
 .Cm agentctl do ,
 .Cm agentctl continue ,
 or
 .Cm agentctl shell
-becomes a run of the daemon, identified by a run id.
+becomes a run of the daemon.
 The run continues in the daemon even if the client disconnects, and its events
-and final result are kept in a daemon-side journal so a client can attach,
-detach, and re-attach without losing output.
+and final result are kept in a daemon-side journal, so a client that comes
+back re-attaches without losing output.
 .Pp
 Runs for the same working directory execute one at a time in submission order.
 A prompt submitted while another run is active for that directory waits in the
@@ -564,24 +506,7 @@ and the session stays resumable.
 The exit status is 130 for a cancelled run.
 If the connection to the daemon is lost before the run finishes,
 .Nm
-reconnects and re-attaches automatically; with
-.Fl -verbose ,
-the re-attach hint on standard error shows the explicit command.
-.Pp
-Use
-.Cm agentctl queue
-to inspect queued, active, and recent finished runs, then
-.Cm agentctl attach
-to replay or follow one, or
-.Cm agentctl attach Ar id
-to pick a specific run.
-In
-.Fl -json
-mode, the closing result record includes the
-.Sy run_id ,
-so a finished or detached run can be revisited with
-.Cm agentctl attach Ar id ;
-attaching replays the run's journal from the beginning.
+reconnects and re-attaches automatically.
 .Sh OUTPUT ANNOTATIONS
 A line that reports something other than model text starts with an annotation:
 one bracketed lowercase label naming the kind of record, followed by a one-line
@@ -661,8 +586,8 @@ and retry notices
 .Pq Ql retrying
 are written to standard error as they happen; in a record stream they are also
 records of their own.
-The provider and model, usage statistics, and the continue and re-attach hints are
-written to standard error only when
+The provider and model, usage statistics, and the continue hint are written to
+standard error only when
 .Fl -verbose
 is given.
 .Sh PROJECT CONTEXT
@@ -852,13 +777,6 @@ Process a file of prompts and shell escapes without printing prompt markers:
 agentctl shell --provider mock < prompts.txt
 .Ed
 .Pp
-Start a run, detach, and follow it later from another shell:
-.Bd -literal -offset indent
-agentctl do --json "update the documentation"
-agentctl queue         # find the run id
-agentctl attach run-id
-.Ed
-.Pp
 Extract fields from the JSONL stream with
 .Xr jq 1 :
 .Bd -literal -offset indent
@@ -876,11 +794,9 @@ before a prompt that begins with a dash:
 agentctl do -- "-x is broken"
 .Ed
 .Pp
-Inspect the current directory's daemon and its runs, and follow a detached run:
+Inspect the current directory's daemon:
 .Bd -literal -offset indent
 agentctl status
-agentctl queue
-agentctl attach run-id
 .Ed
 .Pp
 Stop a daemon tree, or forcefully kill it if necessary:

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- `agentctl attach` and `agentctl queue` are gone: runs are no longer part of
+  the user interface, which addresses daemons and directories only. The
+  `run_id` field of the closing `type=result` record, the re-attach hint of
+  `agentctl do --verbose`, and the `agentctl queue` completion are gone with
+  them. A run still executes in its daemon and its journal is still kept, so a
+  client whose connection drops re-attaches on its own without the user naming
+  the run.
+
 - `agentctl shell` now continues the directory's newest session, as
   `agentctl continue` does, instead of always starting a new conversation, so
   an interactive session picks up the context of the previous run or shell.

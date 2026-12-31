@@ -44,15 +44,6 @@ _agentd_models()
     _agentd_words "$values" "$current"
 }
 
-_agentd_runs()
-{
-    local id rest values=
-    while read -r id rest; do
-        [[ -n $id && $id != no ]] && values+="$id"$'\n'
-    done < <(command agentctl queue 2>/dev/null)
-    _agentd_words "$values" "$1"
-}
-
 _agentd_selected_provider()
 {
     local i word provider=''
@@ -137,8 +128,7 @@ _agentctl_options_for()
         do) printf '%s' '-e -h -m -p -v --effort --help --json --model --new --no-compact --no-sandbox --provider --verbose --version' ;;
         continue) printf '%s' '-e -h -m -p -v --effort --help --json --model --new --no-compact --no-sandbox --provider --verbose --version' ;;
         shell|repl) printf '%s' '-e -h -m -p -v --effort --help --in-process --model --new --no-compact --no-sandbox --provider --verbose --version' ;;
-        attach) printf '%s' '-h -v --help --json --verbose --version' ;;
-        list|status|queue|providers|models|stop|kill)
+        list|status|providers|models|stop|kill)
             printf '%s' '-h --help --json --version'
             ;;
         *) printf '%s' '-h --help --version' ;;
@@ -148,7 +138,7 @@ _agentctl_options_for()
 _agentctl_completion()
 {
     local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
-    local commands='do continue shell repl attach list status queue providers models stop kill help version'
+    local commands='do continue shell repl list status providers models stop kill help version'
     local command='' positional=0 i word
     COMPREPLY=()
 
@@ -199,8 +189,7 @@ _agentctl_completion()
 
     if ((positional == 0)); then
         case $command in
-            attach) _agentd_runs "$current" ;;
-            status|stop|kill|queue) _agentd_directories "$current" ;;
+            status|stop|kill) _agentd_directories "$current" ;;
             models) _agentd_providers "$current" ;;
             help) _agentd_words "$commands" "$current" ;;
         esac

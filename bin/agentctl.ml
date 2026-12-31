@@ -161,8 +161,8 @@ let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~no_compact
    disabled), the records the run appends as they are written, and the closing type=result
    record below with outcome (complete, error, interrupted, or max_turns), text, error, turns,
    elapsed_ms, context_tokens, cost, session_id (omitted when recording is disabled), provider,
-   model, served_model (when it differs from the requested model), and run_id (usable with
-   'agentctl attach ID'). Errors and warnings stay on stderr in both modes. *)
+   model, and served_model (when it differs from the requested model). Errors and warnings stay
+   on stderr in both modes. *)
 let session_record ~cwd ~session_id ~provider ~model ~effort =
   Jsonu.obj
     [
@@ -176,7 +176,7 @@ let session_record ~cwd ~session_id ~provider ~model ~effort =
       Jsonu.f_string "effort" effort;
     ]
 
-let result_record ~run_id (result : Jsonu.t) =
+let result_record (result : Jsonu.t) =
   Jsonu.obj
     [
       Jsonu.field "type" (`String "result");
@@ -191,7 +191,6 @@ let result_record ~run_id (result : Jsonu.t) =
       Jsonu.f_string "provider" (Jsonu.get_string "provider" result);
       Jsonu.f_string "model" (Jsonu.get_string "model" result);
       Jsonu.f_string "served_model" (Jsonu.get_string "served_model" result);
-      Jsonu.field "run_id" (`String run_id);
     ]
 
 let print_selection selection =
@@ -377,14 +376,14 @@ let stream_renderer ?(style = Style.disabled) ?(verbose = false) () =
 
 (* Report a finished run and return the process exit code. [streamed] is true when the assistant
    text was already rendered from events, so the final text is not printed a second time. *)
-let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result : Jsonu.t) =
+let report_run_result ~mode ~verbose ~streamed ~was_interrupted (result : Jsonu.t) =
   let outcome = Option.value (Jsonu.get_string "outcome" result) ~default:"error" in
   if verbose then
     Option.iter
       (fun model -> prerr_plain_line ("served model: " ^ model))
       (Jsonu.get_string "served_model" result);
   if mode <> Plain then begin
-    print_record ~mode (result_record ~run_id result);
+    print_record ~mode (result_record result);
     if outcome = "complete" then 0 else if outcome = "interrupted" then 130 else 1
   end
   else begin
@@ -415,8 +414,7 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result 
       print_stats result;
       (match Jsonu.get_string "session_id" result with
       | Some _ -> prerr_plain_line "continue with: agentctl continue"
-      | None -> ());
-      prerr_plain_line "re-attach with: agentctl attach"
+      | None -> ())
     end;
     if was_interrupted && exit_code = 0 then 130 else exit_code
   end
@@ -492,84 +490,7 @@ let run_once ~resume ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~prom
       1
   | Ok result ->
       report_run_result ~mode ~verbose:opts.verbose ~streamed:(mode = Plain) ~was_interrupted
-        ~run_id result
-
-(* ---- Attaching to a run in the daemon ---- *)
-
-let runs_for_cwd ~env conn ~cwd =
-  match
-    Client.call ~env conn ~method_name:"runs"
-      ~params:(Jsonu.obj [ Jsonu.field "cwd" (`String cwd) ])
-  with
-  | Error e -> Error e
-  | Ok result -> Ok (Option.value (Jsonu.get_list "runs" result) ~default:[])
-
-(* Resolve the run to attach to: the requested id, or the newest running run for this
-   directory, falling back to a queued run when nothing is executing. *)
-let resolve_attach_run ~env conn ~cwd requested =
-  match runs_for_cwd ~env conn ~cwd with
-  | Error e -> Error e
-  | Ok runs -> (
-      let in_state state (run : Jsonu.t) = Jsonu.get_string "state" run = Some state in
-      match requested with
-      | Some id when id <> "" -> (
-          match
-            List.find_opt (fun (run : Jsonu.t) -> Jsonu.get_string "run_id" run = Some id) runs
-          with
-          | Some run -> Ok run
-          | None -> Error ("no such run: " ^ id))
-      | _ -> (
-          match List.find_opt (in_state "running") runs with
-          | Some run -> Ok run
-          | None -> (
-              match List.find_opt (in_state "queued") runs with
-              | Some run -> Ok run
-              | None ->
-                  Error
-                    "no active run for this directory; use 'agentctl queue [DIR]' to find a run \
-                     id for 'agentctl attach ID'")))
-
-let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
-  match resolve_attach_run ~env conn ~cwd attach with
-  | Error message ->
-      prerr_plain_line (error_prefix ^ message);
-      1
-  | Ok run ->
-      let run_id = Option.value (Jsonu.get_string "run_id" run) ~default:"" in
-      (* Replay the whole journal, including the session header, so attaching to a run that has
-         already produced output does not silently skip it. *)
-      let after = 0 in
-      let mode = output_mode opts in
-      let render, finish = stream_renderer ~verbose:opts.verbose () in
-      let on_event event =
-        if not (emit_event_record ~mode ~cwd event) then
-          match Jsonu.get_string "kind" event with
-          | Some "started" -> print_selection event
-          | Some _ -> render event
-          | None -> ()
-      in
-      let params =
-        Jsonu.obj
-          [
-            Jsonu.field "cwd" (`String cwd);
-            Jsonu.field "run_id" (`String run_id);
-            Jsonu.field "after" (`Int after);
-          ]
-      in
-      let result, was_interrupted =
-        Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
-            Client.follow_run ~auto_spawn:true ~env ~cwd ~run_id ~on_event
-              ~first:(fun ~on_event ->
-                Client.stream conn ~method_name:"attach" ~params ~on_event))
-      in
-      if mode = Plain then ignore (finish ());
-      match result with
-      | Error message ->
-          prerr_plain_line (error_prefix ^ message);
-          1
-      | Ok result ->
-          report_run_result ~mode ~verbose:opts.verbose ~streamed:true ~was_interrupted ~run_id
-            result
+        result
 
 (* ---- Interactive REPL ---- *)
 
@@ -924,52 +845,6 @@ let status_command ~(opts : opts) rest =
             1))
   | _ ->
       prerr_endline "usage: agentctl status [DIR]";
-      2
-
-let print_run_summary (run : Jsonu.t) =
-  let state = Option.value (Jsonu.get_string "state" run) ~default:"?" in
-  let position =
-    match Jsonu.get_int "queue_position" run with
-    | Some position when state = "queued" -> Printf.sprintf "  q%d" position
-    | _ -> ""
-  in
-  print_plain_line
-    (Printf.sprintf "%s  %s  %s/%s  session %s%s"
-       (Option.value (Jsonu.get_string "run_id" run) ~default:"?")
-       state
-       (Option.value (Jsonu.get_string "provider" run) ~default:"?")
-       (Option.value (Jsonu.get_string "model" run) ~default:"?")
-       (Option.value (Jsonu.get_string "session_id" run) ~default:"(none)")
-       position)
-
-let queue_usage = "usage: agentctl queue [DIR]"
-
-(* 'agentctl queue': list the runs the daemon inhabiting a directory knows about, so a run id
-   can be found later for 'agentctl attach'. Never starts a daemon. *)
-let runs_command ~(opts : opts) rest =
-  let cwd = Paths.canonical (Sys.getcwd ()) in
-  match rest with
-  | [] | [ _ ] ->
-      let dir = match rest with [] -> cwd | d :: _ -> Paths.canonical d in
-      Mirage_crypto_rng_unix.use_default ();
-      Eio_main.run @@ fun env ->
-      (match
-         Client.with_daemon ~auto_spawn:false ~env ~cwd:dir (fun conn _daemon ->
-             runs_for_cwd ~env conn ~cwd:dir)
-       with
-      | Error e ->
-          prerr_plain_line (error_prefix ^ e);
-          1
-      | Ok (Error e) ->
-          prerr_plain_line (error_prefix ^ e);
-          1
-      | Ok (Ok runs) ->
-          if opts.json then List.iter (fun (run : Jsonu.t) -> print_record ~mode:Json run) runs
-          else if runs = [] then print_endline "no runs for this directory"
-          else List.iter print_run_summary runs;
-          0)
-  | _ ->
-      prerr_endline queue_usage;
       2
 
 (* 'agentctl providers': list the configured providers and whether each is usable, reading the
@@ -1356,26 +1231,6 @@ let shell_main opts =
             prerr_plain_line (error_prefix ^ e);
             1)
 
-(* 'agentctl attach': follow a run already executing in the daemon. *)
-let attach_main opts rest =
-  match rest with
-    | [] | [ _ ] ->
-        let attach = match rest with [] -> None | id :: _ -> Some id in
-        Mirage_crypto_rng_unix.use_default ();
-        Eio_main.run @@ fun env ->
-        let cwd = Paths.canonical (Sys.getcwd ()) in
-        (match
-           Client.with_daemon ~auto_spawn:false ~env ~cwd (fun conn daemon ->
-               run_attach ~env ~conn ~daemon ~cwd ~attach ~opts)
-         with
-        | Ok code -> code
-        | Error e ->
-            prerr_plain_line (error_prefix ^ e);
-            1)
-    | _ ->
-        prerr_endline "usage: agentctl attach [ID]";
-        2
-
 (* 'agentctl stop' / 'agentctl kill': stop the closest daemon and its sub-daemons, children
    first. [action] is "stop" (graceful) or "kill" (forceful). With [--json], write one object
    per daemon in stop order carrying its identity and whether it left the registry. *)
@@ -1435,10 +1290,8 @@ let subcommands =
     ("do", "run one prompt to completion and exit");
     ("continue", "resume the most recent session for this directory");
     ("shell", "run the interactive line-oriented read-eval-print loop ('repl' is an alias)");
-    ("attach", "follow a run already executing in the daemon");
     ("list", "list running daemons");
     ("status", "show the daemon inhabiting a directory");
-    ("queue", "list the runs a daemon knows about");
     ("providers", "list configured providers");
     ("models", "list a provider's available models");
     ("stop", "gracefully stop a daemon and its sub-daemons");
@@ -1459,9 +1312,7 @@ let allowed_options = function
   | "shell" ->
       [ "verbose"; "new"; "in-process"; "no-sandbox"; "no-compact"; "provider"; "model";
         "effort" ]
-  | "attach" -> [ "json"; "verbose" ]
-  | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" ->
-      [ "json" ]
+  | "list" | "status" | "providers" | "models" | "stop" | "kill" -> [ "json" ]
   | "help" | "version" -> []
   | _ -> []
 
@@ -1500,8 +1351,8 @@ let validate_options ~command ~(opts : opts) =
       Error 2
 
 let json_doc =
-  "Write JSON output: with 'do', 'continue', and 'attach', a JSONL stream of conversation and \
-   result records; with the inspection subcommands, one JSON object per line."
+  "Write JSON output: with 'do' and 'continue', a JSONL stream of conversation and result \
+   records; with the inspection subcommands, one JSON object per line."
 
 let verbose_doc =
   "Show the provider and model on separate lines, along with other diagnostics, on standard error."
@@ -1615,8 +1466,6 @@ let print_command_help command =
     | "do" -> "agentctl do [OPTIONS] [PROMPT...]"
     | "continue" -> "agentctl continue [OPTIONS] [PROMPT...]"
     | "shell" -> "agentctl shell [OPTIONS]"
-    | "attach" -> "agentctl attach [OPTIONS] [ID]"
-    | "queue" -> "agentctl queue [OPTIONS] [DIR]"
     | "status" | "stop" | "kill" ->
         Printf.sprintf "agentctl %s [OPTIONS] [DIR]" command
     | "providers" -> "agentctl providers [OPTIONS]"
@@ -1704,10 +1553,8 @@ let run (opts : opts) =
             | "shell" ->
                 prerr_endline "agentctl: shell takes no arguments";
                 2
-            | "attach" -> attach_main opts rest
             | "list" -> list_command ~opts rest
             | "status" -> status_command ~opts rest
-            | "queue" -> runs_command ~opts rest
             | "providers" -> providers_command ~opts rest
             | "models" -> models_command ~opts rest
             | "stop" -> tree_stop_command ~opts ~action:"stop" rest
@@ -1779,8 +1626,8 @@ let make_opts json verbose new_daemon in_process no_sandbox no_compact provider 
 
 let prompt_args_term =
   let doc =
-    "A subcommand (do, shell, continue, attach, list, status, queue, providers, \
-     models, stop, kill, help, or version; 'repl' is an alias for 'shell') followed by its \
+    "A subcommand (do, shell, continue, list, status, providers, models, stop, kill, \
+     help, or version; 'repl' is an alias for 'shell') followed by its \
      arguments. 'do' and 'continue' take \
      the prompt text as their arguments (or on standard input); with no subcommand, agentctl \
      prints help."
@@ -1790,15 +1637,14 @@ let prompt_args_term =
 let cmd =
   let info =
     Cmd.info "agentctl" ~version:Version.version
-      ~doc:"administer agentd daemons and runs, and run prompts"
+      ~doc:"administer agentd daemons and run prompts"
       ~man:
         [
           `S Manpage.s_description;
           `P
             "Runs prompts (one-shot with 'do', continuing the newest session with 'continue', \
              and interactively with 'shell') and administers the closest agentd daemon. \
-             'agentctl attach [ID]' follows a run, \
-             and 'agentctl list' / 'status [DIR]' / 'queue [DIR]' inspect daemons and runs. \
+             'agentctl list' and 'agentctl status [DIR]' inspect daemons. \
              'agentctl providers' and 'models' inspect configuration. 'agentctl stop' and \
              'kill' shut down a daemon tree.";
           `S Manpage.s_see_also;
