@@ -175,8 +175,7 @@ let test_e2e_tui_front_end () =
          text second answer\nusage in=4 out=2\nend-turn\n\
          text recalled answer\nusage in=5 out=2\nend-turn\n\
          tool bash {\"command\":\"echo zzz | tr z y\"}\nend-turn\n\
-         text after tool\nusage in=4 out=2\nend-turn\n\
-         text reopened answer\nusage in=4 out=2\nend-turn\n"
+         text after tool\nusage in=4 out=2\nend-turn\n"
       in
       with_integration ~script_text:script "tui" (fun t ->
           let harness = Filename.concat t.root "drive.py" in
@@ -266,14 +265,15 @@ print("unfolded-after-tab=%s" % ("yyy" in plain()))
 os.write(fd, b"\x04")
 print("exit=%s" % finish())
 # Reopen the front end: it starts an empty transcript, so the earlier answers
-# are not replayed and the first prompt starts a session of its own.
+# are not replayed and the first prompt starts a session of its own, whose
+# script begins from its first turn again.
 out = b""
 spawn()
 pump(1.2)
 print("reopened-empty=%s" % (not any(answer in plain()
         for answer in ("first answer", "second answer", "recalled answer", "after tool"))))
 os.write(fd, b"reopened\r")
-print("reopened-answer=%s" % wait_for("reopened answer"))
+print("reopened-answer=%s" % wait_for("first answer"))
 os.write(fd, b"\x04")
 print("second-exit=%s" % finish())
 |};
