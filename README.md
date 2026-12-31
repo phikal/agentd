@@ -3,9 +3,10 @@
 `agentd-tui` is a small full-screen front end for agentd with the same conversation workflow as
 the Emacs client (`examples/emacs`). It opens a transcript for the current directory. A prompt is
 one `agentctl do --json` or `agentctl continue --json` process whose record stream is rendered
-directly; prompts typed while a run is working are queued and can be edited, reordered, started,
-or deleted before they run, each continuing the same directory session. The first prompt starts
-a session with `do`; later prompts continue the directory's newest session with `continue`.
+directly; prompts typed while another prompt is running are queued and can be edited,
+reordered, started, or deleted before they run, each continuing the same directory session.
+The first prompt starts a session with `do`; later prompts continue the directory's newest
+session with `continue`.
 
 The transcript is plain text. Semantic markers carry the structure like `agentctl shell` and the
 Emacs transcript — `> ` for user prompts, `[tool] detail` for tool calls, tab-indented tool
@@ -34,7 +35,7 @@ same way as in the Emacs client.
 
 | Key | Action |
 | --- | --- |
-| `Enter` | send the prompt, or queue it when a run is already going |
+| `Enter` | send the prompt, or queue it when a prompt is already running |
 | `Up`, `Down` | walk back and forward through prompts submitted this session |
 | `C-u` | clear the input line, or drop the newest queued prompt when it is empty |
 | `Tab` | show or hide tool output |
@@ -59,15 +60,16 @@ model, and effort.
 
 ## Queueing
 
-While a run is in flight, submitted prompts are appended to a queue and drawn on their own rows
-directly above the input line, with the depth in the status line. When the current run finishes,
-the next queued prompt starts with `agentctl continue --json`, so the whole terminal session is
+While a prompt is in flight, submitted prompts are appended to a queue and drawn on their own
+rows directly above the input line, with the depth in the status line. When the current prompt
+finishes, the next queued prompt starts with `agentctl continue --json`, so the whole terminal
+session is
 one agentd session and the model sees the earlier exchange.
 
 `/queue` opens the pending queue for editing. Up and Down select a queued prompt, `Enter` or `e`
 loads it into the input line (save with `Enter`, cancel with `Esc`), `s` starts it now when idle,
 `k` deletes it, `u` and `d` move it up or down, and `q` closes the queue view. Starting a queued
-prompt while a run is still going leaves it queued.
+prompt while a prompt is still running leaves it queued.
 
 ```
 > write and run a hello world script

@@ -5,12 +5,11 @@
 It opens a transcript for the current directory: the first prompt starts a
 session and later prompts continue the directory's newest one.  A prompt is
 one `agentctl do --json` or `agentctl continue --json` process whose record
-stream is rendered directly; prompts typed while a run is working are queued
-and can be edited, reordered, started, or deleted before they run.  The
-transcript uses
-plain text and semantic markers (`> `, `[tool] `, tab-indented tool output)
-instead of terminal attributes or backgrounds.  Plain curses and the standard
-library only.
+stream is rendered directly; prompts typed while another prompt is running are
+queued and can be edited, reordered, started, or deleted before they run.  The
+transcript uses plain text and semantic markers (`> `, `[tool] `, tab-indented
+tool output) instead of terminal attributes or backgrounds.  Plain curses and
+the standard library only.
 """
 
 import curses
@@ -155,7 +154,7 @@ class App:
         command += ["--", prompt]
         self.launch(command, "do")
 
-    # ---- applying what the run reported ----
+    # ---- applying what the prompt reported ----
 
     def drain(self):
         while True:
@@ -219,7 +218,7 @@ class App:
                     self.entries.append(("warning", "[max_turns]"))
                 else:
                     self.entries.append(("error", "error: " +
-                                         (record.get("error") or "run failed")))
+                                         (record.get("error") or "prompt failed")))
         elif record_type == "queued":
             ahead = record.get("ahead", 1)
             self.entries.append(("notice", "queued (%d %s ahead)" %
@@ -704,7 +703,7 @@ class App:
             self.scroll += max(1, screen.getmaxyx()[0] - 3)
         elif key == curses.KEY_NPAGE:
             self.scroll = max(0, self.scroll - max(1, screen.getmaxyx()[0] - 3))
-        elif key == 3:  # C-c: stop the run, or quit when nothing is running
+        elif key == 3:  # C-c: stop the prompt, or quit when nothing is running
             if self.busy:
                 self.interrupt()
             else:
@@ -769,7 +768,7 @@ def main():
               "working are queued; Enter sends or queues, Up/Down recall earlier prompts,\n"
               "C-u clears the input line or drops the newest queued prompt when it is empty,\n"
               "Tab shows or hides tool output, and /queue edits, starts, deletes, or moves\n"
-              "queued prompts. PgUp/PgDn scroll, C-c interrupts a run or quits, C-d quits\n"
+              "queued prompts. PgUp/PgDn scroll, C-c interrupts a prompt or quits, C-d quits\n"
               "when idle.\n\n"
               "/provider opens a provider picker (or /provider ID selects one), /model opens a\n"
               "model picker for the provider (or /model ID selects one; /model auto\n"
