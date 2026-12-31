@@ -550,9 +550,13 @@ read-only; everything else, including
 .Pa /home ,
 is inaccessible unless listed in
 .Ev AGENTD_SANDBOX_UNVEIL .
+The shared documentation cache
+.Pq Pa ~/.cache/agentd/docs/
+is exposed read-write so agents can consult it and save documentation
+fetched from the network for reuse by every local agent.
 The native
 write and edit tools refuse paths outside the daemon's root, including
-symlinked parents.
+symlinked parents, except for the shared documentation cache.
 Because the sandbox hides the user's Git configuration, the daemon resolves
 the configured committer identity outside the sandbox and passes it to
 commands as
@@ -787,8 +791,9 @@ The
 directory must be owned by the current user and have mode 0700.
 Startup rejects an existing directory with any other owner or mode rather than
 changing its permissions.
-.It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME
-Locate configuration and sessions.
+.It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME , Ev XDG_CACHE_HOME
+Locate configuration, sessions, and the shared documentation cache
+.Pq Pa ~/.cache/agentd/docs/ .
 .It Ev AGENTD_ Ns Ar SETTING
 Configuration variables such as
 .Ev AGENTD_PROVIDER ,
@@ -820,6 +825,9 @@ Optional shell configuration sourced by
 .Nm .
 .It Pa ~/.config/agentd/AGENTS.md
 Global instructions included in the system prompt.
+.It Pa ~/.cache/agentd/docs/
+Shared documentation cache consulted by the model before it fetches reference
+material from the network and updated with what it downloads.
 .It Pa ~/.config/agentd/skills/ , Pa ~/.agents/skills/
 Global skill directories, searched after the project skill directories.
 .It Pa ~/.local/state/agentd/sessions/

@@ -9,9 +9,15 @@ val home : unit -> string
 val xdg : var:string -> fallback:string -> string
 
 val config_dir : unit -> string
+val cache_dir : unit -> string
 val state_dir : unit -> string
 val runtime_dir : unit -> string
 val config_script : unit -> string
+
+(* Shared documentation cache for reference material fetched from the network, used by every
+   local agentd agent. [ensure_docs_cache_dir] creates the directory when missing. *)
+val docs_cache_dir : unit -> string
+val ensure_docs_cache_dir : unit -> string option
 
 val mkdir_p : ?shared:bool -> string -> unit
 val ensure_private_dir : string -> (unit, string) result

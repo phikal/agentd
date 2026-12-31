@@ -85,5 +85,6 @@ val command :
   (string * string list, string) result
 
 (* Whether the native write and edit tools may write [path], resolving relative paths against
-   [cwd] and confining writes to [root] (which defaults to [cwd]). *)
+   [cwd] and confining writes to [root] (which defaults to [cwd]) and the shared documentation
+   cache. *)
 val write_allowed : ?root:string -> Config.t -> cwd:string -> string -> bool

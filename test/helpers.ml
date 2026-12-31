@@ -41,6 +41,12 @@ let contains_substring ~sub s =
   let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
   n = 0 || go 0
 
+let index_substring ~sub s =
+  let n = String.length sub in
+  let m = String.length s in
+  let rec go i = if i + n > m then None else if String.sub s i n = sub then Some i else go (i + 1) in
+  go 0
+
 let with_env_var name value f =
   let previous = Sys.getenv_opt name in
   Unix.putenv name value;

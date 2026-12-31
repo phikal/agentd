@@ -635,10 +635,16 @@ is given.
 The model receives the base system prompt
 .Pq plus configured additions ,
 an Environment section
-.Pq working directory, agent id and name when agent tools are enabled, home, OS, shell, local time as HH:MM, model, Git root, available command-line tools ,
+.Pq working directory, agent id and name when agent tools are enabled, home, documentation cache, OS, shell, local time as HH:MM, model, Git root, available command-line tools ,
 discovered
 .Pa AGENTS.md
 instructions and skill descriptions, and the tools.
+The base prompt tells it to prefer locally available documentation
+.Pq manual pages, Fl -help , and project or installed documentation
+and the shared documentation cache
+.Pq Pa ~/.cache/agentd/docs/
+before fetching reference material from the network, and to save what it
+downloads there so other agents on the machine can reuse it.
 .Pp
 .Pa AGENTS.md
 loads from
@@ -724,8 +730,9 @@ to bound unattended prompts, and a container or virtual machine for untrusted
 input.
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
-.It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME , Ev XDG_RUNTIME_DIR
-Locate configuration, sessions, and the daemon registry and sockets.
+.It Ev XDG_CONFIG_HOME , Ev XDG_STATE_HOME , Ev XDG_RUNTIME_DIR , Ev XDG_CACHE_HOME
+Locate configuration, sessions, the daemon registry and sockets, and the
+shared documentation cache.
 .It Ev AGENTD_BIN
 Path to the
 .Nm agentd
@@ -778,6 +785,9 @@ Recorded sessions as JSONL, grouped by encoded working directory.
 .It Pa ~/.local/state/agentd/shell_history
 Interactive prompt history used with
 .Xr rlwrap 1 .
+.It Pa ~/.cache/agentd/docs/
+Shared documentation cache for downloaded reference material, exposed
+read-write in the sandbox.
 .It Pa $XDG_RUNTIME_DIR/agentd/
 Daemon registry entries and Unix sockets.
 .El

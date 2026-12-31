@@ -5,11 +5,14 @@
    daemon serving the run, so the agent cannot read or write outside that directory tree even
    when the session working directory is a subdirectory of it. Only a small default
    set of system directories is exposed read-only; everything else, including /home, is
-   inaccessible unless listed in [sandbox.unveil]. The daemon itself, its provider connections,
-   and the client/daemon Unix sockets stay outside the sandbox, keeping model requests and client
-   and daemon-to-daemon communication working. The native write and edit tools also refuse paths
-   outside the session directory, including symlinked parents; the Git metadata of a linked
-   worktree rooted at the session directory is kept writable so Git commands work there.
+   inaccessible unless listed in [sandbox.unveil]. The shared documentation cache
+   ([Paths.docs_cache_dir]) is exposed read-write in both mechanisms so agents can consult it and
+   save downloaded reference material for reuse by every local agent. The daemon itself, its
+   provider connections, and the client/daemon Unix sockets stay outside the sandbox, keeping
+   model requests and client and daemon-to-daemon communication working. The native write and
+   edit tools also refuse paths outside the session directory, including symlinked parents,
+   except for the shared documentation cache; the Git metadata of a linked worktree rooted at the
+   session directory is kept writable so Git commands work there.
 
    [no_network] (AGENTD_NO_NETWORK) additionally denies shell commands and background tasks
    network access through the same mechanism: bwrap gets a private network namespace and
@@ -359,6 +362,13 @@ let unveil_dirs cfg ~canonical =
   String.split_on_char ':' (Config.string cfg "sandbox.unveil")
   |> List.filter_map (bindable_dir ~canonical)
 
+(* The shared documentation cache, created on demand and exposed read-write (and therefore
+   readable) inside the sandbox so tool commands can maintain it across agents. *)
+let docs_cache_dirs ~canonical =
+  match Paths.ensure_docs_cache_dir () with
+  | Some dir -> Option.to_list (bindable_dir ~canonical dir)
+  | None -> []
+
 (* Build the executable and argv for one shell command with the chosen mechanism. [root] is the
    directory the sandbox confines it to (the daemon's inhabited root); [cwd] is the directory the
    command starts in. *)
@@ -366,11 +376,17 @@ let build mechanism program cfg ~cwd ~root ~deny_network ~confine_files ~argv =
   let (module M) = spec mechanism in
   let cwd = Paths.canonical cwd in
   let root = Paths.canonical root in
+  let docs_cache = docs_cache_dirs ~canonical:M.canonical_paths in
   let read_only =
-    dedup [] (default_read_only_dirs mechanism @ unveil_dirs cfg ~canonical:M.canonical_paths)
+    dedup []
+      (default_read_only_dirs mechanism
+      @ unveil_dirs cfg ~canonical:M.canonical_paths
+      @ docs_cache)
   in
   let writable =
-    dedup [] (writable_dirs cfg @ git_worktree_dirs ~cwd:root @ extra_writable_dirs mechanism)
+    dedup []
+      (writable_dirs cfg @ git_worktree_dirs ~cwd:root @ extra_writable_dirs mechanism
+      @ docs_cache)
   in
   M.command ~program ~cwd ~root ~deny_network ~confine_files ~read_only ~writable ~argv
 
@@ -431,4 +447,9 @@ let write_allowed ?root cfg ~cwd path =
   if not (enabled cfg) then true
   else
     let root = Paths.canonical (Option.value root ~default:cwd) in
-    Paths.is_subpath ~root (resolved_write_target ~cwd path)
+    let target = resolved_write_target ~cwd path in
+    Paths.is_subpath ~root target
+    ||
+    match Paths.ensure_docs_cache_dir () with
+    | Some dir -> Paths.is_subpath ~root:(Paths.canonical dir) target
+    | None -> false

@@ -3,9 +3,9 @@
 (* System prompt assembly: base prompt, environment section, AGENTS.md, and skills.
 
    The model receives the base prompt (plus configured additions and system_prompt_append), an
-   Environment section (working directory, home, OS, shell, local time, model, Git root,
-   available command-line tools), discovered AGENTS.md instructions and skill descriptions, and
-   the tools.
+   Environment section (working directory, home, the shared documentation cache, OS, shell, local
+   time, model, Git root, available command-line tools), discovered AGENTS.md instructions and
+   skill descriptions, and the tools.
 
    AGENTS.md loads from ~/.config/agentd/AGENTS.md first, then from the Git repository root down
    to the current directory (outside Git, only ./AGENTS.md). Skills are discovered at
@@ -32,6 +32,13 @@ let default_system_prompt =
    `echo` separators: the user sees each call on its own, which keeps your work easy to follow \
    and steer. Bash remains useful for searches, pipelines, formatters, and bulk \
    transformations.\n\
+   \n\
+   Prefer documentation that is already available locally before reaching for the network: manual \
+   pages (`man`), `--help`, README and other documentation in the project or installed packages, \
+   and the shared documentation cache named in the Environment section. When you must fetch \
+   reference material from the internet, check that cache first and save what you download there \
+   under a name derived from the source so other agents on this machine can reuse it instead of \
+   fetching it again.\n\
    \n\
    Keep changes focused on the request and consistent with the surrounding code. Avoid \
    abstractions the change doesn't need. Use clear names and structure to show what the code \
@@ -117,6 +124,14 @@ let environment_section ~cwd ~root ~model ~shell ~cfg ?agent_id ?agent_name () =
   (match agent_id with Some id -> line "Agent id" id | None -> ());
   (match agent_name with Some name -> line "Agent name" name | None -> ());
   line "Home directory" (Paths.display_path (Paths.home ()));
+  (match Paths.ensure_docs_cache_dir () with
+   | Some dir ->
+       line "Documentation cache"
+         (Printf.sprintf
+            "%s (shared by all local agents; check it before fetching from the internet and save \
+             downloaded documentation here)"
+            (Paths.display_path dir))
+   | None -> ());
   line "Operating system" (uname_string ());
   line "Command shell" shell;
   line "Current time" (current_time ());

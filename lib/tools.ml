@@ -317,10 +317,18 @@ let unified ~(env : Eio_unix.Stdenv.base) ~old_path ~new_path ~old_text ~new_tex
 let sandbox_write_denied ctx action path =
   if Sandbox.write_allowed ctx.cfg ~root:ctx.root ~cwd:ctx.cwd path then None
   else
+    let cache =
+      match Paths.ensure_docs_cache_dir () with
+      | Some dir ->
+          Printf.sprintf " and the documentation cache %s"
+            (display_tool_path ctx (Paths.canonical dir))
+      | None -> ""
+    in
     Some
-      (Printf.sprintf "%s: %s: write denied: sandbox confines writes to %s" action
+      (Printf.sprintf "%s: %s: write denied: sandbox confines writes to %s%s" action
          (display_tool_path ctx path)
-         (display_tool_path ctx (Paths.canonical ctx.root)))
+         (display_tool_path ctx (Paths.canonical ctx.root))
+         cache)
 
 let write_denied ctx action path =
   match sandbox_write_denied ctx action path with
@@ -739,10 +747,10 @@ let bash_description ?(sandbox = false) ?(network_disabled = false) ~tasks () =
     if sandbox then
       body
       ^ "\n- The filesystem sandbox keeps the directory tree inhabited by the daemon (which \
-         contains the session working directory), /tmp, and any directories listed in \
-         `sandbox.writable` (plus the Git metadata of a linked worktree) writable; only system \
-         directories and any listed in `sandbox.unveil` are readable, so commands that read or \
-         write elsewhere fail."
+         contains the session working directory), /tmp, any directories listed in \
+         `sandbox.writable`, and the shared documentation cache named in the Environment section \
+         writable; only system directories and any listed in `sandbox.unveil` are readable, so \
+         commands that read or write elsewhere fail."
     else body
   in
   if network_disabled then

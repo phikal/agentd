@@ -581,7 +581,7 @@ let test_config () =
           check bool "provider available with the key" true (Config.available keyed def)))
 
 let test_sandbox () =
-  with_isolated_xdg (fun ~dir:_ ~config:_ ~state:_ ->
+  with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
       let root = temp_dir "agentd-sandbox" in
       let cwd = Filename.concat root "proj" in
       let outside = Filename.concat root "outside" in
@@ -644,6 +644,17 @@ let test_sandbox () =
                     | "echo hi" :: "-c" :: s :: _ -> s = shell
                     | _ -> false)
               | Error e -> fail ("unexpected sandbox error: " ^ e));
+              let docs_cache = Option.get (Paths.ensure_docs_cache_dir ()) in
+              check bool "documentation cache lives under the XDG cache" true
+                (docs_cache = Filename.concat dir "cache/agentd/docs"
+                && Sys.file_exists docs_cache && Sys.is_directory docs_cache);
+              (match Sandbox.command cfg ~cwd ~shell ~argv with
+              | Ok (_, args) ->
+                  let joined = String.concat " " args in
+                  let docs = Paths.normalize docs_cache in
+                  check bool "documentation cache bound writable under bwrap" true
+                    (contains_substring ~sub:("--bind " ^ docs ^ " " ^ docs) joined)
+              | Error e -> fail ("unexpected docs cache sandbox error: " ^ e));
               let off = cfg_of (Some "off") in
               check bool "off disables sandbox" false (Sandbox.enabled off);
               (match Sandbox.command off ~cwd ~shell ~argv with
@@ -967,7 +978,24 @@ let test_sandbox () =
                           check bool "worktree git directory writable under seatbelt" true
                             (contains_substring
                                ~sub:("(subpath " ^ Sandbox.Seatbelt.sbpl_literal (Paths.canonical gitdir) ^ ")")
-                               profile)
+                               profile);
+                          let docs = Paths.canonical (Paths.docs_cache_dir ()) in
+                          let docs_literal =
+                            Printf.sprintf "(subpath %s)" (Sandbox.Seatbelt.sbpl_literal docs)
+                          in
+                          let read_region =
+                            match
+                              ( index_substring ~sub:"(allow file-read*" profile,
+                                index_substring ~sub:"(allow file-write*" profile )
+                            with
+                            | Some start, Some stop when stop > start ->
+                                String.sub profile start (stop - start)
+                            | _ -> ""
+                          in
+                          check bool "documentation cache readable under seatbelt" true
+                            (contains_substring ~sub:docs_literal read_region);
+                          check bool "documentation cache writable under seatbelt" true
+                            (contains_substring ~sub:docs_literal profile)
                       | _ -> fail "expected sandbox-exec -p PROFILE COMMAND")
                   | Error e -> fail ("unexpected full seatbelt error: " ^ e)));
           (* Native file tools may only write inside the session directory. *)
@@ -988,6 +1016,11 @@ let test_sandbox () =
           Unix.symlink outside link;
           check bool "symlinked parent denied" false
             (Sandbox.write_allowed on ~cwd (Filename.concat link "x.txt"));
+          let docs_cache = Option.get (Paths.ensure_docs_cache_dir ()) in
+          check bool "documentation cache writable natively" true
+            (Sandbox.write_allowed on ~cwd (Filename.concat docs_cache "manual.txt"));
+          check bool "outside root and documentation cache denied" false
+            (Sandbox.write_allowed on ~cwd (Filename.concat outside "manual.txt"));
           let off = cfg_of (Some "off") in
           check bool "disabled allows outside" true
             (Sandbox.write_allowed off ~cwd (Filename.concat outside "x.txt"))))
@@ -2109,6 +2142,30 @@ let test_prompt_commit_guidance () =
                       check bool "environment carries the local HH:MM time" true
                         (contains_substring ~sub:("- Current time: " ^ hhmm) prompt))))))
 
+(* The base prompt prefers locally available documentation and a shared cache, and the
+   Environment section names the cache directory the model should consult and update. *)
+let test_prompt_docs_guidance () =
+  with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
+      with_env_var "HOME" dir (fun () ->
+          let cwd = temp_dir "agentd-prompt-docs" in
+          Fun.protect
+            ~finally:(fun () -> rm_rf cwd)
+            (fun () ->
+              let cfg = Config.load () in
+              let prompt = Option.value (Prompt.build ~cfg ~cwd ~model:"m" ()) ~default:"" in
+              let cache = Filename.concat dir "cache/agentd/docs" in
+              check bool "default prompt prefers local documentation" true
+                (contains_substring ~sub:"already available locally"
+                   Prompt.default_system_prompt
+                && contains_substring ~sub:"shared documentation cache"
+                     Prompt.default_system_prompt
+                && contains_substring ~sub:"save what you download there"
+                     Prompt.default_system_prompt);
+              check bool "documentation cache directory is created" true
+                (Sys.file_exists cache && Sys.is_directory cache);
+              check bool "environment names the documentation cache" true
+                (contains_substring ~sub:("- Documentation cache: ~/cache/agentd/docs") prompt))))
+
 let test_provider_json () =
   let request : Llm.request =
     {
@@ -2620,6 +2677,7 @@ let tests =
     test_case "task environment" `Quick test_task_environment;
     test_case "child helper" `Quick test_child_wrap;
     test_case "prompt commit guidance" `Quick test_prompt_commit_guidance;
+    test_case "prompt documentation guidance" `Quick test_prompt_docs_guidance;
     test_case "provider request json" `Quick test_provider_json;
     test_case "model inference" `Quick test_model_inference;
     test_case "offline preflight resolution" `Quick test_resolve_cheap;

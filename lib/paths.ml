@@ -14,7 +14,12 @@ let xdg ~var ~fallback =
   match getenv_nonempty var with Some v -> v | None -> Filename.concat (home ()) fallback
 
 let config_dir () = Filename.concat (xdg ~var:"XDG_CONFIG_HOME" ~fallback:".config") "agentd"
+let cache_dir () = Filename.concat (xdg ~var:"XDG_CACHE_HOME" ~fallback:".cache") "agentd"
 let state_dir () = Filename.concat (xdg ~var:"XDG_STATE_HOME" ~fallback:".local/state") "agentd"
+
+(* Shared documentation cache, holding reference material fetched from the network so every
+   local agentd agent can reuse it instead of fetching it again. *)
+let docs_cache_dir () = Filename.concat (cache_dir ()) "docs"
 
 let runtime_dir () =
   match getenv_nonempty "XDG_RUNTIME_DIR" with
@@ -51,6 +56,16 @@ let ensure_private_dir path =
     else Ok ()
   with Unix.Unix_error (error, _, _) ->
     Error (Printf.sprintf "cannot use %s: %s" path (Unix.error_message error))
+
+(* Create the shared documentation cache when it is missing and return its path. Directories
+   follow the umask rather than being private, so a cache pointed at a system-wide location with
+   XDG_CACHE_HOME stays usable by every agent on the machine. *)
+let ensure_docs_cache_dir () =
+  let dir = docs_cache_dir () in
+  try
+    mkdir_p ~shared:true dir;
+    if Sys.is_directory dir then Some dir else None
+  with Sys_error _ | Unix.Unix_error _ -> None
 
 let read_file path =
   let ic = open_in_bin path in
