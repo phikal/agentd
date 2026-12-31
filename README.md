@@ -44,18 +44,19 @@ frames may show model prose in a variable-pitch font.
 
 ## Mode line and file locking
 
-Transcript and queue buffers show the conversation status in the mode line: running or idle,
-the current model, and the run id.
+Transcript and queue buffers show the conversation status in the mode line: running or idle
+and the current model.
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
-`write` or `edit` tool call targets that file, and reverts clean external changes once the run
-finishes. A buffer with unsaved user edits is left unlocked so the user can keep editing it.
+`write` or `edit` tool call targets that file, and reverts clean external changes once the
+prompt finishes. A buffer with unsaved user edits is left unlocked so the user can keep editing
+it.
 
 ## Commands
 
 | Command | Suggested key | Action |
 | --- | --- | --- |
 | `agentd-transcript` | `t` | open a transcript, either a new one with provider/model/effort selection or a close-by transcript |
-| `agentd-do` | `d` | submit a prompt from the minibuffer with the active region as context, queuing it while a run is going |
+| `agentd-do` | `d` | submit a prompt from the minibuffer with the active region as context, queuing it while a prompt is running |
 | `agentd-queue` | `q` | show the pending prompt queue |
 | `agentd-select-provider` | `p` | choose the provider for the next prompt |
 | `agentd-select-model` | `m` | choose the model for the next prompt |
@@ -81,9 +82,9 @@ any `special-mode` buffer.
 
 ## Queueing
 
-While a run is in flight, submitted prompts are appended to the conversation's pending list and
-shown directly above the transcript buffer's input prompt as `queued:` notice lines, as well as
-in the tabulated queue buffer; they start in that order as the current run finishes, each
+While a prompt is in flight, submitted prompts are appended to the conversation's pending list
+and shown directly above the transcript buffer's input prompt as `queued:` notice lines, as well
+as in the tabulated queue buffer; they start in that order as the current prompt finishes, each
 continuing the directory's session so the whole transcript is one agentd conversation. The queue
 buffer's ID column names each entry, and `k` deletes the entry at point without submitting it.
 

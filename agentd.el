@@ -107,12 +107,12 @@ ROOT is a canonical directory name with a trailing slash.  BUFFER is the
 transcript buffer and QUEUE-BUFFER the tabulated prompt queue.  SESSION,
 PROVIDER, MODEL, and EFFORT hold the session values from the last agentd
 record; SELECTED-PROVIDER, -MODEL, and -EFFORT hold explicit choices for the
-next prompt.  PROCESS is the running client process, RUN-ID the last run
-id, PENDING an ordered list of (ID . PROMPT) queue entries shown above the
-transcript prompt and in the queue buffer, PENDING-CONTEXTS an alist of
+next prompt.  PROCESS is the running client process, PENDING an ordered list
+of (ID . PROMPT) queue entries shown above the transcript prompt and in the
+queue buffer, PENDING-CONTEXTS an alist of
 (ID . CONTEXT) for queued prompts that carry context,
 NEXT-QUEUE-ID the next hidden queue id, STDERR accumulated diagnostics,
-LOCAL-PROMPT the user message already rendered for the current run while
+LOCAL-PROMPT the user message already rendered for the current prompt while
 the daemon's matching user record is pending, and LOCKS the file buffers
 temporarily locked while the agent edits them."
   root buffer queue-buffer
@@ -124,7 +124,6 @@ temporarily locked while the agent edits them."
   (selected-model nil)
   (selected-effort nil)
   (process nil)
-  (run-id nil)
   (pending nil)
   (pending-contexts nil)
   (next-queue-id 0)
@@ -200,16 +199,11 @@ project without changing the project's default conversation."
   "Return the mode-line status string for CONVERSATION."
   (if (not conversation)
       ""
-    (let ((run-id (agentd--conversation-run-id conversation))
-          (model (agentd--conversation-model conversation)))
+    (let ((model (agentd--conversation-model conversation)))
       (concat (if (process-live-p (agentd--conversation-process conversation))
                   ":running"
                 ":idle")
-              (if model (concat " " model) "")
-              (if run-id
-                  (format " run:%s"
-                          (substring run-id 0 (min 8 (length run-id))))
-                "")))))
+              (if model (concat " " model) "")))))
 
 (defun agentd--update-mode-lines (conversation)
   "Refresh the mode lines of CONVERSATION's transcript and queue buffers."
@@ -587,12 +581,10 @@ tool output is tab-indented and foldable."
        (agentd--update-mode-lines conversation)))
     ("result"
      (let ((outcome (or (alist-get 'outcome record) "error"))
-           (run-id (alist-get 'run_id record))
            (session-id (alist-get 'session_id record))
            (provider (alist-get 'provider record))
            (model (alist-get 'model record)))
-       (setf (agentd--conversation-run-id conversation) run-id
-             (agentd--conversation-session conversation)
+       (setf (agentd--conversation-session conversation)
              (or (and session-id (not (string-empty-p session-id)) session-id)
                  (agentd--conversation-session conversation))
              (agentd--conversation-provider conversation)
@@ -611,7 +603,7 @@ tool output is tab-indented and foldable."
          (_
           (agentd--line conversation
                          (concat "error: "
-                                 (or (alist-get 'error record) "run failed"))
+                                 (or (alist-get 'error record) "prompt failed"))
                          'error)))
        (agentd--update-mode-lines conversation)))
     ("queued"
@@ -859,8 +851,7 @@ When CONTEXT is non-nil, pass it to the model as prompt context."
                        (not (string-empty-p (string-trim context)))
                        context))
          (text (agentd--with-context prompt context)))
-    (setf (agentd--conversation-run-id conversation) nil
-          (agentd--conversation-local-prompt conversation) text)
+    (setf (agentd--conversation-local-prompt conversation) text)
     (unless (string-empty-p (string-trim prompt))
       (agentd--line conversation (concat "> " text) 'agentd-user))
     (condition-case err
