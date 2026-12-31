@@ -25,7 +25,7 @@ type opts = {
   in_process : bool;
   no_sandbox : bool;
   no_compact : bool;
-  resume : string option;
+  resume : bool;
   provider : string option;
   model : string option;
   effort : string option;
@@ -118,7 +118,11 @@ let no_compact_fields = function
   | true -> [ Jsonu.field "no_compact" (`Bool true) ]
   | false -> []
 
-let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~no_compact ~resume_id ~credentials =
+let resume_fields = function
+  | true -> [ Jsonu.field "resume" (`Bool true) ]
+  | false -> []
+
+let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~no_compact ~resume ~credentials =
   Jsonu.obj
     ([
        Jsonu.field "cwd" (`String cwd);
@@ -129,11 +133,11 @@ let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~no_compact ~resume_i
     @ sandbox_fields sandbox
     @ no_compact_fields no_compact
     @ credential_fields credentials
-    @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
+    @ resume_fields resume)
 
 (* Ask the daemon to resolve the provider and model for [selection], including model inference,
    so one-shot runs and the REPL can fail before taking a prompt. *)
-let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~no_compact ~resume_id
+let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~no_compact ~resume
     ~credentials =
   let params =
     Jsonu.obj
@@ -142,7 +146,7 @@ let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~no_compact
       @ sandbox_fields sandbox
       @ no_compact_fields no_compact
       @ credential_fields credentials
-      @ match resume_id with Some id -> [ Jsonu.field "resume_id" (`String id) ] | None -> [])
+      @ resume_fields resume)
   in
   Client.call ~env conn ~method_name:"resolve" ~params
 
@@ -404,7 +408,7 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted ~run_id (result 
     if verbose then begin
       print_stats result;
       (match Jsonu.get_string "session_id" result with
-      | Some _ -> prerr_plain_line "resume with: agentctl do --resume=latest"
+      | Some _ -> prerr_plain_line "continue with: agentctl continue"
       | None -> ());
       prerr_plain_line "re-attach with: agentctl attach"
     end;
@@ -436,12 +440,12 @@ let emit_event_record ~mode ~cwd event =
     true
   end
 
-let run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~prompt =
+let run_once ~resume ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~prompt =
   let mode = output_mode opts in
   let run_id = Ids.uuid () in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox:(sandbox_of_opts opts)
-      ~no_compact:(no_compact_of_opts opts) ~resume_id:!session ~credentials
+      ~no_compact:(no_compact_of_opts opts) ~resume ~credentials
   in
   (* Plain output streams the same annotations as the REPL, so tool calls and background
      task reports are visible as they happen; structured record modes stream records
@@ -481,7 +485,6 @@ let run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~pro
       prerr_plain_line (error_prefix ^ message);
       1
   | Ok result ->
-      session := Jsonu.get_string "session_id" result;
       report_run_result ~mode ~verbose:opts.verbose ~streamed:(mode = Plain) ~was_interrupted
         ~run_id result
 
@@ -565,7 +568,9 @@ let run_attach ~env ~conn ~daemon ~cwd ~attach ~(opts : opts) =
 (* ---- Interactive REPL ---- *)
 
 type repl_state = {
-  mutable session_id : string option;
+  (* The first prompt starts a fresh session; later prompts continue the directory's, so the
+     REPL never needs to name a session. *)
+  mutable resume : bool;
   mutable selection : Selection.t;
   credentials : credentials;
   mutable pending_context : Repl.shell_run list;
@@ -600,7 +605,7 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
   let sandbox = if no_sandbox then Some "off" else None in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox ~no_compact
-      ~resume_id:state.session_id ~credentials:state.credentials
+      ~resume:state.resume ~credentials:state.credentials
   in
   let on_event, flush_line = stream_renderer ~style ~verbose () in
   let result, _ =
@@ -665,7 +670,7 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
         pending_notice := ""
       end;
       (match Jsonu.get_string "session_id" result with
-      | Some id when id <> "" -> state.session_id <- Some id
+      | Some id when id <> "" -> state.resume <- true
       | _ -> ());
       (match Jsonu.get_string "provider" result with
       | Some p when p <> "" ->
@@ -796,7 +801,7 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
   let style = Style.for_interactive cfg in
   let state =
     {
-      session_id = None;
+      resume = false;
       selection;
       credentials;
       pending_context = [];
@@ -804,14 +809,13 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
   in
   match
     resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox:(sandbox_of_opts opts)
-      ~no_compact:(no_compact_of_opts opts) ~resume_id:opts.resume ~credentials
+      ~no_compact:(no_compact_of_opts opts) ~resume:false ~credentials
   with
   | Error message ->
       prerr_plain_line (error_prefix ^ message);
       1
   | Ok resolved ->
       if opts.verbose then print_selection resolved;
-      state.session_id <- Jsonu.get_string "session_id" resolved;
       (match Jsonu.get_string "model" resolved with
       | Some model when model <> "" ->
           state.selection <- { state.selection with model = Some model }
@@ -1228,23 +1232,8 @@ let sessions_command ~(opts : opts) rest =
       prerr_endline "usage: agentctl sessions [DIR]";
       2
 
-(* Map a resume request to a concrete session id. [Some "latest"] resolves to the newest
-   session for [cwd]. A leading "=" is stripped so that the short spelling "-r=ID" behaves
-   like "--resume=ID". *)
-let normalize_resume_id = function
-  | Some id when String.length id > 1 && id.[0] = '=' ->
-      Some (String.sub id 1 (String.length id - 1))
-  | other -> other
-
-let resolved_resume_id ~cwd ~resume_id =
-  match resume_id with
-  | Some "latest" -> (
-      match Session.newest ~cwd with
-      | Some loaded -> Ok (Some loaded.Session.header.id)
-      | None -> Error "no session to resume for this directory; run 'agentctl sessions'")
-  | other -> Ok other
-
-(* Run prompts in the daemon. *)
+(* Run prompts in the daemon. [opts.resume] continues the directory's newest session;
+   'agentctl do' with no prompt continues it too, while a prompt starts a new session. *)
 let do_main opts rest =
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
@@ -1252,17 +1241,12 @@ let do_main opts rest =
   let cwd = Paths.canonical (Sys.getcwd ()) in
   let cfg = with_daemon_selection ~env ~cwd ~new_daemon:opts.new_daemon cfg in
   let args_text = String.concat " " rest in
-  let resume_opt = normalize_resume_id opts.resume in
-  let resuming = resume_opt <> None in
   let stdin_text =
     if Unix.isatty Unix.stdin then "" else read_all_stdin ()
   in
-  let implicit_resume =
-    if String.trim args_text = "" && String.trim stdin_text = "" && not resuming then
-      Option.map (fun (loaded : Session.loaded) -> loaded.header.id) (Session.newest ~cwd)
-    else None
-  in
-  if implicit_resume = None && String.trim args_text = "" && String.trim stdin_text = "" && not resuming then begin
+  let has_prompt = String.trim args_text <> "" || String.trim stdin_text <> "" in
+  let resume = opts.resume || ((not has_prompt) && Session.newest ~cwd <> None) in
+  if (not has_prompt) && not resume then begin
     prerr_endline
       (Printf.sprintf
          "%sno prompt provided; try 'agentctl do \"your prompt\"', pipe text to 'agentctl \
@@ -1271,24 +1255,14 @@ let do_main opts rest =
     2
   end
   else
-    match resolved_resume_id ~cwd ~resume_id:resume_opt with
-    | Error e ->
-        prerr_plain_line (error_prefix ^ e);
-        1
-    | Ok resume_opt ->
-    let resume_id =
-      match (resume_opt, implicit_resume) with
-      | Some id, _ -> Some id
-      | None, id -> id
-    in
     let selection, model_hint =
-      selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:(resume_id <> None)
+      selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:resume
     in
     (* Preflight locally, without a daemon: a missing provider or an unusable selection must
        fail before anything spawns an idle daemon. Model inference (the /models listing) is
        left to the daemon below. *)
     let local =
-      Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume_id
+      Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume
         ~inherited_session_id:None
     in
     (match local with
@@ -1301,7 +1275,7 @@ let do_main opts rest =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
             resolve_selection ~model_hint ~env conn ~cwd ~selection
-              ~sandbox:(sandbox_of_opts opts) ~no_compact:(no_compact_of_opts opts) ~resume_id
+              ~sandbox:(sandbox_of_opts opts) ~no_compact:(no_compact_of_opts opts) ~resume
               ~credentials)
       with
       | Error e -> Error e
@@ -1318,12 +1292,11 @@ let do_main opts rest =
           | Some model when model <> "" -> { selection with model = Some model }
           | _ -> selection
         in
-        let session = ref resume_id in
         let submit prompt =
           match
             Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd
               (fun conn daemon ->
-                run_once ~session ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials
+                run_once ~resume ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials
                   ~prompt)
           with
           | Ok code -> code
@@ -1404,35 +1377,28 @@ let shell_main opts =
   let cwd = Paths.canonical (Sys.getcwd ()) in
   let cfg = with_daemon_selection ~env ~cwd ~new_daemon:opts.new_daemon cfg in
   let selection, model_hint =
-    selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:(opts.resume <> None)
+    selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:false
   in
-  let resume_opt = normalize_resume_id opts.resume in
-  match resolved_resume_id ~cwd ~resume_id:resume_opt with
+  match
+    Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume:false
+      ~inherited_session_id:None
+  with
   | Error e ->
       prerr_plain_line (error_prefix ^ e);
       1
-  | Ok resume_id -> (
-      let opts = { opts with resume = resume_id } in
-      match
-        Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume_id
-          ~inherited_session_id:None
-      with
-      | Error e ->
-          prerr_plain_line (error_prefix ^ e);
-          1
-      | Ok local_resolved ->
-          let credentials = credentials_of_resolution ~cfg local_resolved in
-          if opts.in_process then
-            shell_with_in_process_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials
-          else
-            (match
-               Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-                   repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
-             with
-            | Ok code -> code
-            | Error e ->
-                prerr_plain_line (error_prefix ^ e);
-                1))
+  | Ok local_resolved ->
+      let credentials = credentials_of_resolution ~cfg local_resolved in
+      if opts.in_process then
+        shell_with_in_process_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials
+      else
+        (match
+           Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
+               repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
+         with
+        | Ok code -> code
+        | Error e ->
+            prerr_plain_line (error_prefix ^ e);
+            1)
 
 (* 'agentctl attach': follow a run already executing in the daemon. *)
 let attach_main opts rest =

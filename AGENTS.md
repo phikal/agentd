@@ -31,7 +31,7 @@ the target directory.
 Modules under `lib/`:
 
 - `types.ml`: canonical `item` log, usage accounting, and item JSON conversion.
-- `session.ml`: JSONL session files, selection records, listing, and resume handles.
+- `session.ml`: JSONL session files, selection records, listing, and directory continuation.
 - `config.ml` and `selection.ml`: setting registry, provider definitions, and precedence
   (request > resumed session > config/env).
 - `prompt.ml`: system prompt, environment section, `AGENTS.md`, and skills.
@@ -64,7 +64,7 @@ unit tests reach them without the binaries.
 
 The examples built on the CLI rather than on new core code live on their own branches rather
 than in this tree: `examples/mail` is an email front end that drives `agentctl do --json` and
-`--resume` from IMAP and SMTP, `examples/tui` is a curses front end with a prompt queue built
+`continue` from IMAP and SMTP, `examples/tui` is a curses front end with a prompt queue built
 on `agentctl do --json`, `examples/web` is a local web interface with the same prompt queue,
 `examples/irc` is a local IRC server whose channels are agentd sessions, `examples/emacs`
 is an Emacs client, and `examples/todo` is an unattended TODO worker built on `agentctl do --json`.

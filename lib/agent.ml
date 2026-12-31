@@ -44,7 +44,7 @@ type run_request = {
   root : string;
   prompt : string;
   selection : Selection.t;
-  resume_id : string option;
+  resume : bool;
   inherited_session_id : string option;
   on_event : event -> unit;
   cancel : Cancel.t;
@@ -72,19 +72,19 @@ let empty_result ~provider ~model ~effort ~outcome ?error ?session_id () =
 let usage_has_values (u : Types.usage) =
   u.input <> None || u.output <> None || u.cached <> None || u.cache_write <> None || u.cost <> None
 
-(* Load the session a run will resume, if any. *)
-let load_existing ~cwd ~resume_id =
-  match resume_id with
-  | None -> Ok None
-  | Some id -> (
-      match Session.find ~cwd id with
-      | Some loaded -> Ok (Some loaded)
-      | None ->
-          Error
-            (Printf.sprintf
-               "no session matching %s for this directory; run 'agentctl sessions' to list \
-                recorded sessions"
-               id))
+(* Load the session a run will continue, if any. A request that asks to continue attaches to
+   the directory's newest session, so a missing one is an error rather than a fresh start.
+   [inherited_session_id] carries the daemon's continuation between consecutive runs in a
+   directory; if that file disappeared, the run starts a new session. *)
+let load_existing ~cwd ~resume ~inherited_session_id =
+  if resume then
+    match Session.newest ~cwd with
+    | Some loaded -> Ok (Some loaded)
+    | None -> Error "no session to continue for this directory"
+  else
+    match inherited_session_id with
+    | None -> Ok None
+    | Some id -> Ok (Session.by_id ~cwd id)
 
 type resolution = {
   existing : Session.loaded option;
@@ -97,12 +97,9 @@ type resolution = {
 
 (* Cheap local half of [resolve]: load the session, layer the selection, and check the
    provider. No network access. *)
-let resolve_cheap ~(cfg : Config.t) ~(requested : Selection.t) ~cwd ~resume_id
+let resolve_cheap ~(cfg : Config.t) ~(requested : Selection.t) ~cwd ~resume
     ~inherited_session_id =
-  let resume_id =
-    match resume_id with Some id -> Some id | None -> inherited_session_id
-  in
-  match load_existing ~cwd ~resume_id with
+  match load_existing ~cwd ~resume ~inherited_session_id with
   | Error message -> Error message
   | Ok existing ->
       let session_selection =
@@ -125,8 +122,8 @@ let resolve_cheap ~(cfg : Config.t) ~(requested : Selection.t) ~cwd ~resume_id
 (* Fully resolve provider and model for a request, running model inference when needed. Shared
    by the run loop and the [resolve] protocol method so clients can fail before a prompt. *)
 let resolve ~model_hint ~preflight ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
-    ~(requested : Selection.t) ~cwd ~resume_id ~inherited_session_id ~cancel =
-  match resolve_cheap ~cfg ~requested ~cwd ~resume_id ~inherited_session_id with
+    ~(requested : Selection.t) ~cwd ~resume ~inherited_session_id ~cancel =
+  match resolve_cheap ~cfg ~requested ~cwd ~resume ~inherited_session_id with
   | Error message -> Error message
   | Ok resolved -> (
       let def = resolved.provider_def in
@@ -148,7 +145,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
   in
   match
     resolve ~model_hint:None ~preflight:false ~env ~cfg ~requested:req.selection ~cwd:req.cwd
-      ~resume_id:req.resume_id ~inherited_session_id:req.inherited_session_id
+      ~resume:req.resume ~inherited_session_id:req.inherited_session_id
       ~cancel:req.cancel
   with
   | exception Cancel.Cancelled -> finish_early `Interrupted ()

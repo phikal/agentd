@@ -33,14 +33,11 @@ let canonical_command name =
   match List.assoc_opt name command_aliases with Some name -> name | None -> name
 
 let allowed_options = function
-  | "do" ->
-      [ "json"; "verbose"; "new"; "no-sandbox"; "no-compact"; "resume"; "provider"; "model";
-        "effort" ]
-  | "continue" ->
+  | "do" | "continue" ->
       [ "json"; "verbose"; "new"; "no-sandbox"; "no-compact"; "provider"; "model"; "effort" ]
   | "shell" ->
-      [ "verbose"; "new"; "in-process"; "no-sandbox"; "no-compact"; "resume"; "provider";
-        "model"; "effort" ]
+      [ "verbose"; "new"; "in-process"; "no-sandbox"; "no-compact"; "provider"; "model";
+        "effort" ]
   | "attach" -> [ "json"; "verbose" ]
   | "sessions" | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" ->
       [ "json" ]
@@ -57,7 +54,6 @@ let supplied_options (opts : Client_ui.opts) =
       ("--in-process", opts.in_process);
       ("--no-sandbox", opts.no_sandbox);
       ("--no-compact", opts.no_compact);
-      ("--resume", opts.resume <> None);
       ("--provider", opts.provider <> None);
       ("--model", opts.model <> None);
       ("--effort", opts.effort <> None);
@@ -104,10 +100,6 @@ let no_compact_doc =
   "Disable automatic compaction for the runs this client starts, without changing the \
    configuration of the daemon serving other clients."
 
-let resume_doc =
-  "Resume a session by ID or unique prefix, or 'latest' for the most recent session. Use \
-   'agentctl sessions' to list recorded sessions."
-
 let provider_doc = "Select the provider for this run."
 
 let model_doc =
@@ -123,10 +115,6 @@ let in_process_term = Arg.(value & flag & info [ "in-process" ] ~doc:in_process_
 let no_sandbox_term = Arg.(value & flag & info [ "no-sandbox" ] ~doc:no_sandbox_doc)
 let no_compact_term = Arg.(value & flag & info [ "no-compact" ] ~doc:no_compact_doc)
 
-let resume_term =
-  Arg.(
-    value & opt (some string) None & info [ "r"; "resume" ] ~docv:"ID" ~doc:resume_doc)
-
 let provider_term =
   Arg.(
     value & opt (some string) None
@@ -141,7 +129,7 @@ let effort_term =
 
 (* ---- Invocation name and argv rewriting ---- *)
 
-let value_options = [ "-r"; "--resume"; "-p"; "--provider"; "-m"; "--model"; "-e"; "--effort" ]
+let value_options = [ "-p"; "--provider"; "-m"; "--model"; "-e"; "--effort" ]
 
 (* Return the requested subcommand, if the first positional argument names one, and whether
    help or version output was requested. Options that take a separate value are skipped
@@ -226,7 +214,6 @@ let print_command_help command =
       ("in-process", "--in-process", in_process_doc);
       ("no-sandbox", "--no-sandbox", no_sandbox_doc);
       ("no-compact", "--no-compact", no_compact_doc);
-      ("resume", "-r, --resume=ID", resume_doc);
       ("provider", "-p, --provider=NAME", provider_doc);
       ("model", "-m, --model=ID", model_doc);
       ("effort", "-e, --effort=LEVEL", effort_doc);
@@ -291,7 +278,7 @@ let run (opts : Client_ui.opts) =
         | Ok () -> (
             match subcommand with
             | "do" -> Client_ui.do_main opts rest
-            | "continue" -> Client_ui.do_main { opts with resume = Some "latest" } rest
+            | "continue" -> Client_ui.do_main { opts with resume = true } rest
             | "shell" when rest = [] -> Client_ui.shell_main opts
             | "shell" ->
                 prerr_endline "agentctl: shell takes no arguments";
@@ -354,7 +341,7 @@ let reexec_under_rlwrap () =
         let argv = Array.of_list ((rlwrap :: history) @ (self :: extra)) in
         (try Unix.execve rlwrap argv env with Unix.Unix_error _ -> ())
 
-let make_opts json verbose new_daemon in_process no_sandbox no_compact resume provider model effort
+let make_opts json verbose new_daemon in_process no_sandbox no_compact provider model effort
     prompt_args =
   Client_ui.
     {
@@ -364,7 +351,7 @@ let make_opts json verbose new_daemon in_process no_sandbox no_compact resume pr
       in_process;
       no_sandbox;
       no_compact;
-      resume;
+      resume = false;
       provider;
       model;
       effort;
@@ -402,7 +389,7 @@ let cmd =
   let opts_term =
     Term.(
       const make_opts $ json_term $ verbose_term $ new_term $ in_process_term
-      $ no_sandbox_term $ no_compact_term $ resume_term $ provider_term $ model_term $ effort_term
+      $ no_sandbox_term $ no_compact_term $ provider_term $ model_term $ effort_term
       $ prompt_args_term)
   in
   let protect f = try f () with Sys_error message when message = "Broken pipe" -> 0 in

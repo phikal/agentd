@@ -5,7 +5,7 @@ clients:
   system. If possible, it is isolated to only write files in the directory it
   manages.
 - `agentctl` is the user interface. Its `do` subcommand runs one prompt to
-  completion, `continue` resumes the newest session, and `shell` provides an
+  completion, `continue` continues the newest session, and `shell` provides an
   interactive line-oriented REPL. It also administers daemons, recorded
   sessions, and runs: inspect status, attach to a run, or stop a daemon tree.
   All of it communicates with the closest daemon.
@@ -26,8 +26,8 @@ agentctl shell                      # interactive REPL; !cmd runs a shell comman
 
 The user interface starts the daemon that inhabits the directory on demand.
 `agentctl list`, `agentctl status`, and `agentctl stop` inspect and manage it.
-Use `agentctl continue` (or `agentctl do --resume=latest`) to continue the
-newest session and `agentctl attach` to follow the directory's active run.
+Use `agentctl continue` to continue the directory's newest session and
+`agentctl attach` to follow the directory's active run.
 A symbolic link to `agentctl` under another name can suggest a provider or
 model for new sessions.
 

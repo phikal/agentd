@@ -44,15 +44,6 @@ _agentd_models()
     _agentd_words "$values" "$current"
 }
 
-_agentd_sessions()
-{
-    local id rest values=$'latest\n'
-    while read -r id rest; do
-        [[ -n $id && $id != no ]] && values+="$id"$'\n'
-    done < <(command agentctl sessions 2>/dev/null)
-    _agentd_words "$values" "$1"
-}
-
 _agentd_runs()
 {
     local id rest values=
@@ -73,7 +64,7 @@ _agentd_selected_provider()
                 provider=${COMP_WORDS[i]-}
                 ;;
             --provider=*) provider=${word#*=} ;;
-            -m|--model|-r|--resume|-e|--effort) ((i += 1)) ;;
+            -m|--model|-e|--effort) ((i += 1)) ;;
         esac
     done
     printf '%s' "$provider"
@@ -98,7 +89,6 @@ _agentd_prompt_options()
             _agentd_models "$provider" "$current"
             return 0
             ;;
-        -r|--resume) _agentd_sessions "$current"; return 0 ;;
         -e|--effort) _agentd_words 'none minimal low medium high' "$current"; return 0 ;;
         --help) _agentd_help_format "$current"; return 0 ;;
     esac
@@ -119,14 +109,6 @@ _agentd_prompt_options()
                 [[ -n $id ]] && values+="$id"$'\n'
             done < <(command agentctl models ${provider:+"$provider"} 2>/dev/null)
             _agentd_prefixed_words "$values" "$current" '--model='
-            return 0
-            ;;
-        --resume=*)
-            local values=$'latest\n' id rest
-            while read -r id rest; do
-                [[ -n $id && $id != no ]] && values+="$id"$'\n'
-            done < <(command agentctl sessions 2>/dev/null)
-            _agentd_prefixed_words "$values" "$current" '--resume='
             return 0
             ;;
         --effort=*) _agentd_prefixed_words 'none minimal low medium high' "$current" '--effort='; return 0 ;;
@@ -152,9 +134,9 @@ _agentd_daemon_completion()
 _agentctl_options_for()
 {
     case $1 in
-        do) printf '%s' '-e -h -m -p -r -v --effort --help --json --model --new --no-compact --no-sandbox --provider --resume --verbose --version' ;;
+        do) printf '%s' '-e -h -m -p -v --effort --help --json --model --new --no-compact --no-sandbox --provider --verbose --version' ;;
         continue) printf '%s' '-e -h -m -p -v --effort --help --json --model --new --no-compact --no-sandbox --provider --verbose --version' ;;
-        shell|repl) printf '%s' '-e -h -m -p -r -v --effort --help --in-process --model --new --no-compact --no-sandbox --provider --resume --verbose --version' ;;
+        shell|repl) printf '%s' '-e -h -m -p -v --effort --help --in-process --model --new --no-compact --no-sandbox --provider --verbose --version' ;;
         attach) printf '%s' '-h -v --help --json --verbose --version' ;;
         sessions|list|status|queue|providers|models|stop|kill)
             printf '%s' '-h --help --json --version'
@@ -174,7 +156,7 @@ _agentctl_completion()
         word=${COMP_WORDS[i]-}
         case $word in
             --) break ;;
-            -p|--provider|-m|--model|-r|--resume|-e|--effort) ((i += 1)) ;;
+            -p|--provider|-m|--model|-e|--effort) ((i += 1)) ;;
             -*) ;;
             *)
                 if [[ -z $command ]]; then

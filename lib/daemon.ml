@@ -732,15 +732,15 @@ let start_run (st : state) (run : Runs.run) ~cwd ~params =
     | Some fields -> ignore (Runs.append run fields)
     | None -> ()
   in
-  let explicit_resume = Jsonu.get_string "resume_id" params <> None in
+  let resume = Jsonu.get_bool "resume" params = Some true in
   let run_request inherited_session_id : Agent.run_request =
     {
       cwd;
       root = st.daemon.root;
       prompt = run.prompt;
       selection = selection_of_params params;
-      resume_id = Jsonu.get_string "resume_id" params;
-      inherited_session_id = (if explicit_resume then None else inherited_session_id);
+      resume;
+      inherited_session_id = (if resume then None else inherited_session_id);
       on_event;
       cancel = run.cancel;
       remote = (fun ~path ~tool ~args -> forward_tool st ~path ~tool ~args);
@@ -808,10 +808,10 @@ let handle_resolve (st : state) conn ~id ~params =
   | _ ->
       let cfg = config_of_params st params in
       let requested = selection_of_params params in
-      let resume_id = Jsonu.get_string "resume_id" params in
+      let resume = Jsonu.get_bool "resume" params = Some true in
       (match
          Agent.resolve ~model_hint:(Jsonu.get_string "model_hint" params)
-           ~preflight:true ~env:st.env ~cfg ~requested ~cwd ~resume_id
+           ~preflight:true ~env:st.env ~cfg ~requested ~cwd ~resume
            ~inherited_session_id:None ~cancel:(Cancel.create ())
        with
       | Error message -> Protocol.send conn (Protocol.error ~id message)

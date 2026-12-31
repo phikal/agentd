@@ -12,7 +12,6 @@
 .Op Fl -new
 .Op Fl -no-sandbox
 .Op Fl -no-compact
-.Op Fl r , Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
 .Op Fl e , Fl -effort Ar level
@@ -35,7 +34,6 @@
 .Op Fl -in-process
 .Op Fl -no-sandbox
 .Op Fl -no-compact
-.Op Fl r , Fl -resume Op = Ns Ar id
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
 .Op Fl e , Fl -effort Ar level
@@ -90,7 +88,7 @@ and administers running daemons and their recorded state.
 .Cm agentctl do
 runs one prompt to completion and exits.
 .Cm agentctl continue
-resumes the most recent session for the current directory, with an optional
+continues the most recent session for the current directory, with an optional
 follow-up prompt.
 .Cm agentctl shell
 .Pq alias Cm repl
@@ -237,24 +235,6 @@ disable automatic compaction for the runs this client starts, as if
 were
 .Cm 0 .
 The daemon's configuration is unchanged, so its other runs still compact.
-.It Fl r , Fl -resume Op = Ns Ar id
-With
-.Cm do
-and
-.Cm shell ,
-resume a session by
-.Ar id
-or unique prefix, or
-.Cm latest
-for the most recent session for this directory.
-A short option takes its value with an equals sign
-.Pq Fl r Ns = Ns Ar id .
-Use
-.Cm agentctl sessions
-to list the sessions recorded for this directory.
-With
-.Cm do ,
-resuming without a prompt continues where the session stopped.
 .It Fl p , Fl -provider Ar name
 With
 .Cm do ,
@@ -302,14 +282,12 @@ Piped or redirected input is appended after positional prompt arguments as
 context; when there are no arguments, that input becomes the prompt.
 With neither a positional prompt nor standard input,
 .Nm
-resumes the most recent session for the current directory, if one exists.
-Use
-.Fl -resume Ns = Ns Cm latest
-to resume the newest session explicitly, including when supplying a follow-up
-prompt.
+continues the most recent session for the current directory, if one exists.
+Sessions belong to their directory and are never named by id on the command
+line.
 Use
 .Cm agentctl continue
-to resume the newest session by name, and
+to continue the directory's newest session with a follow-up prompt, and
 .Cm agentctl shell
 for an interactive conversation.
 All output is strictly line-oriented: complete plain-text lines with no cursor
@@ -319,7 +297,7 @@ One-shot and
 output never contains escape sequences.
 The final assistant message and tool annotations go to standard output.
 Queue and retry notices go to standard error as they happen; the provider and
-model, usage statistics, and the resume and re-attach hints go to standard
+model, usage statistics, and the continue and re-attach hints go to standard
 error and are shown only with
 .Fl -verbose ;
 errors always go to standard error.
@@ -351,11 +329,7 @@ also carries
 .Cm served_model .
 Errors and warnings go to standard error in both modes.
 .It Cm continue Op Ar prompt ...
-Run a prompt in the most recent session for the current directory, like
-.Cm agentctl do
-with
-.Fl -resume Ns = Ns Cm latest
-implicitly selected.
+Run a prompt in the most recent session for the current directory.
 The prompt is optional; without one, the session continues where it stopped.
 .It Cm shell , Cm repl
 Run the interactive read-eval-print loop described under
@@ -363,10 +337,11 @@ Run the interactive read-eval-print loop described under
 .Cm repl
 is accepted as an alias for
 .Cm shell .
-The provider, model, and reasoning effort selection is fixed by the options and
-resumed session with which
+The provider, model, and reasoning effort selection is fixed by the options with
+which
 .Cm agentctl shell
-was started.
+was started; later prompts continue the directory's session under that
+selection.
 There are no slash commands that change it.
 .It Cm attach Op Ar id
 Follow a run already executing in the daemon instead of starting a new one.
@@ -384,6 +359,8 @@ List recorded sessions for
 .Ar directory
 (default: current directory), newest first, with each session's id, timestamp,
 provider and model, user turn count, and a preview of its first prompt.
+Sessions are listed for inspection only:
+a directory's conversation is its newest session.
 This reads session files directly and never starts a daemon.
 With
 .Fl -json
@@ -583,9 +560,9 @@ Runs for the same working directory execute one at a time in submission order.
 A prompt submitted while another run is active for that directory waits in the
 queue and reports its position on standard error.
 Unless
-.Fl -resume
-is explicitly given, a queued prompt inherits the session of the nearest
-predecessor that produced one, so overlapping prompts share a conversation.
+.Cm agentctl continue
+is used, a queued prompt inherits the session of the nearest predecessor that
+produced one, so overlapping prompts share a conversation.
 Cancelling a queued run removes it from the queue without executing it.
 The daemon never formats output for the user; every rendered byte is produced
 by the client.
@@ -698,7 +675,7 @@ and retry notices
 .Pq Ql retrying
 are written to standard error as they happen; in a record stream they are also
 records of their own.
-The provider and model, usage statistics, and the resume and re-attach hints are
+The provider and model, usage statistics, and the continue and re-attach hints are
 written to standard error only when
 .Fl -verbose
 is given.
@@ -875,13 +852,13 @@ git diff | agentctl do "review these changes"
 Continue the newest session, then update its recorded selection explicitly:
 .Bd -literal -offset indent
 agentctl continue "then update the changelog"
-agentctl do --resume=SESSION_ID "use this exact session"
+agentctl continue --provider mock --model mock "use another model"
 .Ed
 .Pp
 Start an interactive session:
 .Bd -literal -offset indent
 agentctl shell
-agentctl shell --resume=latest --provider mock --model mock
+agentctl shell --provider mock --model mock
 .Ed
 .Pp
 Process a file of prompts and shell escapes without printing prompt markers:
@@ -947,7 +924,7 @@ and
 branches of the source repository drive
 .Cm agentctl do Fl -json
 and
-.Fl -resume ;
+.Cm agentctl continue ;
 .Cm make examples
 checks them out as git worktrees under
 .Pa etc/ .

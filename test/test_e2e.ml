@@ -116,8 +116,13 @@ let test_e2e_model_alias () =
         (contains_substring ~sub:model shell.stderr);
       check (option string) "explicit selection wins" (Some "other")
         (run [ "--model"; "other"; "override" ]);
-      check (option string) "resume keeps the session model" (Some "other")
-        (run [ "--resume=latest"; "resume" ]))
+      let resumed =
+        run_proc ~prog:do_link ~args:[ "continue"; "--json"; "resume" ] ~env:(env_of t [])
+          ~cwd:t.proj ()
+      in
+      check int "continue exits successfully" 0 (exit_code resumed);
+      check (option string) "continue keeps the session model" (Some "other")
+        (Jsonu.get_string "model" (List.hd (json_lines resumed.stdout))))
 
 let test_e2e_oneshot () =
   with_integration ~script_text:"text hello from mock\nusage in=7 out=3\nend-turn\n" "oneshot"
@@ -919,13 +924,13 @@ let test_e2e_no_compact () =
       check int "no-compact run does not compact" 0 (seeds first.stdout);
       check (option string) "no-compact run answers from the first turn"
         (Some "first answer") (Jsonu.get_string "text" (result_fields first.stdout));
-      let resumed = agentd_do t [ "--provider"; "mock"; "--json"; "--resume=latest"; "again" ] [] in
+      let resumed = agent_continue t [ "--provider"; "mock"; "--json"; "again" ] [] in
       check int "resumed run exit 0" 0 (exit_code resumed);
       check int "a run without the flag compacts" 1 (seeds resumed.stdout);
       check (option string) "the answer follows the compaction"
         (Some "second answer") (Jsonu.get_string "text" (result_fields resumed.stdout));
       let off =
-        agentd_do t [ "--provider"; "mock"; "--json"; "--no-compact"; "--resume=latest"; "on" ] []
+        agent_continue t [ "--provider"; "mock"; "--json"; "--no-compact"; "on" ] []
       in
       check int "resumed no-compact run exit 0" 0 (exit_code off);
       check int "no-compact still holds for a resumed session" 0 (seeds off.stdout);
@@ -961,7 +966,7 @@ let test_e2e_no_compact () =
           check bool "daemon registers" true (wait_for_file socket 10.));
       let first = agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
       check int "run on a no-compact daemon exit 0" 0 (exit_code first);
-      let resumed = agentd_do t [ "--provider"; "mock"; "--json"; "--resume=latest"; "again" ] [] in
+      let resumed = agent_continue t [ "--provider"; "mock"; "--json"; "again" ] [] in
       check int "resumed run on a no-compact daemon exit 0" 0 (exit_code resumed);
       check int "the no-compact daemon does not compact" 0 (seeds resumed.stdout);
       check (option string) "the daemon serves both turns"
@@ -1003,8 +1008,7 @@ let test_e2e_resume () =
   let script =
     "text first answer\nusage in=4 out=1\nend-turn\n\
      text second answer\nusage in=5 out=2\nend-turn\n\
-     text third answer\nusage in=6 out=3\nend-turn\n\
-     text fourth answer\nusage in=7 out=4\nend-turn\n"
+     text third answer\nusage in=6 out=3\nend-turn\n"
   in
   with_integration ~script_text:script "resume" (fun t ->
       let first = agentd_do t [ "--provider"; "mock"; "--json"; "one" ] [] in
@@ -1012,9 +1016,8 @@ let test_e2e_resume () =
       let records = json_lines first.stdout in
       let result_record = List.find (fun j -> Jsonu.get_string "type" j = Some "result") records in
       let sid = Option.get (Jsonu.get_string "session_id" result_record) in
-      let second =
-        agentd_do t [ "--provider"; "mock"; "--json"; "--resume"; sid; "two" ] []
-      in
+      (* 'agentctl continue' continues the directory's session without naming it. *)
+      let second = agent_continue t [ "--provider"; "mock"; "--json"; "two" ] [] in
       check int "second exit 0" 0 (exit_code second);
       let second_records = json_lines second.stdout in
       let second_result =
@@ -1024,51 +1027,42 @@ let test_e2e_resume () =
         (Jsonu.get_string "text" second_result);
       check (option string) "same session" (Some sid)
         (Jsonu.get_string "session_id" second_result);
-      (* 'agentctl sessions' lists this directory's sessions; a bare --resume is a usage
-         error now that listing has its own subcommand. *)
+      (* 'agentctl sessions' lists this directory's sessions for inspection. *)
       let listed = agentctl t [ "sessions" ] [] in
       check int "sessions listing exit 0" 0 (exit_code listed);
       check bool "listing shows the session" true (contains_substring ~sub:sid listed.stdout);
       check bool "listing shows the first prompt" true
         (contains_substring ~sub:"one" listed.stdout);
-      let bare = agentd_shell t [ "--resume" ] [] in
-      check int "bare --resume is a usage error" 2 (exit_code bare);
-      (* --resume=latest resumes the newest session even with a prompt, and -r=ID accepts
-         the equals form. *)
-      let latest =
-        agentd_do t [ "--provider"; "mock"; "--json"; "--resume=latest"; "three" ] []
+      (* Sessions are not addressable by id: --resume is an unknown option. *)
+      let rejected =
+        agentd_do t [ "--provider"; "mock"; "--json"; "--resume"; sid; "three" ] []
       in
-      check int "latest resume exit 0" 0 (exit_code latest);
-      let latest_session =
+      check int "--resume is rejected" 2 (exit_code rejected);
+      let rejected_short = agentd_do t [ "--provider"; "mock"; "-r"; sid; "three" ] [] in
+      check int "-r is rejected" 2 (exit_code rejected_short);
+      (* 'agentctl continue' continues the directory's newest session with a prompt. *)
+      let continued = agent_continue t [ "--provider"; "mock"; "--json"; "three" ] [] in
+      check int "continue exit 0" 0 (exit_code continued);
+      let continued_session =
         List.find_opt (fun j -> Jsonu.get_string "type" j = Some "session")
-          (json_lines latest.stdout)
+          (json_lines continued.stdout)
       in
-      check (option string) "--resume=latest keeps the session" (Some sid)
-        (Option.bind latest_session (fun j -> Jsonu.get_string "id" j));
-      check bool "--resume=latest sends the prompt" true
+      check (option string) "continue keeps the session" (Some sid)
+        (Option.bind continued_session (fun j -> Jsonu.get_string "id" j));
+      check bool "continue sends the prompt" true
         (List.exists
            (fun j ->
              Jsonu.get_string "kind" j = Some "user" && Jsonu.get_string "text" j = Some "three")
-           (json_lines latest.stdout));
-      let short =
-        agentd_do t [ "--provider"; "mock"; "--json"; "-r=" ^ sid; "four" ] []
-      in
-      check int "-r=ID exit 0" 0 (exit_code short);
-      check bool "-r=ID keeps the session" true
-        (List.exists
-           (fun j ->
-             Jsonu.get_string "type" j = Some "session" && Jsonu.get_string "id" j = Some sid)
-           (json_lines short.stdout));
+           (json_lines continued.stdout));
       (* Session file holds all the prompts and answers. *)
       with_env_var "XDG_STATE_HOME" t.state (fun () ->
-          let loaded = Option.get (Session.find ~cwd:t.proj sid) in
+          let loaded = Option.get (Session.by_id ~cwd:t.proj sid) in
           let user_texts =
             List.filter_map
               (function Types.User { text; origin = None } -> Some text | _ -> None)
               loaded.items
           in
-          check (list string) "all user prompts"
-            [ "one"; "two"; "three"; "four" ] user_texts))
+          check (list string) "all user prompts" [ "one"; "two"; "three" ] user_texts))
 
 let test_e2e_parent_daemon () =
   with_integration
@@ -1207,7 +1201,8 @@ let test_e2e_subagent () =
             (Registry.find_by_root (Paths.canonical sub) = None));
       (* A path outside the daemon root is refused instead of spawning elsewhere. *)
       let second =
-        agentd_do t [ "--provider"; "mock"; "--model"; "mock"; "--resume=latest"; "--json"; "again" ]
+        agent_continue t
+          [ "--provider"; "mock"; "--model"; "mock"; "--json"; "again" ]
           env
       in
       check int "second parent prompt exits 0" 0 (exit_code second);
@@ -1400,20 +1395,9 @@ let test_e2e_interrupt_group () =
             let records = json_lines result.stdout in
             check bool "partial assistant saved" true
               (List.exists (fun j -> Jsonu.get_string "kind" j = Some "assistant") records);
-            let session_id =
-              List.find_map
-                (fun j ->
-                  if Jsonu.get_string "type" j = Some "session" then Jsonu.get_string "id" j
-                  else None)
-                records
-            in
-            let follow =
-              match session_id with
-              | Some id ->
-                  agentd_do t [ "--provider"; "mock"; "--resume"; id; "second" ]
-                    []
-              | None -> fail "no session record in interrupt output"
-            in
+            check bool "a session record precedes the interrupted run" true
+              (List.exists (fun j -> Jsonu.get_string "type" j = Some "session") records);
+            let follow = agent_continue t [ "--provider"; "mock"; "second" ] [] in
             check int "follow-up exit 0" 0 (exit_code follow);
             (* A fresh daemon would reset the mock script cursor and replay turn one instead. *)
             check string "same daemon answered follow-up" "second answer\n" follow.stdout))
@@ -2110,8 +2094,8 @@ let test_e2e_continue () =
         (Jsonu.get_string "text" third_result);
       let do_help = agentd_do t [ "--help" ] [] in
       check int "agentctl do help exits 0" 0 (exit_code do_help);
-      check bool "agentctl do help documents latest resume" true
-        (contains_substring ~sub:"latest" do_help.stdout))
+      check bool "agentctl do help omits --resume" false
+        (contains_substring ~sub:"--resume" do_help.stdout))
 
 (* Piped REPL input produces no prompt text on stdout, and escape sequences in a line are
    removed before the line becomes a prompt. *)
@@ -2694,7 +2678,7 @@ let test_e2e_cli_usage () =
       check bool "list --help names the subcommand" true
         (contains_substring ~sub:"agentctl list - " list_help.stdout);
       check bool "list --help omits unrelated options" false
-        (contains_substring ~sub:"--resume" list_help.stdout);
+        (contains_substring ~sub:"--new" list_help.stdout);
       let version = agentctl t [ "version" ] [] in
       check int "version exits 0" 0 (exit_code version);
       check string "version prints the version" (Version.version ^ "\n") version.stdout;

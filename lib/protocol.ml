@@ -28,15 +28,16 @@
      kill | shutdown -                          stopping (forceful)
      cancel          run_id?                    no response
 
-   [resolve] accepts provider, model, effort, and resume_id, and returns the resolved
-   selection without running a prompt. [resolve] and [prompt] also accept optional
-   api_key_env and api_key fields: when both are nonempty, the daemon overlays that key on its
-   environment for this request only. This lets a client's current credential replace a stale
-   key in a long-lived daemon without persisting the key in the session or run journal. The
+   [resolve] accepts provider, model, effort, and resume, and returns the resolved
+   selection without running a prompt. [resume] continues the newest session recorded for the
+   request's directory; sessions are never named by id. [resolve] and [prompt] also accept
+   optional api_key_env and api_key fields: when both are nonempty, the daemon overlays that key
+   on its environment for this request only. This lets a client's current credential replace a
+   stale key in a long-lived daemon without persisting the key in the session or run journal. The
    fields travel only over the user-only local socket and are never included in provider
    traces.
 
-   [prompt] also accepts after, provider, model, effort, and resume_id; a [prompt]
+   [prompt] also accepts after, provider, model, effort, and resume; a [prompt]
    whose [run_id] already exists attaches to that run instead of starting a second one. [prompt]
    and [attach] events: queued (with [ahead], the number of
    runs ahead), started (session id, resolved selection, auto-selected and resumed flags),
@@ -80,7 +81,7 @@ type conn = {
 
 (* Wire protocol generation reported by [status] and checked by every client before it sends a
    request. Daemons built before the field existed report nothing, which reads as 0. *)
-let version = 11
+let version = 12
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
   let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in

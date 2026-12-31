@@ -3,8 +3,9 @@
 (* JSONL session files: append-only conversation records with a session header.
 
    Sessions live under $XDG_STATE_HOME/agentd/sessions/<encoded-cwd>/ and are named
-   <timestamp>_<uuid>.jsonl; the UUID is the session id shown by the banner and accepted by
-   --resume. Files are append-only and flushed at each newline.
+   <timestamp>_<uuid>.jsonl; the UUID is the session id recorded in the header and reported in
+   structured output. A directory's conversation is its newest session; sessions are not
+   addressed by id from the command line. Files are append-only and flushed at each newline.
 
    The first line is the header: [type] = session, [version] (record format, currently 1),
    agentd_version, id, timestamp (UTC), cwd, and the selection at session creation (provider,
@@ -186,9 +187,6 @@ let create ~cwd ~selection =
 
 let append_record path record = append_line path (record_to_json record)
 
-let is_uuid_prefix prefix id =
-  String.length prefix <= String.length id && String.sub id 0 (String.length prefix) = prefix
-
 let session_files ~cwd =
   let dir = Paths.sessions_dir ~cwd in
   match (try Some (Sys.readdir dir) with Sys_error _ -> None) with
@@ -206,13 +204,9 @@ let list ~cwd =
          let tb = (try (Unix.stat b.path).Unix.st_mtime with _ -> 0.) in
          if ta <> tb then compare tb ta else compare b.header.timestamp a.header.timestamp)
 
-let find ~cwd prefix =
-  let matches =
-    List.filter
-      (fun loaded -> is_uuid_prefix prefix loaded.header.id)
-      (list ~cwd)
-  in
-  match matches with [ one ] -> Some one | first :: _ -> Some first | [] -> None
+(* Exact lookup for daemon-side session inheritance between runs in a directory. *)
+let by_id ~cwd id =
+  List.find_opt (fun loaded -> loaded.header.id = id) (list ~cwd)
 
 let newest ~cwd = match list ~cwd with first :: _ -> Some first | [] -> None
 

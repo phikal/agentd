@@ -130,7 +130,7 @@ Provider, model, and effort selection resolves field by field, from highest
 first: the explicit request
 .Pq Fl -provider , Fl -model , Fl -effort
 of a prompt client,
-the resumed session's recorded selection, then the daemon's configuration: the
+the continued session's recorded selection, then the daemon's configuration: the
 selection options given to
 .Nm ,
 then environment and script settings.
@@ -477,9 +477,9 @@ A hint can match part of a model name, such as a family or variant.
 For equally good matches, the client prefers recent runs on live daemons,
 starting with the current directory, then provider defaults.
 Only the selected provider's chat catalog is queried.
-Explicit options take precedence, and resuming a session ignores the link name.
+Explicit options take precedence, and continuing a session ignores the link name.
 .Pp
-When no model is selected (no flag, resumed session, environment setting, or
+When no model is selected (no flag, continued session, environment setting, or
 provider default) ,
 .Nm
 asks the provider's
@@ -728,9 +728,9 @@ Conversations are recorded as append-only JSONL files under
 defaulting to
 .Pa ~/.local/state/agentd/sessions/<encoded-cwd>/ ,
 flushed at each line.
-A session is resumed by id or unique prefix, or continued as the most recent
-session for its directory; the selection it recorded is reused field by field
-unless the request overrides it.
+A session is continued as the most recent session for its directory; sessions
+are not addressed by id from the command line. The selection the session
+recorded is reused field by field unless the request overrides it.
 Sessions untouched for more than
 .Ev AGENTD_SESSION_RETENTION_DAYS
 (default 30) days are pruned when a new session is created in their directory.

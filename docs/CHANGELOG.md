@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- `--resume`/`-r` and the `resume_id` request parameter are gone: sessions are no
+  longer addressable by id from the command line, and a directory's conversation
+  is its newest session. `agentctl continue` continues that session, `agentctl do`
+  without a prompt continues it too, and a plain prompt in the same directory still
+  inherits the session of the previous run. `agentctl sessions` remains a read-only
+  listing for inspection. The `resolve` and `prompt` methods take a `resume`
+  boolean instead of `resume_id`, and the wire protocol is now generation 12.
+
 - Daemons can now spawn temporary subagents and agents in a containment tree can
   communicate as a group. The new `subagent` tool starts a daemon rooted at an
   existing subdirectory of the calling daemon's root, runs a delegated prompt

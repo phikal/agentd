@@ -1039,10 +1039,12 @@ let test_session () =
           let loaded = Option.get (Session.parse_file path) in
           check int "two items" 2 (List.length loaded.items);
           check (option string) "last selection" (Some "other") loaded.last_selection.Selection.model;
-          check bool "find by prefix" true
-            (match Session.find ~cwd (String.sub header.id 0 8) with
+          check bool "lookup by exact id" true
+            (match Session.by_id ~cwd header.id with
             | Some l -> l.header.id = header.id
             | None -> false);
+          check bool "lookup by a prefix does not match" true
+            (Session.by_id ~cwd (String.sub header.id 0 8) = None);
           check string "newest" header.id (Option.get (Session.newest ~cwd)).header.id;
           let _, cost = Session.total_usage loaded.items in
           check (option (float 0.0001)) "cost total" (Some 0.5) cost;
@@ -2115,7 +2117,7 @@ let test_resolve_cheap () =
       let cfg = Config.load () in
       let requested = Selection.normalize { Selection.provider = Some "cfgprov"; model = None; effort = None } in
       (match
-         Agent.resolve_cheap ~cfg ~requested ~cwd:dir ~resume_id:None
+         Agent.resolve_cheap ~cfg ~requested ~cwd:dir ~resume:false
            ~inherited_session_id:None
        with
       | Error e -> fail ("expected the offline preflight to succeed: " ^ e)
@@ -2126,7 +2128,7 @@ let test_resolve_cheap () =
             resolved.model);
       let unknown = Selection.normalize { Selection.provider = Some "nope"; model = None; effort = None } in
       match
-        Agent.resolve_cheap ~cfg ~requested:unknown ~cwd:dir ~resume_id:None
+        Agent.resolve_cheap ~cfg ~requested:unknown ~cwd:dir ~resume:false
           ~inherited_session_id:None
       with
       | Ok _ -> fail "an unknown provider must not pass the offline preflight"
@@ -2287,7 +2289,7 @@ let test_discovery_cancellation () =
           selection =
             Selection.normalize
               { Selection.provider = Some "ollama"; model = None; effort = None };
-          resume_id = None;
+          resume = false;
           inherited_session_id = None;
           on_event =
             (fun (event : Agent.event) ->
