@@ -27,12 +27,13 @@
 <main>
 
 <p>
-<code>etc/irc/agentd-ircd</code> is a small localhost IRC server whose channels are agentd
-sessions. Any IRC client can connect to <code>127.0.0.1:6667</code>; join a channel and every
-message sent there becomes a prompt, answered in the channel by the <code>agentd</code>
-nickname. Each channel is its own session and workspace, and follow-up messages resume the
-channel's session, so the model still sees what it did earlier. Private messages to the
-server nickname use separate per-sender sessions.
+<code>etc/irc/agentd-ircd</code> is a small localhost IRC server whose channels and private
+messages are separate agentd workspaces and conversations. Any IRC client can connect to
+<code>127.0.0.1:6667</code>; join a channel and every message sent there becomes a prompt,
+answered in the channel by the <code>agentd</code> nickname. Each channel is its own workspace
+and session, and follow-up messages continue the channel's session, so the model still sees
+what it did earlier. Private messages to the server nickname use separate per-sender
+conversations.
 </p>
 
 <p>
@@ -51,8 +52,8 @@ out.
 #room: &lt; <var>agentd</var>&gt; hello.py prints hello, world.</samp></pre>
 
 <p>
-The second answer came from a run resuming the first message's session, so the model saw the
-file it had written and its earlier answer. The channel's workspace under
+The second answer came from an <code>agentctl continue</code> run in the channel's workspace,
+so the model saw the file it had written and its earlier answer. The channel's workspace under
 <code>AGENTD_IRC_DIR</code> holds the created <code>hello.py</code>.
 </p>
 
@@ -70,9 +71,10 @@ client and join a channel, for example in irssi:
 <code>/connect 127.0.0.1 6667</code> and <code>/join #room</code>. Provider credentials and
 selection are agentd's usual configuration: <code>AGENTD_PROVIDER</code>,
 <code>AGENTD_MODEL</code>, the provider credential variables, and
-<code>$XDG_CONFIG_HOME/agentd/config.sh</code> are inherited by each <code>agentctl do</code>
-run (<a href="index.html#configuring-agentd">Configuring agentd</a>). Nothing in the core is IRC-aware: the server drives
-<code>agentctl do --json</code> and <code>--resume</code>.
+<code>$XDG_CONFIG_HOME/agentd/config.sh</code> are inherited by each <code>agentctl</code>
+run (<a href="index.html#configuring-agentd">Configuring agentd</a>). Nothing in the core is
+IRC-aware: the server drives <code>agentctl do --json</code> for the first message in a
+workspace and <code>agentctl continue --json</code> afterwards.
 </p>
 
 <h2>Configuration</h2>
@@ -93,7 +95,7 @@ table are in
     <code>agentctl</code>).</li>
 <li><code>AGENTD_IRC_TIMEOUT</code> -- seconds allowed for one agent run (default
     <code>120</code>).</li>
-<li><code>AGENTD_IRC_STATE_FILE</code> -- channel-to-session mappings, in
+<li><code>AGENTD_IRC_STATE_FILE</code> -- conversation-to-workspace mappings, in
     <code>$XDG_STATE_HOME/agentd/irc/sessions.json</code> by default.</li>
 </ul>
 
@@ -113,18 +115,19 @@ unattended runs.
 
 <p>
 <code>python3 etc/irc/test_irc.py</code> runs the server against the real
-<code>agentctl do</code> and the scripted mock provider with an isolated XDG environment and
-checks channel and private-message routing, separate sessions, resume behavior, sender
-filtering, automatic channel sessions, and basic IRC client commands. It prints one
-<code>ok:</code> line per check:
+<code>agentctl</code> and the scripted mock provider with an isolated XDG environment and
+checks channel and private-message routing, separate workspace sessions, continuation
+behavior, sender filtering, automatic channel sessions, and basic IRC client commands. It
+prints one <code>ok:</code> line per check:
 </p>
 
 <details>
 <summary>End-to-end test output</summary>
 <pre>
 ok: a new private session starts at the first scripted turn
-ok: a resumed session advances to the second scripted turn
-ok: channel and private sessions are separate
+ok: a continued session advances to the second scripted turn
+ok: channel and private workspaces are recorded
+ok: conversations use different workspace directories
 ok: conversations use different sessions
 ok: disallowed sender gets no answer
 ok: a newly joined channel gets its own session

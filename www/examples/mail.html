@@ -30,12 +30,12 @@
 <code>etc/mail/agentd-mail</code> is a worked example of composing agentd as a Unix tool: it
 connects an agent to an ordinary email account. Mail sent to the agent's address becomes a
 prompt, the final answer is mailed back with <code>In-Reply-To</code> and <code>References</code>
-headers so an ordinary mail client shows the exchange as one thread, and each thread is one
-agentd session, so a reply continues the same conversation. Nothing in the core is
-email-aware: it drives <code>agentctl do --json</code> and <code>--resume</code>.
+headers so an ordinary mail client shows the exchange as one thread, and the mailbox directory
+is one agentd conversation, so a reply continues the same conversation. Nothing in the core is
+email-aware: it drives <code>agentctl do --json</code> and <code>agentctl continue --json</code>.
 </p>
 
-<svg viewBox="0 0 780 165" width="780" height="165" role="img" aria-label="a mail client sends mail over SMTP to a mailbox; agentd-mail reads it over IMAP, runs agentctl do --json against agentd, which calls the provider, and mails the answer back over SMTP as a threaded reply.">
+<svg viewBox="0 0 780 165" width="780" height="165" role="img" aria-label="a mail client sends mail over SMTP to a mailbox; agentd-mail reads it over IMAP, runs agentctl do/continue --json against agentd, which calls the provider, and mails the answer back over SMTP as a threaded reply.">
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L8,4 L0,8 Z" fill="currentColor"/>
@@ -65,7 +65,7 @@ email-aware: it drives <code>agentctl do --json</code> and <code>--resume</code>
   <g fill="currentColor" text-anchor="middle" font-size="11">
     <text x="140" y="44">SMTP</text>
     <text x="270" y="44">IMAP</text>
-    <text x="465" y="44">agentctl do --json</text>
+    <text x="465" y="44" font-size="10.5">agentctl do/continue</text>
     <text x="505" y="137">Re: subject, In-Reply-To, References</text>
     <text x="390" y="114">SMTP</text>
   </g>
@@ -122,13 +122,14 @@ MIME-Version: 1.0
 4 is the answer to 2+2.
 
 agentd-mail: 1 unseen message(s) in INBOX
-agentd-mail: mail from bob@example.com in thread &lt;a@example.com&gt; (session new)
+agentd-mail: mail from bob@example.com in thread &lt;a@example.com&gt;
 agentd-mail: running: agentctl do --json --provider mock
-agentd-mail: replied to bob@example.com (new session 7b6e1553-347b-40a9-8659-77b7ea1076b5)
+agentd-mail: replied to bob@example.com in thread &lt;a@example.com&gt;
 </pre>
 
-<p>A follow-up to that thread resumes the session with <code>--resume</code>, so the model sees
-the earlier exchange, and the reply extends the <code>References</code> chain.</p>
+<p>A follow-up to that thread runs <code>agentctl continue --json</code> in the mailbox
+directory, so the model sees the earlier exchange, and the reply extends the
+<code>References</code> chain.</p>
 
 <h2>The files</h2>
 
@@ -151,9 +152,9 @@ the earlier exchange, and the reply extends the <code>References</code> chain.</
 
 <p>
 <code>python3 etc/mail/test_mail.py</code> runs the poller against a fake IMAP and SMTP server
-with the real <code>agentctl do</code> and the scripted mock provider, and checks threading,
-session reuse, the filters, and <code>--dry-run</code>. It prints one <code>ok:</code> line
-per check:
+with the real <code>agentctl</code> and the scripted mock provider, and checks threading,
+continuing the session, the filters, and <code>--dry-run</code>. It prints one
+<code>ok:</code> line per check:
 </p>
 
 <details>
@@ -167,13 +168,11 @@ ok: reply sets In-Reply-To to the incoming Message-ID
 ok: reply References starts the chain
 ok: reply body is the agent's answer
 ok: handled message is marked seen
-ok: thread is keyed by its root Message-ID
 ok: answered message id is recorded
 ok: one reply sent for the follow-up
 ok: follow-up reply answers the follow-up message
 ok: follow-up reply extends the References chain
-ok: follow-up resumed the same mock session
-ok: thread still maps to the original session
+ok: follow-up continued the same mock session
 ok: one agentd session file was created for both messages
 ok: no replies for disallowed, self-sent, or automated mail
 ok: ignored mail is marked seen

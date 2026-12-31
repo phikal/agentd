@@ -28,51 +28,71 @@
 
 <p>
 <code>etc/tui/agentd-tui</code> is a small full-screen front end built on
-<code>agentctl do --json</code>, in the same Python 3 and standard-library spirit as the
-<a href="mail.html">mail front end</a>. It shows the conversation above an input line and a
-status bar, and it queues prompts: the second prompt below was typed while the first run was
-still going, so it waited in the queue and then started as a run resuming the same session.
+<code>agentctl do --json</code>, <code>agentctl continue --json</code>, and
+<code>agentctl attach --json</code>, in the same Python 3 and standard-library spirit as the
+<a href="mail.html">mail front end</a>. On startup it offers a new transcript or a run known
+to the daemon to replay; a prompt afterwards continues that run's session. The transcript is
+plain text with semantic markers, tool output is folded behind its tool call until
+<kbd>Tab</kbd> shows it, and prompts typed while a run is working are queued and can be
+edited, reordered, started, or deleted before they run.
+</p>
+
+<p>
+In the example, a prompt is running and a second prompt has been queued, then the final
+screen after the queued prompt has continued the conversation. Both were produced in an
+80x24 terminal with the scripted <code>mock</code> provider:
 </p>
 
 <pre><samp>&gt; <kbd>write and run a hello world script</kbd>
-agentctl do: mock | mock
 [write] hello.py
-  created hello.py (1 line, 22 bytes)
+
+
 
   queued: <kbd>what does hello.py print?</kbd>
 &gt;
- mock | mock | working                           queued 1
+ mock | mock | running                                                 queued 1</samp></pre>
 
-&gt; <kbd>write and run a hello world script</kbd>
-agentctl do: mock | mock
+<p>
+The first screen shows the queued prompt on its own row directly above the input line, with
+its depth on the right of the status bar. The empty rows of the transcript pane are shortened
+here. The status bar names the provider and model (and the effort when one is set), reads
+<code>running</code> or <code>idle</code>, and shows the queue depth and the run id on the
+right.
+</p>
+
+<pre><samp>&gt; <kbd>write and run a hello world script</kbd>
 [write] hello.py
-  created hello.py (1 line, 22 bytes)
 [bash] python3 hello.py
-  hello, world
 Wrote hello.py and ran it: it prints hello, world.
 &gt; <kbd>what does hello.py print?</kbd>
+[bash] python3 hello.py
 hello.py prints hello, world.
 
 
 
 
 &gt;
- mock | mock | idle</samp></pre>
+ mock | mock | idle                                                run <var>b1758c3d</var></samp></pre>
 
 <p>
-These are the screens the TUI draws in an 80x24 terminal, made with the scripted
-<code>mock</code> provider: first while the first run is still working and a second prompt
-is queued, then the final screen. The empty rows of the transcript pane between the answer
-and the input line are shortened here. The bottom row is the status bar, which names the
-provider and model and reads <code>queued 1</code> while a prompt is waiting.
+The second screen is the finished conversation. The queued prompt started with
+<code>agentctl continue --json</code>, so the model still has <code>hello.py</code> and its
+own earlier answer in context; the first prompt of a transcript runs
+<code>agentctl do --json</code>. The run id is shortened to its first eight characters.
+With <kbd>Tab</kbd> pressed, the folded tool output is shown tab-indented beneath each call,
+as in <code>agentctl shell</code>:
 </p>
+
+<pre><samp>[write] hello.py
+	created hello.py (1 line, 22 bytes)
+[bash] python3 hello.py
+	hello, world</samp></pre>
 
 <h2>How it is put together</h2>
 
 <ul>
 <li><code>[write] hello.py</code> -- a tool call rendered from the record stream, with its
-    result indented underneath; the TUI indents result rows by two spaces while the REPL uses
-    a tab.</li>
+    result folded underneath until <kbd>Tab</kbd> shows or hides all tool output together.</li>
 <li><code>Wrote hello.py and ran it...</code> -- the assistant text of the first run.</li>
 <li><code>[bash] python3 hello.py</code> -- the second tool call of the run, rendered from
     the same record stream.</li>
@@ -81,17 +101,50 @@ provider and model and reads <code>queued 1</code> while a prompt is waiting.
     input line instead of becoming transcript lines, so their output cannot interleave with
     the run in front of them.</li>
 <li><code>&gt; what does hello.py print?</code> -- the same prompt dequeued: the TUI started
-    <code>agentctl do --json --resume <var>SESSION</var></code> for it, so the model still has
-    the file it wrote and its own answer in context.</li>
-<li>the status bar -- <code>working</code> while a run is in flight, and the queue depth on
-    the right when prompts are waiting.</li>
+    <code>agentctl continue --json</code> for it, so the model still has the file it wrote
+    and its own answer in context.</li>
+<li>the status bar -- <code>running</code> while a run is in flight and <code>idle</code>
+    otherwise, with the pending selection when one has been chosen.</li>
 </ul>
 
+<h2>Provider, model, and effort selection</h2>
+
 <p>
-Keys: <kbd>Enter</kbd> sends or queues, <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts,
-<kbd>C-u</kbd> clears the input line or, when it is empty, drops the newest queued prompt,
-<kbd>C-c</kbd> interrupts the running turn or quits when idle, <kbd>C-d</kbd> quits when idle
-with an empty input line, and <kbd>PgUp</kbd>/<kbd>PgDn</kbd> scroll the transcript.
+<code>/provider</code> opens a picker of the configured providers from <code>agentctl
+providers</code> (showing unavailable ones and the reason) and an automatic entry;
+<code>/provider <var>ID</var></code> selects directly and <code>/provider auto</code> returns
+to the configured provider. <code>/model</code> opens a picker of the current provider's
+models from <code>agentctl models</code>, with an <code>auto</code> entry that infers one from
+the provider's <code>/models</code> listing, and <code>/model <var>ID</var></code> selects
+directly. <code>/effort</code> chooses <code>default</code>, <code>low</code>,
+<code>medium</code>, <code>high</code>, or <code>max</code>. The selection is passed to the
+next prompt as <code>--provider</code>, <code>--model</code>, and <code>--effort</code>;
+changing the provider resets the model to <code>auto</code> so a model id from the old
+provider is not carried over.
+</p>
+
+<h2>Queueing and keys</h2>
+
+<p>
+<kbd>Enter</kbd> sends or queues, <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts,
+<kbd>Tab</kbd> shows or hides tool output, <kbd>C-u</kbd> clears the input line or, when it
+is empty, drops the newest queued prompt, <kbd>C-c</kbd> interrupts the running turn or quits
+when idle, <kbd>C-d</kbd> quits when idle with an empty input line and no queued prompts, and
+<kbd>PgUp</kbd>/<kbd>PgDn</kbd> scroll the transcript.
+</p>
+
+<p>
+<code>/queue</code> opens the pending queue for editing: <kbd>Up</kbd> and <kbd>Down</kbd>
+select a queued prompt, <kbd>Enter</kbd> or <kbd>e</kbd> loads it into the input line (save
+with <kbd>Enter</kbd>, cancel with <kbd>Esc</kbd>), <kbd>s</kbd> starts it now when idle,
+<kbd>k</kbd> deletes it, <kbd>u</kbd> and <kbd>d</kbd> move it up or down, and <kbd>q</kbd>
+closes the view. On startup, when the daemon for the directory knows runs, a picker offers a
+new transcript or one of those runs to attach to; choosing a run replays its journal through
+<code>agentctl attach --json</code>, and a prompt afterwards continues its session. Without
+a daemon, or when no runs exist, the transcript starts empty.
+</p>
+
+<p>
 The script and its notes are in
 <a href="https://github.com/phikal/agentd/blob/examples/tui/README.md">etc/tui/README.md</a>.
 </p>

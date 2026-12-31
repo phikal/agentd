@@ -76,11 +76,12 @@ The default timeout is <code>bash.timeout</code> (2 minutes); the model can pass
 <code>timeout_seconds</code> up to <code>bash.timeout_max</code> (30 minutes), or ask for
 <code>background</code> directly to start a task without waiting at all. Tasks are bound to the
 session that started them, and they keep running across client invocations because the daemon
-keeps them alive, not the client. <code>wait</code> takes a timeout (<code>task.wait_timeout</code>,
-10 minutes by default) and a <code>kill</code> flag to stop the task; the
-<code>[task]</code> report also names its exit status or signal. <code>no_tasks</code>
-(<code>AGENTD_NO_TASKS=1</code>) removes the whole mechanism, including the <code>wait</code>
-tool.
+keeps them alive, not the client. <code>wait</code> takes a timeout
+(<code>task.wait_timeout</code>, 10 minutes by default) and a <code>kill</code> flag to stop the
+task; the <code>[task]</code> report also names its exit status or signal.
+<code>task.max_running</code> (<code>AGENTD_TASK_MAX_RUNNING</code>, 32 by default) bounds
+concurrent tasks, and <code>no_tasks</code> (<code>AGENTD_NO_TASKS=1</code>) removes the whole
+mechanism, including the <code>wait</code> tool.
 </p>
 
 <p>
@@ -109,7 +110,7 @@ Agents in the group address each other with <code>message</code> (a name, id,
 <code>parent</code>, or <code>all</code>), read pending messages and finished-subagent
 reports with <code>messages</code>, and list the group with <code>agents</code>. Incoming
 messages and completion reports are also appended at the receiving agent's next turn boundary
-as <code>agent_note</code> records. <code>agent_name</code>
+as synthetic user records with origin <code>agent_note</code>. <code>agent_name</code>
 (<code>AGENTD_AGENT_NAME</code>) names an agent, <code>no_subagents</code>
 (<code>AGENTD_NO_SUBAGENTS=1</code>) removes the subagent and messaging tools, and
 <code>subagent.max_running</code> (8 by default) and <code>subagent.wait_timeout</code>

@@ -27,10 +27,11 @@
 
 <p>
 <code>etc/todo/agentd-todo</code> is a small unattended front end for agentd, built on
-<code>agentctl do --json</code>. It scans TODO files and TODO comments under the current
-directory, sends new or changed notes to the agent in one prompt, resumes the same session for
-later batches, and waits for file changes while idle. Nothing in the core is TODO-aware: the
-script decides what to ask and when, and every batch is an ordinary <code>agentctl do</code> run.
+<code>agentctl do --json</code> and <code>agentctl continue --json</code>. It scans TODO files
+and TODO comments under the current directory, sends new or changed notes to the agent in one
+prompt, continues the directory's session for later batches, and waits for file changes while
+idle. Nothing in the core is TODO-aware: the script decides what to ask and when, and every
+batch is an ordinary <code>agentctl</code> run.
 </p>
 
 <p>
@@ -59,11 +60,12 @@ Added the usage line to greet.sh, committed it, and dropped the resolved note.
 agentd-todo: no pending notes; watching ~/project</samp></pre>
 
 <p>
-The batch was one <code>agentctl do --json</code> run. The script took the session id from the
-leading <code>type=session</code> record and passes <code>--resume=<var>ID</var></code> for every
-later batch, so the whole session is one conversation unless <code>--new</code> asks for a
-sub-agent. <code>--json</code> passes the record stream through unchanged; without it the script
-renders the same line-oriented annotations <code>agentctl do</code> prints.
+The first batch was one <code>agentctl do --json</code> run; once its leading
+<code>type=session</code> record shows a session exists, every later batch runs
+<code>agentctl continue --json</code> in the same directory, so the whole run is one
+conversation unless <code>--new</code> asks for a sub-agent. <code>--json</code> passes the
+record stream through unchanged; without it the script renders the same line-oriented
+annotations <code>agentctl</code> prints.
 </p>
 
 <h2>What counts as a note</h2>
@@ -105,8 +107,8 @@ separately.
 Run it in the directory the agent should work on. <code>-p</code>/<code>--provider</code>,
 <code>-m</code>/<code>--model</code>, <code>-e</code>/<code>--effort</code>,
 <code>--new</code>, and <code>-v</code>/<code>--verbose</code> are passed to
-<code>agentctl do</code>; provider selection, credentials, <code>AGENTD_MOCK_SCRIPT</code>, and
-<code>config.sh</code> are read by <code>agentctl do</code> as usual; see
+<code>agentctl</code>; provider selection, credentials, <code>AGENTD_MOCK_SCRIPT</code>, and
+<code>config.sh</code> are read by <code>agentctl</code> as usual; see
 <a href="index.html#configuring-agentd">Configuring agentd</a>.
 <code>AGENTD_TODO_AGENTCTL</code> overrides the client executable (default
 <code>agentctl</code> on <code>PATH</code>), which both runs the prompts and checks for the
@@ -125,9 +127,9 @@ timeout, say -- the script reports <code>agentd-todo: no agentd running for
 
 <p>
 <kbd>Ctrl-C</kbd> while idle exits 0. <kbd>Ctrl-C</kbd> during a run cancels the run in the
-daemon and prompts on standard input for a correction: a line is resubmitted in the same
-session, an empty line retries the batch prompt, and end-of-file or a second
-<kbd>Ctrl-C</kbd> exits 130.
+daemon and prompts on standard input for a correction: a line is resubmitted as a
+<code>continue</code> prompt in the same session, an empty line retries the batch prompt, and
+end-of-file or a second <kbd>Ctrl-C</kbd> exits 130.
 </p>
 
 <h2>Security</h2>

@@ -27,11 +27,11 @@
 <main>
 
 <p>
-<code>agentctl shell</code> with no arguments reads complete lines with a plain <code>&gt;</code> prompt
-and never enters raw mode. Two prompts were asked here: the first made the model write
-<code>hello.py</code> and run it, a <code>!python3 hello.py</code> shell escape ran the file
-directly, and the second was a follow-up in the same conversation before Ctrl-D ended the
-session.
+<code>agentctl shell</code> (also accepted as <code>agentctl repl</code>) with no arguments
+reads complete lines with a plain <code>&gt;</code> prompt and never enters raw mode. Two
+prompts were asked here: the first made the model write <code>hello.py</code> and run it, a
+<code>!python3 hello.py</code> shell escape ran the file directly, and the second was a
+follow-up in the same conversation before Ctrl-D ended the session.
 </p>
 
 <pre>
@@ -74,11 +74,15 @@ output; the next prompt still runs against the same session.
 Attached to a terminal, the REPL colors assistant text, tool lines, and errors and rings
 the completion bell; the example here contains no escape sequences (it was made with
 <code>NO_COLOR</code> set), and piped or redirected output never has any unless color is
-forced. <code>ui.color</code> (<code>AGENTD_UI_COLOR</code>) and
-<code>ui.bell</code> (<code>AGENTD_UI_BELL</code>) control it, and with the default
-<code>ui.color=auto</code> the environment decides: <code>NO_COLOR</code>,
-<code>CLICOLOR=0</code>, and <code>TERM=dumb</code> switch color off, while
-<code>CLICOLOR_FORCE</code> and <code>FORCE_COLOR</code> switch it on even off a terminal.
+forced. <code>ui.color</code> (<code>AGENTD_UI_COLOR</code>),
+<code>ui.bell</code> (<code>AGENTD_UI_BELL</code>), and
+<code>ui.notify</code> (<code>AGENTD_UI_NOTIFY</code>) control color, the completion bell,
+and OSC 9 job-finished notifications, and with the default <code>ui.color=auto</code> the
+environment decides: <code>NO_COLOR</code>, <code>CLICOLOR=0</code>, and
+<code>TERM=dumb</code> switch color off, while <code>CLICOLOR_FORCE</code> and
+<code>FORCE_COLOR</code> switch it on even off a terminal. Notifications are sent only on
+terminals known to support OSC 9 (iTerm2, WezTerm, and kitty) unless
+<code>ui.notify=on</code> forces them.
 In a terminal, <code>agentctl shell</code> re-executes itself under
 <a href="https://github.com/hanslub42/rlwrap">rlwrap(1)</a> when it is installed, giving
 arrow-key line editing and prompt history in

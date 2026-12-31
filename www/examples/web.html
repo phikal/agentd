@@ -28,17 +28,18 @@
 
 <p>
 <code>etc/web/agentd-web</code> is a small local web interface built on the same
-<code>agentctl do --json</code> records as the <a href="tui.html">terminal front end</a>. It
-serves one conversation for the directory it was started in: the transcript, an input box, an
-interrupt button, and a prompt queue that the browser polls for and updates as runs progress.
-Nothing in the core is web-aware.
+<code>agentctl do --json</code> and <code>agentctl continue --json</code> records as the
+<a href="tui.html">terminal front end</a>. It serves one conversation for the directory it was
+started in: the transcript, provider and model dropdowns, an input box, an interrupt button,
+and a prompt queue that the browser polls for and updates as runs progress. Nothing in the
+core is web-aware.
 </p>
 
 <p>
 In the example, the second prompt arrives while the first run is still working, so it waits in
-the queue and then starts as a run resuming the same session. The panels show the transcript pane
-and the queue section as produced with the scripted <code>mock</code> provider, with the status
-line from the page header:
+the queue and then starts as a run continuing the same session. The panels show the transcript
+pane and the queue section as produced with the scripted <code>mock</code> provider, with the
+status line from the page header:
 </p>
 
 <pre><samp>&gt; <kbd>write and run a hello world script</kbd>
@@ -67,7 +68,7 @@ mock | mock | idle</samp></pre>
 The first screen shows the queue above the input box while the first run is in flight, with
 the second prompt waiting and the status line naming the queue depth. The second screen is
 the finished conversation: the queued prompt started with
-<code>agentctl do --json --resume <var>SESSION</var></code>, so the model still has
+<code>agentctl continue --json</code>, so the model still has
 <code>hello.py</code> and its own earlier answer in context.
 </p>
 
@@ -84,9 +85,10 @@ Run it in the directory the agent should work on, then open
 <a href="http://127.0.0.1:8000/">http://127.0.0.1:8000/</a>. <code>--port</code> selects
 another port, the listen address is always loopback, and <code>AGENTD_WEB_AGENTCTL</code>
 overrides the <code>agentctl</code> executable. Provider selection, credentials,
-<code>AGENTD_MOCK_SCRIPT</code>, and <code>config.sh</code> are read by <code>agentctl do</code>
-as usual; <a href="index.html#configuring-agentd">Configuring agentd</a> shows the shared
-settings.
+<code>AGENTD_MOCK_SCRIPT</code>, and <code>config.sh</code> are read by <code>agentctl</code>
+as usual, and the provider and model dropdowns above the transcript set
+<code>--provider</code> and <code>--model</code> for later prompts;
+<a href="index.html#configuring-agentd">Configuring agentd</a> shows the shared settings.
 </p>
 
 <h2>How it is put together</h2>
@@ -97,18 +99,25 @@ settings.
 <li><code>queued: what does hello.py print?</code> -- a prompt submitted while the first run
     was in flight. The <code>drop</code> button beside it removes it from the queue before it
     runs.</li>
-<li><code>Interrupt</code> -- sends <code>SIGINT</code> to the running <code>agentctl do</code> process,
+<li>the provider and model dropdowns -- filled from <code>agentctl providers --json</code> and
+    <code>agentctl models --json</code>; changing them posts to <code>/api/selection</code> and
+    passes <code>--provider</code>/<code>--model</code> to later prompts. Changing the provider
+    resets the model to automatic, because a model id from the old provider rarely exists on the
+    new one.</li>
+<li><code>Interrupt</code> -- sends <code>SIGINT</code> to the running <code>agentctl</code> process,
     which cancels the run in the daemon and reports it as <code>[interrupted]</code>; a later
-    prompt resumes the same session.</li>
+    prompt continues the same session.</li>
 <li>the status line -- names the provider and model and reads <code>working</code> or
     <code>idle</code>, with the queue depth on the right when prompts are waiting.</li>
 </ul>
 
 <p>
 The page polls <code>/api/state?since=<var>SEQ</var></code> for the transcript after sequence
-number <var>SEQ</var>; <code>POST /api/prompt</code> starts or queues a prompt,
-<code>POST /api/drop</code> drops a queued prompt, and <code>POST /api/interrupt</code>
-cancels the running one. Typing <kbd>Enter</kbd> sends, <kbd>Shift+Enter</kbd> inserts a
+number <var>SEQ</var>; <code>GET /api/providers</code> and <code>GET /api/models</code> fill
+the dropdowns; <code>POST /api/prompt</code> starts or queues a prompt,
+<code>POST /api/drop</code> drops a queued prompt, <code>POST /api/interrupt</code>
+cancels the running one, and <code>POST /api/selection</code> sets the next prompt's provider
+and model. Typing <kbd>Enter</kbd> sends, <kbd>Shift+Enter</kbd> inserts a
 newline, and <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts while the input is empty.
 The script and its API table are in
 <a href="https://github.com/phikal/agentd/blob/examples/web/README.md">etc/web/README.md</a>.
@@ -125,10 +134,10 @@ and it gives whoever can reach the port the agent's tools and permissions. It li
 <h2>The end-to-end test</h2>
 
 <p>
-<code>python3 etc/web/test_web.py</code> drives the real <code>agentctl do</code> with the
+<code>python3 etc/web/test_web.py</code> drives the real <code>agentctl</code> with the
 scripted mock provider through the HTTP API and checks queueing, dropping a queued prompt,
-answers arriving in order, interruption, resuming after an interrupt, and the single shared
-session. It prints one <code>ok:</code> line per check:
+answers arriving in order, interruption, continuing after an interrupt, provider and model
+selection, and the single shared session. It prints one <code>ok:</code> line per check:
 </p>
 
 <details>
@@ -149,8 +158,15 @@ ok: the remaining queued prompt still runs
 ok: the dropped prompt adds no transcript line
 ok: an interrupt request is accepted
 ok: interrupting a run reports the interrupted outcome
-ok: a later prompt resumes the conversation after an interrupt
+ok: a later prompt continues the conversation after an interrupt
 ok: incremental polling returns only new events
+ok: the providers endpoint reports the mock provider
+ok: the models endpoint lists the provider's models
+ok: a provider can be selected for later prompts
+ok: models without a provider falls back to the selection
+ok: changing the provider clears the old provider's model
+ok: a non-string model is rejected
+ok: selecting auto returns to the configured provider
 ok: all prompts share one session
 ok: the session has one user item per executed prompt
 ok: status reports provider, model, and session
