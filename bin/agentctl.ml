@@ -5,7 +5,7 @@ open Cmdliner
 
 (* Agentctl is the single user interface: it runs prompts one-shot ('do'), continues the
    newest session ('continue'), starts the interactive REPL ('shell'), and administers daemons,
-   sessions, and runs. Invoking it through a symlink under another name suggests a provider or
+   and runs. Invoking it through a symlink under another name suggests a provider or
    model for a new session. *)
 
 let subcommands =
@@ -14,7 +14,6 @@ let subcommands =
     ("continue", "resume the most recent session for this directory");
     ("shell", "run the interactive line-oriented read-eval-print loop ('repl' is an alias)");
     ("attach", "follow a run already executing in the daemon");
-    ("sessions", "list recorded sessions for a directory");
     ("list", "list running daemons");
     ("status", "show the daemon inhabiting a directory");
     ("queue", "list the runs a daemon knows about");
@@ -39,7 +38,7 @@ let allowed_options = function
       [ "verbose"; "new"; "in-process"; "no-sandbox"; "no-compact"; "provider"; "model";
         "effort" ]
   | "attach" -> [ "json"; "verbose" ]
-  | "sessions" | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" ->
+  | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" ->
       [ "json" ]
   | "help" | "version" -> []
   | _ -> []
@@ -196,7 +195,7 @@ let print_command_help command =
     | "shell" -> "agentctl shell [OPTIONS]"
     | "attach" -> "agentctl attach [OPTIONS] [ID]"
     | "queue" -> "agentctl queue [OPTIONS] [DIR]"
-    | "sessions" | "status" | "stop" | "kill" ->
+    | "status" | "stop" | "kill" ->
         Printf.sprintf "agentctl %s [OPTIONS] [DIR]" command
     | "providers" -> "agentctl providers [OPTIONS]"
     | "models" -> "agentctl models [OPTIONS] [PROVIDER]"
@@ -284,7 +283,6 @@ let run (opts : Client_ui.opts) =
                 prerr_endline "agentctl: shell takes no arguments";
                 2
             | "attach" -> Client_ui.attach_main opts rest
-            | "sessions" -> Client_ui.sessions_command ~opts rest
             | "list" -> Client_ui.list_command ~opts rest
             | "status" -> Client_ui.status_command ~opts rest
             | "queue" -> Client_ui.runs_command ~opts rest
@@ -360,7 +358,7 @@ let make_opts json verbose new_daemon in_process no_sandbox no_compact provider 
 
 let prompt_args_term =
   let doc =
-    "A subcommand (do, shell, continue, attach, sessions, list, status, queue, providers, \
+    "A subcommand (do, shell, continue, attach, list, status, queue, providers, \
      models, stop, kill, help, or version; 'repl' is an alias for 'shell') followed by its \
      arguments. 'do' and 'continue' take \
      the prompt text as their arguments (or on standard input); with no subcommand, agentctl \
@@ -371,14 +369,14 @@ let prompt_args_term =
 let cmd =
   let info =
     Cmd.info "agentctl" ~version:Version.version
-      ~doc:"administer agentd daemons, sessions, and runs, and run prompts"
+      ~doc:"administer agentd daemons and runs, and run prompts"
       ~man:
         [
           `S Manpage.s_description;
           `P
             "Runs prompts (one-shot with 'do', continuing the newest session with 'continue', \
              and interactively with 'shell') and administers the closest agentd daemon. \
-             'agentctl attach [ID]' follows a run, 'agentctl sessions [DIR]' lists sessions, \
+             'agentctl attach [ID]' follows a run, \
              and 'agentctl list' / 'status [DIR]' / 'queue [DIR]' inspect daemons and runs. \
              'agentctl providers' and 'models' inspect configuration. 'agentctl stop' and \
              'kill' shut down a daemon tree.";

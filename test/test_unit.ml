@@ -1046,8 +1046,6 @@ let test_session () =
           check bool "lookup by a prefix does not match" true
             (Session.by_id ~cwd (String.sub header.id 0 8) = None);
           check string "newest" header.id (Option.get (Session.newest ~cwd)).header.id;
-          let _, cost = Session.total_usage loaded.items in
-          check (option (float 0.0001)) "cost total" (Some 0.5) cost;
           (* A record appended after a crash left a partial line starts on a fresh line, so it
              is not glued onto the fragment and lost. *)
           let partial_path = Filename.concat cwd "partial.jsonl" in

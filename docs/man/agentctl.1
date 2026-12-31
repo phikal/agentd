@@ -3,7 +3,7 @@
 .Os
 .Sh NAME
 .Nm agentctl
-.Nd run prompts and administer agentd daemons, sessions, and runs
+.Nd run prompts and administer agentd daemons and runs
 .Sh SYNOPSIS
 .Nm
 .Cm do
@@ -42,10 +42,6 @@
 .Op Fl -json
 .Op Fl v , Fl -verbose
 .Op Ar id
-.Nm
-.Cm sessions
-.Op Fl -json
-.Op Ar directory
 .Nm
 .Cm list
 .Op Fl -json
@@ -111,8 +107,6 @@ in
 .Pp
 .Cm agentctl attach
 follows a run already executing in the daemon.
-.Cm agentctl sessions
-lists recorded sessions for a directory.
 .Cm agentctl list ,
 .Cm agentctl status ,
 and
@@ -154,7 +148,6 @@ With
 .Cm attach ,
 write a JSONL stream of conversation and result records.
 With
-.Cm sessions ,
 .Cm list ,
 .Cm status ,
 .Cm queue ,
@@ -354,20 +347,6 @@ attaching is not lost; in
 mode the session header is replayed first.
 Plain output uses the annotations described under
 .Sx OUTPUT ANNOTATIONS .
-.It Cm sessions Op Ar directory
-List recorded sessions for
-.Ar directory
-(default: current directory), newest first, with each session's id, timestamp,
-provider and model, user turn count, and a preview of its first prompt.
-Sessions are listed for inspection only:
-a directory's conversation is its newest session.
-This reads session files directly and never starts a daemon.
-With
-.Fl -json
-write one object per session carrying
-.Cm id , timestamp , provider , model , effort , turns , items , prompt , cost ,
-and
-.Cm cwd .
 .It Cm list
 List running daemons with their root and process id.
 With
@@ -890,12 +869,10 @@ before a prompt that begins with a dash:
 agentctl do -- "-x is broken"
 .Ed
 .Pp
-Inspect the current directory's daemon and its runs, list sessions, and follow
-a detached run:
+Inspect the current directory's daemon and its runs, and follow a detached run:
 .Bd -literal -offset indent
 agentctl status
 agentctl queue
-agentctl sessions
 agentctl attach run-id
 .Ed
 .Pp

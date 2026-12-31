@@ -1027,12 +1027,6 @@ let test_e2e_resume () =
         (Jsonu.get_string "text" second_result);
       check (option string) "same session" (Some sid)
         (Jsonu.get_string "session_id" second_result);
-      (* 'agentctl sessions' lists this directory's sessions for inspection. *)
-      let listed = agentctl t [ "sessions" ] [] in
-      check int "sessions listing exit 0" 0 (exit_code listed);
-      check bool "listing shows the session" true (contains_substring ~sub:sid listed.stdout);
-      check bool "listing shows the first prompt" true
-        (contains_substring ~sub:"one" listed.stdout);
       (* Sessions are not addressable by id: --resume is an unknown option. *)
       let rejected =
         agentd_do t [ "--provider"; "mock"; "--json"; "--resume"; sid; "three" ] []
@@ -1193,8 +1187,13 @@ let test_e2e_subagent () =
       with_env_var "XDG_STATE_HOME" t.state (fun () ->
           match Session.newest ~cwd:sub with
           | Some loaded ->
-              check (option string) "the child session records its prompt" (Some "child task")
-                (Session.first_prompt loaded.Session.items)
+              let user_texts =
+                List.filter_map
+                  (function Types.User { text; origin = None } -> Some text | _ -> None)
+                  loaded.Session.items
+              in
+              check (list string) "the child session records its prompt" [ "child task" ]
+                user_texts
           | None -> fail "the child session was not recorded");
       with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
           check bool "the temporary child daemon is stopped" true
@@ -2688,6 +2687,10 @@ let test_e2e_cli_usage () =
       check int "unknown command with an option exits 2" 2 (exit_code unknown_command);
       check bool "the unknown command is named" true
         (contains_substring ~sub:"unknown command: bogus" unknown_command.stderr);
+      let removed_sessions = agentctl t [ "sessions" ] [] in
+      check int "the removed sessions command exits 2" 2 (exit_code removed_sessions);
+      check bool "the removed sessions command is unknown" true
+        (contains_substring ~sub:"unknown command: sessions" removed_sessions.stderr);
       (* Options that do not apply to a subcommand are rejected instead of ignored. *)
       let rejected = agentctl t [ "list"; "--verbose" ] [] in
       check int "unsupported option exits 2" 2 (exit_code rejected);

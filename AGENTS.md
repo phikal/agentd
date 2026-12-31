@@ -21,8 +21,8 @@ not add C code or a second language.
 ## Architecture
 
 `agentd` is a per-directory daemon; `agentctl` is the user interface, whose `do`, `continue`,
-and `shell` subcommands run prompts and whose remaining subcommands administer daemons,
-sessions, and runs. A daemon inhabits
+and `shell` subcommands run prompts and whose remaining subcommands administer daemons
+and runs. A daemon inhabits
 one directory tree and every session, provider stream, tool execution, and background task for
 that tree. Clients talk to the closest daemon inhabiting the directory over a Unix socket using
 newline-delimited JSON. Daemons forward requests and file-tool calls to the daemon inhabiting

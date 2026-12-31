@@ -209,36 +209,3 @@ let by_id ~cwd id =
   List.find_opt (fun loaded -> loaded.header.id = id) (list ~cwd)
 
 let newest ~cwd = match list ~cwd with first :: _ -> Some first | [] -> None
-
-(* The first prompt the user typed in a session, skipping synthetic records such as compaction
-   seeds and task notes. *)
-let first_prompt (items : Types.item list) =
-  List.find_map
-    (function Types.User { text; origin = None } -> Some text | _ -> None)
-    items
-
-(* How many prompts the user typed in a session. *)
-let user_turns (items : Types.item list) =
-  List.length
-    (List.filter (function Types.User { origin = None; _ } -> true | _ -> false) items)
-
-let total_usage (items : Types.item list) : Types.usage * float option =
-  let usage =
-    List.fold_left
-      (fun acc -> function
-        | Types.Turn_usage { usage; _ } -> Types.add_usage acc usage.usage
-        | _ -> acc)
-      Types.empty_usage items
-  in
-  let cost =
-    List.fold_left
-      (fun acc -> function
-        | Types.Turn_usage { usage; _ } ->
-            Types.add_opt ( +. ) acc
-              (match usage.Types.cost_total with
-               | Some _ as c -> c
-               | None -> usage.Types.usage.cost)
-        | _ -> acc)
-      None items
-  in
-  (usage, cost)

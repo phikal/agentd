@@ -6,9 +6,9 @@ clients:
   manages.
 - `agentctl` is the user interface. Its `do` subcommand runs one prompt to
   completion, `continue` continues the newest session, and `shell` provides an
-  interactive line-oriented REPL. It also administers daemons, recorded
-  sessions, and runs: inspect status, attach to a run, or stop a daemon tree.
-  All of it communicates with the closest daemon.
+  interactive line-oriented REPL. It also administers daemons and runs: inspect
+  status, attach to a run, or stop a daemon tree. All of it communicates with
+  the closest daemon.
 
 See https://phikal.github.io/agentd/ or the man pages agentctl(1) and
 agentd(1) for more information.

@@ -6,8 +6,8 @@
   longer addressable by id from the command line, and a directory's conversation
   is its newest session. `agentctl continue` continues that session, `agentctl do`
   without a prompt continues it too, and a plain prompt in the same directory still
-  inherits the session of the previous run. `agentctl sessions` remains a read-only
-  listing for inspection. The `resolve` and `prompt` methods take a `resume`
+  inherits the session of the previous run. `agentctl sessions` and the session
+  listing helpers behind it are gone. The `resolve` and `prompt` methods take a `resume`
   boolean instead of `resume_id`, and the wire protocol is now generation 12.
 
 - Daemons can now spawn temporary subagents and agents in a containment tree can

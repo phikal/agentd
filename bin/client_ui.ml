@@ -576,27 +576,6 @@ type repl_state = {
   mutable pending_context : Repl.shell_run list;
 }
 
-(* Session files live under XDG state, so listing and finding the newest session is a local
-   read: it must work without a daemon and must not start one. *)
-let local_session_json ~cwd =
-  Session.list ~cwd
-  |> List.map (fun (loaded : Session.loaded) ->
-         let selection = loaded.last_selection in
-         let _, cost = Session.total_usage loaded.items in
-         Jsonu.obj
-           [
-             Jsonu.field "id" (`String loaded.header.id);
-             Jsonu.field "timestamp" (`String loaded.header.timestamp);
-             Jsonu.f_string "provider" (Selection.nonempty selection.provider);
-             Jsonu.f_string "model" (Selection.nonempty selection.model);
-             Jsonu.f_string "effort" (Selection.nonempty selection.effort);
-             Jsonu.field "turns" (`Int (Session.user_turns loaded.items));
-             Jsonu.field "items" (`Int (List.length loaded.items));
-             Jsonu.f_string "prompt" (Session.first_prompt loaded.items);
-             Jsonu.f_float "cost" cost;
-             Jsonu.field "cwd" (`String loaded.header.cwd);
-           ])
-
 let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~auto_spawn
     ~no_sandbox ~no_compact ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
@@ -1196,41 +1175,6 @@ let selection_from_opts ~env ~cwd ~cfg ~(opts : opts) ~resuming =
   in
   let model_hint = if opts.model = None then hint else None in
   (Selection.normalize { provider; model; effort = opts.effort }, model_hint)
-
-(* 'agentctl sessions [DIR]': list recorded sessions for a directory, newest first. Reads the
-   session files directly and never starts a daemon. *)
-let sessions_command ~(opts : opts) rest =
-  match rest with
-  | [] | [ _ ] ->
-      let dir =
-        match rest with [] -> Paths.canonical (Sys.getcwd ()) | d :: _ -> Paths.canonical d
-      in
-      let sessions = local_session_json ~cwd:dir in
-      if opts.json then
-        List.iter (fun (session : Jsonu.t) -> print_record ~mode:Json session) sessions
-      else if sessions = [] then print_endline "no sessions for this directory"
-      else
-        List.iter
-          (fun (session : Jsonu.t) ->
-            let turns = Option.value (Jsonu.get_int "turns" session) ~default:0 in
-            let preview =
-              Text.elide ~width:60
-                (Option.value (Jsonu.get_string "prompt" session) ~default:"")
-            in
-            print_plain_line
-              (Printf.sprintf "%s  %s  %s/%s  %d %s  %s"
-                 (Option.value (Jsonu.get_string "id" session) ~default:"?")
-                 (Option.value (Jsonu.get_string "timestamp" session) ~default:"?")
-                 (Option.value (Jsonu.get_string "provider" session) ~default:"?")
-                 (Option.value (Jsonu.get_string "model" session) ~default:"?")
-                 turns
-                 (if turns = 1 then "turn" else "turns")
-                 preview))
-          sessions;
-      0
-  | _ ->
-      prerr_endline "usage: agentctl sessions [DIR]";
-      2
 
 (* Run prompts in the daemon. [opts.resume] continues the directory's newest session;
    'agentctl do' with no prompt continues it too, while a prompt starts a new session. *)
