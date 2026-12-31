@@ -164,8 +164,8 @@ let test_e2e_oneshot () =
 (* The TUI front end in etc/tui/ (the examples/tui branch checked out by `make examples`):
    prompts typed while a run is still going are queued, can be edited through /queue, and are
    sent afterwards, each resuming the session the first one started; tool output folds behind its
-   call until Tab reveals it, and reopening the front end offers known runs to attach to before
-   continuing the same session. Driven through a pty because curses needs a terminal. *)
+   call until Tab reveals it, and reopening the front end starts a new transcript with a new
+   session of its own. Driven through a pty because curses needs a terminal. *)
 let test_e2e_tui_front_end () =
   match Paths.which "python3" with
   | Some python when Sys.file_exists "../etc/tui/agentd-tui" ->
@@ -176,7 +176,7 @@ let test_e2e_tui_front_end () =
          text recalled answer\nusage in=5 out=2\nend-turn\n\
          tool bash {\"command\":\"echo zzz | tr z y\"}\nend-turn\n\
          text after tool\nusage in=4 out=2\nend-turn\n\
-         text attached answer\nusage in=4 out=2\nend-turn\n"
+         text reopened answer\nusage in=4 out=2\nend-turn\n"
       in
       with_integration ~script_text:script "tui" (fun t ->
           let harness = Filename.concat t.root "drive.py" in
@@ -265,22 +265,15 @@ pump(0.4)
 print("unfolded-after-tab=%s" % ("yyy" in plain()))
 os.write(fd, b"\x04")
 print("exit=%s" % finish())
-# Reopen the front end: the picker offers the known runs, attaching replays one,
-# and a prompt afterwards continues the same session.
+# Reopen the front end: it starts an empty transcript, so the earlier answers
+# are not replayed and the first prompt starts a session of its own.
+out = b""
 spawn()
 pump(1.2)
-print("picker=%s" % ("open transcript" in plain()))
-os.write(fd, b"\x1bOB")
-pump(0.2)
-os.write(fd, b"\r")
-deadline = time.time() + 10
-while time.time() < deadline and not any(answer in plain()
-        for answer in ("first answer", "second answer", "recalled answer", "after tool")):
-    pump(0.2)
-print("attach-replayed=%s" % any(answer in plain()
-        for answer in ("first answer", "second answer", "recalled answer", "after tool")))
-os.write(fd, b"attached\r")
-print("attached-answer=%s" % wait_for("attached answer"))
+print("reopened-empty=%s" % (not any(answer in plain()
+        for answer in ("first answer", "second answer", "recalled answer", "after tool"))))
+os.write(fd, b"reopened\r")
+print("reopened-answer=%s" % wait_for("reopened answer"))
 os.write(fd, b"\x04")
 print("second-exit=%s" % finish())
 |};
@@ -306,10 +299,9 @@ print("second-exit=%s" % finish())
             (has "dropped-notice=False");
           check bool "the dropped prompt consumed no script turn" false
             (contains_substring ~sub:"mock script exhausted" out);
-          check bool "the startup picker offers known runs" true (has "picker=True");
-          check bool "attaching replays a run" true (has "attach-replayed=True");
-          check bool "a prompt after attaching continues the session" true
-            (has "attached-answer=True");
+          check bool "reopening starts an empty transcript" true (has "reopened-empty=True");
+          check bool "the reopened front end answers its prompt" true
+            (has "reopened-answer=True");
           let rec sessions path =
             if not (Sys.file_exists path) then []
             else if Sys.is_directory path then
@@ -319,15 +311,22 @@ print("second-exit=%s" % finish())
             else []
           in
           let files = sessions (Filename.concat t.state "agentd") in
-          check int "one session holds the conversation" 1 (List.length files);
-          let content = List.hd files |> Paths.read_file in
-          let rec count sub at n =
-            let rest = String.length content - at in
-            if rest < String.length sub then n
-            else if String.sub content at (String.length sub) = sub then count sub (at + 1) (n + 1)
-            else count sub (at + 1) n
+          check int "each front end holds one session" 2 (List.length files);
+          let count sub text =
+            let rec count at n =
+              if at + String.length sub > String.length text then n
+              else if String.sub text at (String.length sub) = sub then count (at + 1) (n + 1)
+              else count (at + 1) n
+            in
+            count 0 0
           in
-          check int "five prompts resumed one session" 5 (count {|"kind":"user"|} 0 0))
+          let prompts =
+            List.map (fun path -> count {|"kind":"user"|} (Paths.read_file path)) files
+          in
+          check bool "four prompts resumed one session in the first transcript" true
+            (List.mem 4 prompts);
+          check bool "the reopened transcript started a session of its own" true
+            (List.mem 1 prompts))
   | _ -> ()
 
 (* A tool command runs with the default SIGPIPE disposition, so a pipeline whose consumer exits
