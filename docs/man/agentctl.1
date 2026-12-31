@@ -34,6 +34,15 @@
 .Op Fl -json
 .Op Ar directory
 .Nm
+.Cm queue
+.Op Fl -json
+.Op Ar directory
+.Nm
+.Cm queue
+.Cm delete
+.Op Fl -json
+.Ar run-id
+.Nm
 .Cm providers
 .Op Fl -json
 .Nm
@@ -87,7 +96,10 @@ in
 .Cm agentctl list
 and
 .Cm agentctl status
-inspect daemons.
+inspect daemons, and
+.Cm agentctl queue
+lists the runs a daemon holds for a directory and deletes a run still waiting
+in its queue.
 .Cm agentctl providers
 and
 .Cm agentctl models
@@ -307,6 +319,39 @@ write the daemon's status response as one JSON object with
 and
 .Cm tasks
 fields.
+.It Cm queue Op Ar directory
+.It Cm queue delete Ar run-id
+List the runs the daemon inhabiting
+.Ar directory
+(default: current directory) knows about: each run's id, its state
+.Pq Cm queued , Cm running , No or Cm finished ,
+the provider and model it runs under, and the session it continues, with its
+queue position when it is waiting.
+The command never starts a daemon.
+With
+.Fl -json
+write one JSON object per run carrying
+.Cm run_id , cwd , session_id , provider , model , prompt , started ,
+.Cm last_seq , state , queue_position ,
+and
+.Cm active .
+.Pp
+.Cm queue delete
+removes one run that is still waiting in the queue, addressed by its run id;
+the prompt never executes and the client waiting for it reports an interrupted
+outcome.
+The deleted run is reported on one line whose state reads
+.Cm deleted ;
+with
+.Fl -json
+its run summary is written with state
+.Cm finished
+and no queue position.
+Deleting a run that is already running or finished, or an id that names no
+run, is an error.
+Because run ids are randomly generated rather than counted, an id that was read
+from a listing before the queue moved on still names the same prompt; a queue
+position could shift between listing and deletion and remove a different one.
 .It Cm providers
 List the configured providers with their display name, wire kind, whether each
 is usable, and any default model.
@@ -461,7 +506,9 @@ Unless a prompt resumes a session explicitly
 .Pq Cm agentctl shell No or a promptless Cm agentctl do ,
 a queued prompt inherits the session of the nearest predecessor that produced
 one, so overlapping prompts share a conversation.
-Cancelling a queued run removes it from the queue without executing it.
+Cancelling a queued run removes it from the queue without executing it, and
+.Cm agentctl queue delete
+removes a waiting run from another terminal by its run id.
 The daemon never formats output for the user; every rendered byte is produced
 by the client.
 .Pp

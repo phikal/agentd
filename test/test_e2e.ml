@@ -592,6 +592,107 @@ let test_e2e_queue () =
           check (list string) "queued prompts ran in order" [ "one"; "two" ] user_texts;
           check int "one session holds both prompts" 1 (List.length (Session.session_files ~cwd:t.proj))))
 
+(* 'agentctl queue' lists a directory's runs and deletes a waiting one by its run id. Run ids
+   are random identifiers rather than queue positions, so a deletion that arrives after the
+   queue has moved on still names the prompt it was read for. *)
+let test_e2e_queue_delete () =
+  let script = "text first\ndelay 3000\nend-turn\ntext second\nend-turn\n" in
+  with_integration ~script_text:script "queue-delete" (fun t ->
+      let spawn label prompt =
+        let io_dir = temp_dir ("agentd-int-io-" ^ label) in
+        let out_path = Filename.concat io_dir "stdout" in
+        let err_path = Filename.concat io_dir "stderr" in
+        let pid =
+          spawn_proc ~prog:t.agentctl
+            ~args:[ "do"; "--provider"; "mock"; "--json"; prompt ]
+            ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
+        in
+        (io_dir, out_path, err_path, pid)
+      in
+      let wait_for_contents path needle deadline =
+        let rec loop () =
+          let content = Option.value (Paths.read_file_opt path) ~default:"" in
+          if contains_substring ~sub:needle content then true
+          else if Unix.gettimeofday () > deadline then false
+          else begin
+            Unix.sleepf 0.05;
+            loop ()
+          end
+        in
+        loop ()
+      in
+      let outcome_of stdout =
+        Option.bind
+          (List.find_opt
+             (fun j -> Jsonu.get_string "type" j = Some "result")
+             (json_lines stdout))
+          (fun j -> Jsonu.get_string "outcome" j)
+      in
+      let io1, _out1, _err1, pid1 = spawn "one" "one" in
+      check bool "first run creates a session" true (wait_for_session t);
+      Unix.sleepf 0.2;
+      let io2, _out2, err2, pid2 = spawn "two" "two" in
+      check bool "second run reports queued" true
+        (wait_for_contents err2 "queued" (Unix.gettimeofday () +. 5.));
+      let io3, _out3, err3, pid3 = spawn "three" "three" in
+      check bool "third run reports queued" true
+        (wait_for_contents err3 "queued" (Unix.gettimeofday () +. 5.));
+      let listed = agentctl t [ "queue"; "--json" ] [] in
+      check int "queue lists the directory's runs" 0 (exit_code listed);
+      let runs = json_lines listed.stdout in
+      let run_id_of prompt =
+        List.find_map
+          (fun j ->
+            if
+              Jsonu.get_string "state" j = Some "queued"
+              && Jsonu.get_string "prompt" j = Some prompt
+            then Jsonu.get_string "run_id" j
+            else None)
+          runs
+      in
+      let id_two = Option.value (run_id_of "two") ~default:"" in
+      let id_three = Option.value (run_id_of "three") ~default:"" in
+      check bool "both waiting prompts are listed" true
+        (id_two <> "" && id_three <> "" && id_two <> id_three);
+      check bool "run ids are random identifiers" true
+        (String.length id_two = 36 && String.contains id_two '-'
+        && not (String.for_all (function '0' .. '9' -> true | _ -> false) id_two));
+      let plain = agentctl t [ "queue" ] [] in
+      check int "plain queue listing exits 0" 0 (exit_code plain);
+      check bool "plain listing names the waiting run" true
+        (contains_substring ~sub:id_two plain.stdout);
+      let deleted = agentctl t [ "queue"; "delete"; id_two ] [] in
+      check int "deleting a queued run succeeds" 0 (exit_code deleted);
+      check bool "deletion names the run it removed" true
+        (contains_substring ~sub:id_two deleted.stdout);
+      let result2 = read_proc_result io2 pid2 15. in
+      check int "deleted queued run exits 130" 130 (exit_code result2);
+      check (option string) "deleted queued run is interrupted" (Some "interrupted")
+        (outcome_of result2.stdout);
+      let after = agentctl t [ "queue"; "--json" ] [] in
+      check int "queue still lists the directory" 0 (exit_code after);
+      let remaining = json_lines after.stdout in
+      check bool "the deleted run is no longer listed" false
+        (List.exists (fun j -> Jsonu.get_string "run_id" j = Some id_two) remaining);
+      check bool "the run behind it is still queued" true
+        (List.exists (fun j -> Jsonu.get_string "run_id" j = Some id_three) remaining);
+      check bool "an unknown id is an error" true
+        (exit_code (agentctl t [ "queue"; "delete"; "nope" ] []) <> 0);
+      (* Listing a directory with no daemon reports that instead of starting one. *)
+      let before = agentctl t [ "list" ] [] in
+      let nowhere =
+        run_proc ~prog:t.agentctl ~args:[ "queue" ] ~env:(env_of t []) ~cwd:t.home ()
+      in
+      check int "queue without a daemon fails" 1 (exit_code nowhere);
+      check string "queue never starts a daemon" before.stdout
+        (agentctl t [ "list" ] []).stdout;
+      let result1 = read_proc_result io1 pid1 20. in
+      check int "first run exits 0" 0 (exit_code result1);
+      let result3 = read_proc_result io3 pid3 20. in
+      check int "the surviving queued run exits 0" 0 (exit_code result3);
+      check (option string) "the surviving run completed" (Some "complete")
+        (outcome_of result3.stdout))
+
 (* A client that stops reading while the daemon is streaming, and then goes away, must not take
    the daemon down with it. The daemon's write into the full socket blocks until the connection
    is torn down, which fails that write and disables the connection's write mutex; the next write
@@ -2775,6 +2876,7 @@ let tests =
     test_case "git identity" `Quick test_e2e_git_identity;
     test_case "model attribution" `Quick test_e2e_model_attribution;
     test_case "queued requests" `Quick test_e2e_queue;
+    test_case "queue listing and deletion" `Quick test_e2e_queue_delete;
     test_case "client stops reading" `Quick test_e2e_client_stops_reading;
     test_case "sandbox" `Quick test_e2e_sandbox;
     test_case "no compact" `Quick test_e2e_no_compact;

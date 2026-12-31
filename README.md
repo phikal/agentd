@@ -25,7 +25,8 @@ agentctl shell                      # interactive REPL; !cmd runs a shell comman
 ```
 
 The user interface starts the daemon that inhabits the directory on demand.
-`agentctl list`, `agentctl status`, and `agentctl stop` inspect and manage it.
+`agentctl list`, `agentctl status`, `agentctl queue`, and `agentctl stop` inspect and manage it;
+`agentctl queue delete ID` drops a prompt still waiting in a directory's queue.
 `agentctl do` with no prompt and `agentctl shell` both continue the
 directory's newest session.
 A symbolic link to `agentctl` under another name can suggest a provider or

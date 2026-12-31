@@ -840,6 +840,88 @@ let status_command ~(opts : opts) rest =
       prerr_endline "usage: agentctl status [DIR]";
       2
 
+let print_run_summary ?label (run : Jsonu.t) =
+  let state =
+    match label with
+    | Some label -> label
+    | None -> Option.value (Jsonu.get_string "state" run) ~default:"?"
+  in
+  let position =
+    match Jsonu.get_int "queue_position" run with
+    | Some position when state = "queued" -> Printf.sprintf "  q%d" position
+    | _ -> ""
+  in
+  print_plain_line
+    (Printf.sprintf "%s  %s  %s/%s  session %s%s"
+       (Option.value (Jsonu.get_string "run_id" run) ~default:"?")
+       state
+       (Option.value (Jsonu.get_string "provider" run) ~default:"?")
+       (Option.value (Jsonu.get_string "model" run) ~default:"?")
+       (Option.value (Jsonu.get_string "session_id" run) ~default:"(none)")
+       position)
+
+let queue_usage =
+  "usage: agentctl queue [DIR]\n\
+  \       agentctl queue delete ID"
+
+(* Delete a waiting run by its non-monotonic run id. Looking the run up and removing it from
+   the queue happen atomically in the daemon, so deleting an entry after earlier ones started
+   or finished cannot hit a different prompt the way a queue position would. *)
+let queue_delete_command ~(opts : opts) ~cwd run_id =
+  Mirage_crypto_rng_unix.use_default ();
+  Eio_main.run @@ fun env ->
+  (match
+     Client.with_daemon ~auto_spawn:false ~env ~cwd (fun conn _daemon ->
+         Client.call ~env conn ~method_name:"queue_delete"
+           ~params:
+             (Jsonu.obj
+                [
+                  Jsonu.field "cwd" (`String cwd);
+                  Jsonu.field "run_id" (`String run_id);
+                ]))
+   with
+  | Error e | Ok (Error e) ->
+      prerr_plain_line (error_prefix ^ e);
+      1
+  | Ok (Ok result) ->
+      let run = Option.value (Jsonu.get_obj "run" result) ~default:result in
+      if opts.json then print_record ~mode:Json run
+      else print_run_summary ~label:"deleted" run;
+      0)
+
+(* 'agentctl queue': list the runs the daemon inhabiting a directory knows about, so a run id
+   can be found for deletion, and delete a run waiting in the queue before it starts. Never
+   starts a daemon. *)
+let queue_command ~(opts : opts) rest =
+  let cwd = Paths.canonical (Sys.getcwd ()) in
+  match rest with
+  | [ "delete"; run_id ] -> queue_delete_command ~opts ~cwd run_id
+  | "delete" :: _ ->
+      prerr_endline queue_usage;
+      2
+  | [] | [ _ ] ->
+      let dir = match rest with [] -> cwd | d :: _ -> Paths.canonical d in
+      Mirage_crypto_rng_unix.use_default ();
+      Eio_main.run @@ fun env ->
+      (match
+         Client.with_daemon ~auto_spawn:false ~env ~cwd:dir (fun conn _daemon ->
+             Client.call ~env conn ~method_name:"runs"
+               ~params:(Jsonu.obj [ Jsonu.field "cwd" (`String dir) ]))
+       with
+      | Error e | Ok (Error e) ->
+          prerr_plain_line (error_prefix ^ e);
+          1
+      | Ok (Ok result) ->
+          let runs = Option.value (Jsonu.get_list "runs" result) ~default:[] in
+          if opts.json then
+            List.iter (fun (run : Jsonu.t) -> print_record ~mode:Json run) runs
+          else if runs = [] then print_plain_line "no runs for this directory"
+          else List.iter print_run_summary runs;
+          0)
+  | _ ->
+      prerr_endline queue_usage;
+      2
+
 (* 'agentctl providers': list the configured providers and whether each is usable, reading the
    configuration directly and never starting a daemon. *)
 let providers_command ~(opts : opts) rest =
@@ -1284,6 +1366,7 @@ let subcommands =
     ("shell", "run the interactive line-oriented read-eval-print loop ('repl' is an alias)");
     ("list", "list running daemons");
     ("status", "show the daemon inhabiting a directory");
+    ("queue", "list a directory's runs and delete a queued one");
     ("providers", "list configured providers");
     ("models", "list a provider's available models");
     ("stop", "gracefully stop a daemon and its sub-daemons");
@@ -1304,7 +1387,7 @@ let allowed_options = function
   | "shell" ->
       [ "verbose"; "new"; "in-process"; "no-sandbox"; "no-compact"; "provider"; "model";
         "effort" ]
-  | "list" | "status" | "providers" | "models" | "stop" | "kill" -> [ "json" ]
+  | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" -> [ "json" ]
   | "help" | "version" -> []
   | _ -> []
 
@@ -1459,6 +1542,7 @@ let print_command_help command =
     | "shell" -> "agentctl shell [OPTIONS]"
     | "status" | "stop" | "kill" ->
         Printf.sprintf "agentctl %s [OPTIONS] [DIR]" command
+    | "queue" -> "agentctl queue [OPTIONS] [DIR] | agentctl queue delete [OPTIONS] ID"
     | "providers" -> "agentctl providers [OPTIONS]"
     | "models" -> "agentctl models [OPTIONS] [PROVIDER]"
     | "list" -> "agentctl list [OPTIONS]"
@@ -1545,6 +1629,7 @@ let run (opts : opts) =
                 2
             | "list" -> list_command ~opts rest
             | "status" -> status_command ~opts rest
+            | "queue" -> queue_command ~opts rest
             | "providers" -> providers_command ~opts rest
             | "models" -> models_command ~opts rest
             | "stop" -> tree_stop_command ~opts ~action:"stop" rest
@@ -1615,7 +1700,7 @@ let make_opts json verbose new_daemon in_process no_sandbox no_compact provider 
 
 let prompt_args_term =
   let doc =
-    "A subcommand (do, shell, list, status, providers, models, stop, kill, \
+    "A subcommand (do, shell, list, status, queue, providers, models, stop, kill, \
      help, or version; 'repl' is an alias for 'shell') followed by its \
      arguments. 'do' takes the prompt text as its arguments (or on standard input); with no \
      subcommand, agentctl prints help."
@@ -1633,7 +1718,9 @@ let cmd =
             "Runs prompts (one-shot with 'do', which continues the directory's newest session \
              when no prompt is given, and interactively with 'shell') and administers the \
              closest agentd daemon. \
-             'agentctl list' and 'agentctl status [DIR]' inspect daemons. \
+             'agentctl list' and 'agentctl status [DIR]' inspect daemons, and \
+             'agentctl queue [DIR]' lists a directory's runs so a waiting one can be \
+             deleted with 'agentctl queue delete ID'. \
              'agentctl providers' and 'models' inspect configuration. 'agentctl stop' and \
              'kill' shut down a daemon tree.";
           `S Manpage.s_see_also;
