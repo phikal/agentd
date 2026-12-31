@@ -92,15 +92,16 @@ value to skip the wrapper, and piped input keeps the plain line reader.
 
 <p>
 There are no slash commands: a line is either a prompt or a <code>!</code>/<code>!!</code>
-shell escape, and Ctrl-D ends the session. The first prompt starts a new session and later
-prompts in the same shell continue it. At the prompt, Ctrl-C redraws the prompt; during a run
-it cancels the run while keeping the session open for the next prompt. The selection is fixed
-by the options <code>agentctl shell</code> was started with (<code>--provider</code>,
-<code>--model</code>, <code>--effort</code>) and the continued session, and no slash commands
-change it. <code>--no-sandbox</code> and <code>--no-compact</code> turn those off for the
-shell's runs, <code>--new</code> starts a sub-agent daemon rooted in the current directory, and
-<code>--in-process</code> runs the daemon inside the shell process so it stops when the shell
-returns.
+shell escape, and Ctrl-D ends the session. Like <code>agentctl continue</code>, the shell
+continues the directory's newest session and starts one only when the directory has none;
+later prompts in the same shell continue it. At the prompt, Ctrl-C redraws the prompt; while
+a prompt is running it cancels the prompt and keeps the session open for the next prompt. The
+selection is fixed by the options <code>agentctl shell</code> was started with
+(<code>--provider</code>, <code>--model</code>, <code>--effort</code>) and the continued
+session, and no slash commands change it. <code>--no-sandbox</code> and
+<code>--no-compact</code> turn those off for the prompts the shell submits, <code>--new</code>
+starts a sub-agent daemon rooted in the current directory, and <code>--in-process</code> runs
+the daemon inside the shell process so it stops when the shell returns.
 </p>
 
 </main>

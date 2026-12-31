@@ -30,7 +30,7 @@
 <p>
 <code>agentctl do</code> runs one prompt to completion and exits. Tool annotations and the
 assistant's answer go to stdout; the provider, model, and session lines, the usage line, and
-the continue and re-attach hints go to stderr and are shown with <code>--verbose</code>. Here the model wrote
+the continue hint go to stderr and are shown with <code>--verbose</code>. Here the model wrote
 a file and counted its lines with <code>bash</code> before answering; the transcript combines
 the two streams:
 </p>
@@ -47,18 +47,16 @@ session: 4027d6df-b272-452a-8bfb-29faa5c1b0d5
 Added NOTES.md with two TODOs; wc -l reports 3 lines.
 usage: in 2840 | out 121 | cost $0.0032 | turns 3 | 0.1s
 continue with: agentctl continue
-re-attach with: agentctl attach
 </pre>
 
 <p>
 Three provider round-trips: <code>write</code>, <code>bash</code>, then the answer. The
-<code>--verbose</code> provider and model lines, session id, usage line, and continue and
-re-attach hints are on stderr; the tool annotations and the answer are on stdout. The
-<code>continue with:</code> hint is the command that continues this conversation, and
-<code>re-attach with:</code> attaches to the directory's active run in the daemon's journal.
+<code>--verbose</code> provider and model lines, session id, usage line, and continue hint
+are on stderr; the tool annotations and the answer are on stdout. The
+<code>continue with:</code> hint is the command that continues this conversation.
 </p>
 
-<h2>The same run as a JSONL stream</h2>
+<h2>The same prompt as a JSONL stream</h2>
 
 <p>
 <code>--json</code> replaces the human output on stdout with a record stream framed by a
@@ -81,7 +79,7 @@ $ agentctl do --provider mock --json "add a TODO list to NOTES.md"
 {"kind":"assistant","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines."}
 {"kind":"turn_usage","usage":{"input":1420,"output":61},"elapsed_ms":0,"cost_total":0.002,"context_limit":128000,"served_model":"mock","response_id":"mock-2"}
 {"type":"user_turn","elapsed_ms":53}
-{"type":"result","outcome":"complete","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines.","turns":3,"elapsed_ms":53,"context_tokens":816,"cost":0.0032,"session_id":"15f1ec2a-d79f-4ee0-b177-c843b1867b72","provider":"mock","model":"mock","run_id":"7ad91de2-4942-479f-b133-de49219933d2"}
+{"type":"result","outcome":"complete","text":"Added NOTES.md with two TODOs; wc -l reports 3 lines.","turns":3,"elapsed_ms":53,"context_tokens":816,"cost":0.0032,"session_id":"15f1ec2a-d79f-4ee0-b177-c843b1867b72","provider":"mock","model":"mock"}
 </pre>
 
 <p>
@@ -112,7 +110,6 @@ session: e33f5131-5a93-44ae-a64d-9786dfddeeb3
 The failing test is test_config; it expects the new default.
 usage: in 520 | out 18 | cost $0.0002 | turns 1 | 0.0s
 continue with: agentctl continue
-re-attach with: agentctl attach
 
 $ agentctl continue --verbose --provider mock "fix it"
 provider: mock
@@ -122,7 +119,6 @@ session: e33f5131-5a93-44ae-a64d-9786dfddeeb3
 Test_config passes now; I added the missing default to config.ml.
 usage: in 640 | out 21 | cost $0.0003 | turns 1 | 0.0s
 continue with: agentctl continue
-re-attach with: agentctl attach
 
 $ agentctl list
 /home/me/project  pid 518983
@@ -134,23 +130,21 @@ version: 0.1.0
 protocol: 12
 children: 0
 tasks: 0
-
-$ agentctl sessions .
-e33f5131-5a93-44ae-a64d-9786dfddeeb3  2026-12-25T20:55:12Z  mock/mock  2 turns  which test is failing?
 </pre>
 
 <p>
 The daemon was started by the first <code>agentctl do</code> invocation, at the Git repository
-root (or the working directory outside Git), and stays around: the <code>continue</code> run
-printed <code>resumed: yes</code> because it continued the session the first one left behind.
-<code>agentctl sessions</code> is a read-only listing of the directory's recorded sessions.
+root (or the working directory outside Git), and stays around: the <code>continue</code>
+prompt printed <code>resumed: yes</code> because it continued the session the first one left
+behind. A session belongs to its directory; the run journals are internal, and prompts
+continue the newest session without naming it.
 </p>
 
 <p>
-<code>--no-sandbox</code> and <code>--no-compact</code> turn those off for the runs that client
-starts without changing the daemon's configuration for other clients, <code>--new</code> starts
-a sub-agent daemon rooted at the current directory, and <code>--provider</code>,
-<code>--model</code>, and <code>--effort</code> override the selection for the run. See
+<code>--no-sandbox</code> and <code>--no-compact</code> turn those off for the prompts that
+client submits without changing the daemon's configuration for other clients, <code>--new</code>
+starts a sub-agent daemon rooted at the current directory, and <code>--provider</code>,
+<code>--model</code>, and <code>--effort</code> override the selection for the prompt. See
 <a href="../man/agentctl.1.html">agentctl(1)</a> for every option and environment setting.
 </p>
 

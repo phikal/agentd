@@ -28,7 +28,7 @@ agentd is a coding assistant you run from the shell.  A small daemon inhabits a
 directory tree and the <code>agentctl</code> client drives it from anywhere inside that
 tree: <code>agentctl do</code> runs one prompt, <code>agentctl continue</code> continues
 the directory's conversation, <code>agentctl shell</code> is the interactive REPL, and the
-rest of <code>agentctl</code> administers daemons, sessions, and runs.
+rest of <code>agentctl</code> inspects daemons and lists providers and models.
 It talks to hosted or local models, executes tools, keeps plain-text sessions, and prints
 line-oriented output suitable for scripts, mail, and other automation.
 It is published under <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a>.
@@ -104,7 +104,7 @@ The client chooses the workflow; the daemon and the model-facing project tools s
 
 <svg viewBox="0 0 800 496" width="800" height="496" style="max-width: 100%; height: auto;" role="img" aria-labelledby="workflow-diagram-title workflow-diagram-description">
   <title id="workflow-diagram-title">Agentd workflows and tools</title>
-  <desc id="workflow-diagram-description">The interactive agentctl shell and the one-shot agentctl do and agentctl continue clients connect over a Unix socket to the agentd daemon that inhabits a directory tree. The unattended TODO worker (agentd-todo) is an example front end built on agentctl do and continue, as are the mail, TUI, web, IRC, and Emacs front ends, which invoke agentctl do --json and continue --json. The TUI, web, and Emacs front ends also run agentctl's admin subcommands to select providers and models; the TUI also lists runs and attaches to them, and the Emacs client lists and stops daemons. agentctl also lists daemons and sessions and stops daemon trees. The daemon streams requests to a model provider over hosted HTTPS or local HTTP, executes model-facing tools itself, spawns temporary subagent daemons, records resumable JSONL sessions, runs background tasks, and confines reads and writes with a bwrap or sandbox-exec sandbox when one is available; no_network can additionally deny shell commands and tasks network access. Solid arrows show daemon RPC flow; dashed arrows show a front end invoking a client.</desc>
+  <desc id="workflow-diagram-description">The interactive agentctl shell and the one-shot agentctl do and agentctl continue clients connect over a Unix socket to the agentd daemon that inhabits a directory tree. The unattended TODO worker (agentd-todo) is an example front end built on agentctl do and continue, as are the mail, TUI, web, IRC, and Emacs front ends, which invoke agentctl do --json and continue --json. The TUI, web, and Emacs front ends also run agentctl's admin subcommands to select providers and models, and the Emacs client also stops daemons. agentctl also lists daemons and stops daemon trees. The daemon streams requests to a model provider over hosted HTTPS or local HTTP, executes model-facing tools itself, spawns temporary subagent daemons, records resumable JSONL sessions, runs background tasks, and confines reads and writes with a bwrap or sandbox-exec sandbox when one is available; no_network can additionally deny shell commands and tasks network access. Solid arrows show daemon RPC flow; dashed arrows show a front end invoking a client.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 Z" fill="currentColor"/>
@@ -156,14 +156,14 @@ The client chooses the workflow; the daemon and the model-facing project tools s
     <text x="44" y="254" font-size="11">TODO notes, watch for more</text>
 
     <text x="44" y="296" font-size="14" font-weight="bold">agentctl</text>
-    <text x="44" y="316" font-size="12">inspect, attach, stop</text>
-    <text x="44" y="332" font-size="11">daemons, sessions, runs</text>
+    <text x="44" y="316" font-size="12">list, status, stop</text>
+    <text x="44" y="332" font-size="11">daemons</text>
     <text x="44" y="348" font-size="11">providers, models</text>
 
     <g text-anchor="middle">
       <text x="430" y="72" font-size="16" font-weight="bold">agentd</text>
       <text x="430" y="92" font-size="12">per directory tree</text>
-      <text x="430" y="122" font-size="11" font-weight="bold">Queues runs</text>
+      <text x="430" y="122" font-size="11" font-weight="bold">Queues prompts</text>
       <text x="430" y="140" font-size="12">one at a time per directory</text>
       <text x="430" y="170" font-size="11" font-weight="bold">Keeps alive</text>
       <text x="430" y="188" font-size="12">sessions + streams</text>
