@@ -36,7 +36,8 @@ type cluster = {
     name:string option ->
     (string * string, string) result;
   (* Wait on a subagent by id or name; [None] means no such subagent. *)
-  wait : cancel:Cancel.t -> id:string -> timeout_ms:int -> kill:bool -> string option;
+  wait :
+    cancel:Cancel.t -> id:string -> timeout_ms:int -> slice_ms:int -> kill:bool -> string option;
   send : to_:string -> text:string -> (string, string) result;
   (* Pending messages and finished-subagent reports, as formatted lines. *)
   receive : session_id:string -> string list;
@@ -679,7 +680,11 @@ let bash_tool ctx args =
                       | Some n -> Printf.sprintf "%s (%s)" n task.id
                       | None -> task.id
                     in
-                    Printf.sprintf "started background task %s; use wait to collect output" label
+                    let output = Task.take_output task in
+                    let notice =
+                      Printf.sprintf "started background task %s; use wait to collect output" label
+                    in
+                    if output = "" then notice else notice ^ "\n" ^ output
                   else begin
                     let result = format_bash_result task in
                     Task.unregister ctx.tasks task;
@@ -695,9 +700,13 @@ let bash_tool ctx args =
                   if Task.is_running task then begin
                     register ();
                     let seconds = Printf.sprintf "%.0fs" (float_of_int timeout_ms /. 1000.) in
-                    Printf.sprintf
-                      "command still running after %s; started background task %s (use wait to collect output)"
-                      seconds task.id
+                    let output = Task.take_output task in
+                    let notice =
+                      Printf.sprintf
+                        "command still running after %s; started background task %s (use wait to collect output)"
+                        seconds task.id
+                    in
+                    if output = "" then notice else notice ^ "\n" ^ output
                   end
                   else format_bash_result task
                 end))
@@ -713,12 +722,13 @@ let bash_description ?(sandbox = false) ?(network_disabled = false) ~tasks () =
     if tasks then
       common
       ^ "- Usually omit `timeout_seconds`: a command that outlives the default timeout is not \
-         killed - it detaches into a background task and you will be notified when it finishes.\n\
+         killed - it detaches into a background task, and its output so far is returned with the \
+         wait hint.\n\
          - Prefer synchronous calls when you need the result before doing anything else, including \
          builds and tests. Use `background` for work you can overlap with other work or persistent \
-         processes such as servers and watchers: the call returns after a brief initial-output \
-         window and the command continues as a task. If you would immediately wait for it, \
-         leaving `background` unset is simpler. No trailing `&`: the task tracks the shell, and \
+         processes such as servers and watchers: the call returns the output produced during a \
+         brief initial window and the command continues as a task. If you would immediately wait \
+         for it, leaving `background` unset is simpler. No trailing `&`: the task tracks the shell, and \
          processes orphaned by an exited shell are killed."
     else
       common
@@ -829,7 +839,9 @@ let subagent_tool ctx args =
                         | Some seconds -> seconds * 1000
                         | None -> Config.duration_ms ctx.cfg "subagent.wait_timeout"
                       in
-                      (match cluster.wait ~cancel:ctx.cancel ~id ~timeout_ms ~kill:false with
+                      (match
+                         cluster.wait ~cancel:ctx.cancel ~id ~timeout_ms ~slice_ms:0 ~kill:false
+                       with
                       | Some report -> report
                       | None -> "no such subagent: " ^ id)))
 
@@ -921,9 +933,11 @@ let agents_tool ctx _args =
 let wait_description =
   "Wait on one background task or subagent; returns the output it produced since you last saw \
    it plus its status.\n\nReturns immediately for an already-finished task or subagent (this is \
-   also how you collect one announced as finished), and returns early when a different task \
-   finishes so you can react to it. Wait on the one whose result you need next; do not poll in \
-   a loop of short waits.\n\nWith `kill`, the task is stopped (SIGTERM, then SIGKILL after a \
+   also how you collect one announced as finished). While the target is still running, the call \
+   returns early when the task produces new output, when a different task or subagent finishes, \
+   or after a short wait slice so you can check that it is still making progress; call wait \
+   again to keep waiting. Wait on the one whose result you need next; do not poll in a loop of \
+   short waits.\n\nWith `kill`, the task is stopped (SIGTERM, then SIGKILL after a \
    grace period) and its final output is returned; for a subagent its cancellation is requested \
    and its temporary daemon stopped. Add `timeout_seconds` to first give it that long to finish \
    on its own."
@@ -932,8 +946,9 @@ let wait_params =
   [
     param ~required:true "id" String "Task or subagent id or name (e.g. \"t1\" or \"a1\").";
     param ~minimum:0 "timeout_seconds" Integer
-      "How long to block waiting for it to finish; 0 does not block. Defaults to a configured \
-       value (10 minutes unless changed); with `kill` it defaults to 0 (kill immediately).";
+      "How long to block waiting for it to finish; 0 does not block. A call returns earlier with \
+       the current status when there is progress to report; defaults to a configured value (10 \
+       minutes unless changed); with `kill` it defaults to 0 (kill immediately).";
     param "kill" Boolean
       "Kill the task or subagent and report its final output. With `timeout_seconds`, it first \
        gets that window to finish on its own; the kill fires only if it is still running when \
@@ -975,9 +990,8 @@ let wait_tool ctx args =
                 match if tasks_enabled then Task.lookup ctx.tasks id else None with
                 | Some task ->
                     let timeout_ms = timeout_ms (Config.duration_ms ctx.cfg "task.wait_timeout") in
-                    let deadline =
-                      Eio.Time.now clock +. (float_of_int timeout_ms /. 1000.)
-                    in
+                    let now = Eio.Time.now clock in
+                    let deadline = now +. (float_of_int timeout_ms /. 1000.) in
                     (if kill then begin
                        Task.kill ~env:ctx.env ~daemon_sw:ctx.sw task;
                        let grace =
@@ -991,10 +1005,23 @@ let wait_tool ctx args =
                             ~deadline:(Eio.Time.now clock +. 2.0) task
                         with Cancel.Cancelled -> raise Cancel.Cancelled)
                      end
-                     else
-                       try Task.wait_until ~clock ~cancel:ctx.cancel ~deadline task
-                       with Cancel.Cancelled -> raise Cancel.Cancelled);
-                    task.announced <- true;
+                     else begin
+                       let slice_ms = Config.duration_ms ctx.cfg "task.wait_slice" in
+                       let window =
+                         if slice_ms > 0 then
+                           Float.min deadline (now +. (float_of_int slice_ms /. 1000.))
+                         else deadline
+                       in
+                       let stop () =
+                         Task.has_output task
+                         || Task.has_pending_report ~session_id:ctx.session_id ctx.tasks
+                       in
+                       try Task.wait_until ~stop ~clock ~cancel:ctx.cancel ~deadline:window task
+                       with Cancel.Cancelled -> raise Cancel.Cancelled
+                     end);
+                    (* A task still running after the wait keeps its pending report, so its
+                       completion is announced at the next turn boundary. *)
+                    if not (Task.is_running task) then task.announced <- true;
                     let output = Task.take_output task in
                     Task.format_report task output
                 | None -> (
@@ -1005,7 +1032,10 @@ let wait_tool ctx args =
                             let timeout_ms =
                               timeout_ms (Config.duration_ms ctx.cfg "subagent.wait_timeout")
                             in
-                            cluster.wait ~cancel:ctx.cancel ~id ~timeout_ms ~kill
+                            let slice_ms =
+                              if kill then 0 else Config.duration_ms ctx.cfg "subagent.wait_slice"
+                            in
+                            cluster.wait ~cancel:ctx.cancel ~id ~timeout_ms ~slice_ms ~kill
                         | None -> None
                       else None
                     with

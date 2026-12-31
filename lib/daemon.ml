@@ -568,12 +568,13 @@ let spawn_subagent (st : state) ~cfg ~selection ~cwd ~session_id ~path ~prompt ~
                                    ~parent_cancel));
                           Ok (handle.id, description)))))
 
-let wait_subagent (st : state) ~cancel ~id ~timeout_ms ~kill =
+let wait_subagent (st : state) ~cancel ~id ~timeout_ms ~slice_ms ~kill =
   match Subagent.lookup st.subagents id with
   | None -> None
   | Some handle ->
       let clock = clock st in
-      let deadline = Eio.Time.now clock +. (float_of_int timeout_ms /. 1000.) in
+      let now = Eio.Time.now clock in
+      let deadline = now +. (float_of_int timeout_ms /. 1000.) in
       if kill then begin
         if timeout_ms > 0 then Subagent.wait_until ~clock ~cancel ~deadline handle;
         (match Subagent.status handle with
@@ -600,7 +601,14 @@ let wait_subagent (st : state) ~cancel ~id ~timeout_ms ~kill =
         Some (Subagent.format_report handle)
       end
       else begin
-        Subagent.wait_until ~clock ~cancel ~deadline handle;
+        let window =
+          if slice_ms > 0 then Float.min deadline (now +. (float_of_int slice_ms /. 1000.))
+          else deadline
+        in
+        let stop () =
+          Subagent.has_pending_report st.subagents ~session_id:handle.Subagent.session_id
+        in
+        Subagent.wait_until ~stop ~clock ~cancel ~deadline:window handle;
         (match Subagent.status handle with
         | Subagent.Finished _ -> Subagent.mark_announced handle
         | Subagent.Running -> ());
@@ -618,8 +626,8 @@ let make_cluster (st : state) ~cancel : Tools.cluster =
         spawn_subagent st ~cfg ~selection ~cwd ~session_id ~path ~prompt ~name
           ~parent_cancel:cancel);
     wait =
-      (fun ~cancel:tool_cancel ~id ~timeout_ms ~kill ->
-        wait_subagent st ~cancel:tool_cancel ~id ~timeout_ms ~kill);
+      (fun ~cancel:tool_cancel ~id ~timeout_ms ~slice_ms ~kill ->
+        wait_subagent st ~cancel:tool_cancel ~id ~timeout_ms ~slice_ms ~kill);
     send =
       (fun ~to_ ~text ->
         match deliver_message st ~from_id:st.daemon.id ~to_ ~text with

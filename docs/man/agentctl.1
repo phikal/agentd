@@ -703,9 +703,14 @@ for the group, addressing, and lifecycle rules.
 runs commands in the session directory with combined standard output and
 error.
 A command that outlives its timeout detaches into a background task rather
-than being killed; use
+than being killed, and the result includes the output it produced so far; use
 .Cm wait
 to collect its output or kill it.
+A
+.Cm wait
+call on a running task returns early when the task produces new output, when
+another task or subagent finishes, or after a wait slice, so a slow or stuck
+test run can be checked on without blocking until the full timeout.
 Background tasks started in a session are bound to that session.
 .Pp
 There are no permission prompts:

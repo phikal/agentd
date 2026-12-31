@@ -173,17 +173,34 @@ let drain_finished registry ~session_id =
                      | _ -> None)
              | _ -> None))
 
-let wait_until ~clock ~cancel ~deadline (t : t) =
+(* Whether a subagent of [session_id] finished without its report being delivered yet. *)
+let has_pending_report registry ~session_id =
+  Eio.Mutex.use_ro registry.mutex (fun () ->
+      List.exists
+        (fun id ->
+          match Hashtbl.find_opt registry.agents id with
+          | Some (t : t) when t.session_id = session_id ->
+              Eio.Mutex.use_ro t.mutex (fun () ->
+                  (not t.announced)
+                  && match t.status with Finished _ -> true | Running -> false)
+          | _ -> false)
+        registry.order)
+
+(* Wait until the subagent finishes, the deadline passes, cancellation is requested, or [stop]
+   reports another finishing subagent to react to. *)
+let wait_until ?(stop = fun () -> false) ~clock ~cancel ~deadline (t : t) =
   let rec loop () =
     Cancel.check cancel;
     match status t with
     | Finished _ -> ()
     | Running ->
-        let now = Eio.Time.now clock in
-        if now >= deadline then ()
-        else begin
-          Eio.Time.sleep clock (min 0.05 (deadline -. now));
-          loop ()
-        end
+        if stop () then ()
+        else
+          let now = Eio.Time.now clock in
+          if now >= deadline then ()
+          else begin
+            Eio.Time.sleep clock (min 0.05 (deadline -. now));
+            loop ()
+          end
   in
   loop ()

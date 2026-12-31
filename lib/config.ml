@@ -69,6 +69,7 @@ let settings : setting list =
     { key = "agent_name"; env = "AGENTD_AGENT_NAME"; default = "" };
     { key = "subagent.max_running"; env = "AGENTD_SUBAGENT_MAX_RUNNING"; default = "8" };
     { key = "subagent.wait_timeout"; env = "AGENTD_SUBAGENT_WAIT_TIMEOUT"; default = "10m" };
+    { key = "subagent.wait_slice"; env = "AGENTD_SUBAGENT_WAIT_SLICE"; default = "30s" };
     { key = "tool_output_cap"; env = "AGENTD_TOOL_OUTPUT_CAP"; default = "50k" };
     { key = "bash.timeout"; env = "AGENTD_BASH_TIMEOUT"; default = "2m" };
     { key = "bash.timeout_max"; env = "AGENTD_BASH_TIMEOUT_MAX"; default = "30m" };
@@ -83,6 +84,7 @@ let settings : setting list =
     { key = "git.author_name"; env = "AGENTD_GIT_AUTHOR_NAME"; default = "" };
     { key = "git.author_email"; env = "AGENTD_GIT_AUTHOR_EMAIL"; default = "" };
     { key = "task.wait_timeout"; env = "AGENTD_WAIT_TIMEOUT"; default = "10m" };
+    { key = "task.wait_slice"; env = "AGENTD_WAIT_SLICE"; default = "30s" };
     { key = "task.max_running"; env = "AGENTD_TASK_MAX_RUNNING"; default = "32" };
     { key = "http.max_retries"; env = "AGENTD_HTTP_MAX_RETRIES"; default = "4" };
     { key = "http.retry_base"; env = "AGENTD_HTTP_RETRY_BASE"; default = "1s" };

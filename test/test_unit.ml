@@ -1398,8 +1398,12 @@ let test_subagents () =
     };
   check string "first result wins" "a1 (sub): complete\nchild answer"
     (Subagent.format_report handle);
+  check bool "a finished subagent is pending until drained" true
+    (Subagent.has_pending_report registry ~session_id:"session");
   check int "a finished subagent is drained once" 1
     (List.length (Subagent.drain_finished registry ~session_id:"session"));
+  check bool "a drained subagent is no longer pending" false
+    (Subagent.has_pending_report registry ~session_id:"session");
   check int "its report is announced only once" 0
     (List.length (Subagent.drain_finished registry ~session_id:"session"));
   check int "another session does not consume it" 0
@@ -1429,8 +1433,17 @@ let test_subagents () =
   check bool "newest finished handle is kept" true (Subagent.lookup registry "a2" <> None);
   check bool "a live handle survives pruning" true (Subagent.lookup registry "a3" <> None);
   ignore third;
-  (* wait_until stops when the deadline passes even while running. *)
+  check bool "another finished subagent is pending" true
+    (Subagent.has_pending_report registry ~session_id:"session");
+  (* wait_until stops early when another subagent's report is ready to announce. *)
   let start = Eio.Time.now clock in
+  Subagent.wait_until ~clock ~cancel:(Cancel.create ())
+    ~deadline:(start +. 5.0)
+    ~stop:(fun () -> Subagent.has_pending_report registry ~session_id:"session")
+    third;
+  check bool "wait stops for another finished subagent" true
+    (Eio.Time.now clock -. start < 1.0);
+  (* wait_until stops when the deadline passes even while running. *)
   Subagent.wait_until ~clock ~cancel:(Cancel.create ()) ~deadline:(start +. 0.05) third;
   check bool "wait returns on timeout" true (Eio.Time.now clock >= start)
 
@@ -1450,7 +1463,7 @@ let test_subagent_tools () =
           spawned := Some (cwd, path, prompt, name);
           Ok ("a1", "started subagent sub (a1) in sub"));
       wait =
-        (fun ~cancel:_ ~id ~timeout_ms:_ ~kill:_ ->
+        (fun ~cancel:_ ~id ~timeout_ms:_ ~slice_ms:_ ~kill:_ ->
           if id = "a1" then Some "a1 (sub): complete\nchild answer" else None);
       send =
         (fun ~to_ ~text ->
@@ -1520,6 +1533,122 @@ let test_subagent_tools () =
        (fun name -> List.mem name [ "subagent"; "message"; "messages"; "agents" ])
        names);
   check bool "no_subagents keeps wait for tasks" true (List.mem "wait" names)
+
+(* A wait returns as soon as there is something to report (new output, another finished
+   task, or the configured wait slice) instead of blocking silently until the timeout, and it
+   only marks a task announced once that task actually finished. *)
+let test_task_waiting () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let dir = temp_dir "agentd-task-wait" in
+  Fun.protect
+    ~finally:(fun () -> rm_rf dir)
+    (fun () ->
+      let clock = Eio.Stdenv.clock env in
+      let base = Config.load () in
+      let cfg_with extra = { Config.env = extra @ base.Config.env } in
+      let make_ctx ?(extra = []) tasks : Tools.ctx =
+        {
+          env;
+          sw;
+          cwd = dir;
+          root = dir;
+          session_id = "session";
+          tasks;
+          cfg = cfg_with extra;
+          selection = Selection.empty;
+          model = "mock";
+          cancel = Cancel.create ();
+          remote = (fun ~path:_ ~tool:_ ~args:_ -> None);
+          cluster = None;
+        }
+      in
+      let finish task status =
+        Eio.Mutex.use_rw ~protect:false task.Task.mutex (fun () -> task.Task.status <- status);
+        Eio.Condition.broadcast task.Task.cond
+      in
+      let add_output task text =
+        Eio.Mutex.use_rw ~protect:false task.Task.mutex (fun () ->
+            Buffer.add_string task.Task.output text)
+      in
+      (* New output wakes the wait while the task keeps running; the task stays unannounced so
+         its completion is still reported at the next turn boundary. *)
+      let tasks = Task.create_registry ~max_running:2 in
+      let ctx = make_ctx tasks in
+      let tests_task =
+        Task.create_task ~registry:tasks ~session_id:"session" ~command:"tests" ()
+      in
+      Task.register tasks tests_task;
+      add_output tests_task "compiling\n";
+      let start = Eio.Time.now clock in
+      let report =
+        Tools.run ctx ~name:"wait" ~args:{|{"id":"t1","timeout_seconds":10}|}
+      in
+      check bool "wait returns early on new output" true
+        (Eio.Time.now clock -. start < 2.0);
+      check string "wait reports running output" "t1: running\ncompiling\n" report;
+      check bool "a running wait leaves the task unannounced" false
+        tests_task.Task.announced;
+      add_output tests_task "done\n";
+      finish tests_task (Task.Exited 0);
+      let notes = Task.drain_finished ~session_id:"session" tasks in
+      check bool "the completion report still arrives" true
+        (List.exists
+           (fun note ->
+             contains_substring ~sub:"t1: exited 0" note
+             && contains_substring ~sub:"done" note)
+           notes);
+      (* Finishing another task of the same session wakes a wait on a quiet task. *)
+      let quiet = Task.create_task ~registry:tasks ~session_id:"session" ~command:"quiet" () in
+      Task.register tasks quiet;
+      let other = Task.create_task ~registry:tasks ~session_id:"session" ~command:"other" () in
+      Task.register tasks other;
+      let woke = ref None in
+      Eio.Fiber.fork ~sw (fun () ->
+          woke := Some (Tools.run ctx ~name:"wait" ~args:{|{"id":"t2","timeout_seconds":10}|}));
+      Eio.Time.sleep clock 0.1;
+      finish other (Task.Exited 0);
+      let deadline = Eio.Time.now clock +. 2.0 in
+      while !woke = None && Eio.Time.now clock < deadline do
+        Eio.Time.sleep clock 0.02
+      done;
+      check bool "another finished task wakes the wait" true (!woke <> None);
+      check string "the quiet task is still running" "t2: running"
+        (Option.value !woke ~default:"");
+      ignore (Task.drain_finished ~session_id:"session" tasks);
+      (* A single wait blocks for at most the configured slice when nothing happens. *)
+      let silent_tasks = Task.create_registry ~max_running:1 in
+      let silent =
+        Task.create_task ~registry:silent_tasks ~session_id:"session" ~command:"silent" ()
+      in
+      Task.register silent_tasks silent;
+      let slice_ctx = make_ctx ~extra:[ ("AGENTD_WAIT_SLICE", "100ms") ] silent_tasks in
+      let start = Eio.Time.now clock in
+      let report =
+        Tools.run slice_ctx ~name:"wait" ~args:{|{"id":"t1","timeout_seconds":10}|}
+      in
+      let elapsed = Eio.Time.now clock -. start in
+      check bool "wait returns after the slice" true (elapsed >= 0.09 && elapsed < 2.0);
+      check string "a sliced wait reports the running status" "t1: running" report;
+      check bool "a sliced task stays unannounced" false silent.Task.announced;
+      finish silent (Task.Exited 0);
+      check string "wait reports a finished task"
+        "t1: exited 0"
+        (Tools.run slice_ctx ~name:"wait" ~args:{|{"id":"t1","timeout_seconds":0}|});
+      check bool "a finished wait marks the task announced" true silent.Task.announced;
+      (* A command that outlives its timeout detaches with the output it already produced. *)
+      let bash_tasks = Task.create_registry ~max_running:1 in
+      let bash_ctx = make_ctx ~extra:[ ("AGENTD_SANDBOX", "off") ] bash_tasks in
+      let detached =
+        Tools.run bash_ctx ~name:"bash"
+          ~args:{|{"command":"printf partial; sleep 5","timeout_seconds":1}|}
+      in
+      check bool "a detached command keeps its partial output" true
+        (contains_substring ~sub:"partial" detached
+        && contains_substring ~sub:"started background task t1" detached);
+      (match Task.lookup bash_tasks "t1" with
+      | Some task -> Task.signal_group task Sys.sigkill
+      | None -> fail "the detached bash task was not registered"))
 
 let test_render () =
   let item json = Render.render_item (Option.get (Jsonu.parse_opt json)) in
@@ -2477,6 +2606,7 @@ let tests =
     test_case "group messages" `Quick test_group;
     test_case "subagent registry" `Quick test_subagents;
     test_case "subagent tools" `Quick test_subagent_tools;
+    test_case "task waiting" `Quick test_task_waiting;
     test_case "sandbox" `Quick test_sandbox;
     test_case "session persistence" `Quick test_session;
     test_case "turn state machine" `Quick test_turn;
@@ -2501,6 +2631,7 @@ let tests =
   ]
 
 let () =
+  Child.handle_helper_mode ();
   without_git_identity ();
   Random.self_init ();
   Alcotest.run "agentd" [ ("unit", tests) ]

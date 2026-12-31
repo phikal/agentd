@@ -227,6 +227,13 @@ Maximum running temporary subagents per daemon; default
 .It Ev AGENTD_SUBAGENT_WAIT_TIMEOUT
 Default wait for a foreground subagent; default
 .Cm 10m .
+.It Ev AGENTD_SUBAGENT_WAIT_SLICE
+Maximum time a single
+.Cm wait
+call blocks on a running subagent before returning its current status; default
+.Cm 30s .
+.Cm 0
+lets a call block for the full wait timeout.
 .It Ev AGENTD_TOOL_OUTPUT_CAP
 Maximum tool output bytes returned to the model; default
 .Cm 50k .
@@ -302,6 +309,15 @@ Default
 .Cm wait
 timeout; default
 .Cm 10m .
+.It Ev AGENTD_WAIT_SLICE
+Maximum time a single
+.Cm wait
+call blocks on a running background task before returning its current status; default
+.Cm 30s .
+.Cm 0
+lets a call block for the full wait timeout.
+A call also returns early when the task produces new output, or when another
+task of the same session finishes.
 .It Ev AGENTD_TASK_MAX_RUNNING
 Maximum running background tasks; default
 .Cm 32 .
@@ -677,6 +693,10 @@ With
 the call returns immediately with the child's id, and
 .Cm wait
 collects its result later.
+A
+.Cm wait
+call on a running subagent returns early when another subagent of the same
+session finishes or after a wait slice.
 The child daemon joins the same agent group as the parent and is stopped once
 its delegated prompt finishes.
 An interrupted or cancelled parent cancels the child's prompt, and

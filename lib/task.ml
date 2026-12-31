@@ -201,18 +201,35 @@ let create_task ~registry ~session_id ?name ~command () =
     cond = Eio.Condition.create ();
   }
 
-(* Wait until the task finishes, the deadline passes, or cancellation is requested. *)
-let wait_until ~clock ~cancel ~deadline task =
+(* Wait until the task finishes, the deadline passes, cancellation is requested, or [stop]
+   reports something else worth reacting to (new output, another finished task). *)
+let wait_until ?(stop = fun () -> false) ~clock ~cancel ~deadline task =
   let rec loop () =
     Cancel.check cancel;
     if Eio.Mutex.use_ro task.mutex (fun () -> task.status <> Running) then ()
+    else if stop () then ()
     else if Eio.Time.now clock >= deadline then ()
     else begin
-      Eio.Time.sleep clock 0.05;
+      let remaining = deadline -. Eio.Time.now clock in
+      Eio.Time.sleep clock (Float.min 0.05 (Float.max 0.001 remaining));
       loop ()
     end
   in
   loop ()
+
+(* Whether output has arrived since the last [take_output]. *)
+let has_output task =
+  Eio.Mutex.use_ro task.mutex (fun () -> Buffer.length task.output > task.read_pos)
+
+(* Whether any task of [session_id] finished without its report being delivered yet. *)
+let has_pending_report ~session_id registry =
+  Hashtbl.fold
+    (fun _ task acc ->
+      acc
+      || (task.session_id = session_id
+         && (not task.announced)
+         && Eio.Mutex.use_ro task.mutex (fun () -> task.status <> Running)))
+    registry.tasks false
 
 let take_output task =
   Eio.Mutex.use_rw ~protect:false task.mutex (fun () ->
