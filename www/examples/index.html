@@ -33,26 +33,31 @@ offline. Paths and session ids are shortened for reading.
 
 <ul>
 <li><a href="one-shot.html">One-shot runs</a> -- <code>agentctl do</code>, the <code>--json</code>
-    record stream, continuing a session with <code>agentctl do --resume=latest</code>, and the daemon
-    commands.</li>
+    record stream, continuing the directory's conversation with <code>agentctl continue</code>,
+    and the daemon commands.</li>
 <li><a href="repl.html">The REPL</a> -- an interactive conversation with a tool call, the
     <code>[tool]</code> rendering, and a <code>!</code> shell escape.</li>
 <li><a href="tasks.html">Tools and background tasks</a> -- a <code>bash</code> command that
     outlives its timeout, detaches into a task, and is collected later with
-    <code>wait</code>.</li>
+    <code>wait</code>, alongside the rest of the model-facing tools and subagents.</li>
 <li><a href="mail.html">Mail front end</a> -- <code>etc/mail/agentd-mail</code>, which answers
-    mail through <code>agentctl do --json</code> and one session per mail thread.</li>
+    mail through <code>agentctl do --json</code> and <code>agentctl continue --json</code> in
+    one mailbox conversation.</li>
 <li><a href="tui.html">Terminal front end</a> -- <code>etc/tui/agentd-tui</code>, a curses
-    front end with a prompt queue built on <code>agentctl do --json</code> and
-    <code>--resume</code>.</li>
+    front end with transcript replay, a prompt queue, and provider, model, and effort
+    selection built on <code>agentctl do --json</code> and <code>agentctl continue --json</code>.</li>
 <li><a href="web.html">Web front end</a> -- <code>etc/web/agentd-web</code>, a local browser
-    page with the same prompt queue and an interrupt button, driven by the JSON record
-    stream and a small state API.</li>
+    page with the same prompt queue, provider and model selectors, and an interrupt button,
+    driven by the JSON record stream and a small state API.</li>
 <li><a href="irc.html">IRC front end</a> -- <code>etc/irc/agentd-ircd</code>, a localhost IRC
-    server whose channels are separate agentd sessions and workspaces.</li>
+    server whose channels are separate agentd workspaces and sessions.</li>
 <li><a href="todo.html">TODO worker</a> -- <code>etc/todo/agentd-todo</code>, an unattended
     front end that scans TODO notes, sends them in batches through
-    <code>agentctl do --json</code>, and watches for more.</li>
+    <code>agentctl do --json</code> and <code>agentctl continue --json</code>, and watches for
+    more.</li>
+<li><a href="https://github.com/phikal/agentd/blob/examples/emacs/README.md">Emacs client</a>
+    -- <code>etc/emacs/agentd.el</code>, a transcript and prompt queue in Emacs with provider,
+    model, and effort selection and file-buffer locking.</li>
 </ul>
 
 <h2 id="configuring-agentd">Configuring agentd</h2>
@@ -77,6 +82,8 @@ setting has a default, so uncomment only what you need:
 # export AGENTD_SANDBOX=auto           # bwrap(1) on Linux, sandbox-exec(1) on macOS
 # export AGENTD_SANDBOX_UNVEIL="$HOME/shared"   # extra read-only directories
 # export AGENTD_SANDBOX_WRITABLE="$HOME/cache"  # extra writable directories
+# export AGENTD_NO_NETWORK=1           # deny shell commands and tasks network access
+# export AGENTD_NO_SUBAGENTS=1         # disable subagent and agent-message tools
 </pre>
 
 <p>

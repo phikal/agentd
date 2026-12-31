@@ -79,15 +79,24 @@ forced. <code>ui.color</code> (<code>AGENTD_UI_COLOR</code>) and
 <code>ui.color=auto</code> the environment decides: <code>NO_COLOR</code>,
 <code>CLICOLOR=0</code>, and <code>TERM=dumb</code> switch color off, while
 <code>CLICOLOR_FORCE</code> and <code>FORCE_COLOR</code> switch it on even off a terminal.
+In a terminal, <code>agentctl shell</code> re-executes itself under
+<a href="https://github.com/hanslub42/rlwrap">rlwrap(1)</a> when it is installed, giving
+arrow-key line editing and prompt history in
+<code>$XDG_STATE_HOME/agentd/shell_history</code>; set <code>AGENTD_SHELL_RLWRAP</code> to any
+value to skip the wrapper, and piped input keeps the plain line reader.
 </p>
 
 <p>
 There are no slash commands: a line is either a prompt or a <code>!</code>/<code>!!</code>
-shell escape, and Ctrl-D ends the session. At the prompt, Ctrl-C redraws the prompt; during a
-run it cancels the run while keeping the session open and resumable. The selection for the
-session is fixed by the options <code>agentctl shell</code> was started with
-(<code>--provider</code>, <code>--model</code>, <code>--effort</code>, <code>--resume</code>)
-and resumed sessions, and no slash commands change it.
+shell escape, and Ctrl-D ends the session. The first prompt starts a new session and later
+prompts in the same shell continue it. At the prompt, Ctrl-C redraws the prompt; during a run
+it cancels the run while keeping the session open for the next prompt. The selection is fixed
+by the options <code>agentctl shell</code> was started with (<code>--provider</code>,
+<code>--model</code>, <code>--effort</code>) and the continued session, and no slash commands
+change it. <code>--no-sandbox</code> and <code>--no-compact</code> turn those off for the
+shell's runs, <code>--new</code> starts a sub-agent daemon rooted in the current directory, and
+<code>--in-process</code> runs the daemon inside the shell process so it stops when the shell
+returns.
 </p>
 
 </main>

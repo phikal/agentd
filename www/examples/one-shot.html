@@ -30,7 +30,7 @@
 <p>
 <code>agentctl do</code> runs one prompt to completion and exits. Tool annotations and the
 assistant's answer go to stdout; the provider, model, and session lines, the usage line, and
-the resume hints go to stderr and are shown with <code>--verbose</code>. Here the model wrote
+the continue and re-attach hints go to stderr and are shown with <code>--verbose</code>. Here the model wrote
 a file and counted its lines with <code>bash</code> before answering; the transcript combines
 the two streams:
 </p>
@@ -46,15 +46,15 @@ session: 4027d6df-b272-452a-8bfb-29faa5c1b0d5
 	3 NOTES.md
 Added NOTES.md with two TODOs; wc -l reports 3 lines.
 usage: in 2840 | out 121 | cost $0.0032 | turns 3 | 0.1s
-resume with: agentctl do --resume=latest
+continue with: agentctl continue
 re-attach with: agentctl attach
 </pre>
 
 <p>
 Three provider round-trips: <code>write</code>, <code>bash</code>, then the answer. The
-<code>--verbose</code> provider and model lines, session id, usage line, and resume and
+<code>--verbose</code> provider and model lines, session id, usage line, and continue and
 re-attach hints are on stderr; the tool annotations and the answer are on stdout. The
-<code>resume with:</code> hint is the command that continues this conversation, and
+<code>continue with:</code> hint is the command that continues this conversation, and
 <code>re-attach with:</code> attaches to the directory's active run in the daemon's journal.
 </p>
 
@@ -94,12 +94,14 @@ $ agentctl do --json "summarize this" |
       jq -r 'select(.type == "result") | .text' &gt; summary.txt
 </pre>
 
-<h2>Continuing a session, and the daemon commands</h2>
+<h2>Continuing the conversation, and the daemon commands</h2>
 
 <p>
-The session id on stderr is what <code>--resume=latest</code> (resume the most recent
-session for this directory) or <code>--resume=id</code> picks up. The daemon keeps the
-conversation, so the follow-up runs against the same session:
+A session belongs to its directory and is never addressed by id on the command line.
+<code>agentctl continue</code> continues the directory's newest session, with or without a
+follow-up prompt; <code>agentctl do</code> without a prompt continues it too, while a plain
+prompt starts a new session. The daemon keeps the conversation, so the follow-up runs against
+the same session:
 </p>
 
 <pre>
@@ -109,17 +111,17 @@ model: mock
 session: e33f5131-5a93-44ae-a64d-9786dfddeeb3
 The failing test is test_config; it expects the new default.
 usage: in 520 | out 18 | cost $0.0002 | turns 1 | 0.0s
-resume with: agentctl do --resume=latest
+continue with: agentctl continue
 re-attach with: agentctl attach
 
-$ agentctl do --resume=latest --verbose --provider mock "fix it"
+$ agentctl continue --verbose --provider mock "fix it"
 provider: mock
 model: mock
 resumed: yes
 session: e33f5131-5a93-44ae-a64d-9786dfddeeb3
 Test_config passes now; I added the missing default to config.ml.
 usage: in 640 | out 21 | cost $0.0003 | turns 1 | 0.0s
-resume with: agentctl do --resume=latest
+continue with: agentctl continue
 re-attach with: agentctl attach
 
 $ agentctl list
@@ -129,15 +131,27 @@ $ agentctl status .
 root: /home/me/project
 pid: 518983
 version: 0.1.0
-protocol: 5
+protocol: 12
 children: 0
 tasks: 0
+
+$ agentctl sessions .
+e33f5131-5a93-44ae-a64d-9786dfddeeb3  2026-12-25T20:55:12Z  mock/mock  2 turns  which test is failing?
 </pre>
 
 <p>
 The daemon was started by the first <code>agentctl do</code> invocation, at the Git repository
-root (or the working directory outside Git), and stays around: the second run printed
-<code>resumed: yes</code> because it continued the session the first one left behind.
+root (or the working directory outside Git), and stays around: the <code>continue</code> run
+printed <code>resumed: yes</code> because it continued the session the first one left behind.
+<code>agentctl sessions</code> is a read-only listing of the directory's recorded sessions.
+</p>
+
+<p>
+<code>--no-sandbox</code> and <code>--no-compact</code> turn those off for the runs that client
+starts without changing the daemon's configuration for other clients, <code>--new</code> starts
+a sub-agent daemon rooted at the current directory, and <code>--provider</code>,
+<code>--model</code>, and <code>--effort</code> override the selection for the run. See
+<a href="../man/agentctl.1.html">agentctl(1)</a> for every option and environment setting.
 </p>
 
 </main>

@@ -84,10 +84,37 @@ tool.
 </p>
 
 <p>
-The same model-facing tools are <code>read</code>, <code>edit</code>, <code>write</code>,
-<code>bash</code>, and <code>wait</code>. File tools resolve relative paths against the
+Next to <code>read</code>, <code>edit</code>, and <code>write</code>, the model-facing tools
+are <code>bash</code>, <code>wait</code>, <code>subagent</code>, <code>message</code>,
+<code>messages</code>, and <code>agents</code>. File tools resolve relative paths against the
 session directory and are forwarded to the daemon inhabiting the target path when it is not
-this one.
+this one. <code>no_network</code> (<code>AGENTD_NO_NETWORK=1</code>) denies shell commands and
+background tasks network access through the sandbox mechanism, even when the filesystem
+sandbox is off.
+</p>
+
+<h2>Subagents and agent groups</h2>
+
+<p>
+The daemons rooted below one topmost daemon form an agent group. The <code>subagent</code>
+tool starts a temporary daemon rooted at an existing subdirectory of the calling daemon's
+root, runs a delegated prompt there with the parent's resolved provider, model, effort,
+credentials, sandbox, and compaction settings, and returns its report or, with
+<code>background: true</code>, an id that <code>wait</code> collects later. The temporary
+daemon stops when its delegated prompt finishes, and cancelling the parent cancels the child.
+</p>
+
+<p>
+Agents in the group address each other with <code>message</code> (a name, id,
+<code>parent</code>, or <code>all</code>), read pending messages and finished-subagent
+reports with <code>messages</code>, and list the group with <code>agents</code>. Incoming
+messages and completion reports are also appended at the receiving agent's next turn boundary
+as <code>agent_note</code> records. <code>agent_name</code>
+(<code>AGENTD_AGENT_NAME</code>) names an agent, <code>no_subagents</code>
+(<code>AGENTD_NO_SUBAGENTS=1</code>) removes the subagent and messaging tools, and
+<code>subagent.max_running</code> (8 by default) and <code>subagent.wait_timeout</code>
+(10 minutes by default) bound concurrent children and foreground waits. See
+<a href="../man/agentd.1.html">agentd(1)</a> for the complete description.
 </p>
 
 </main>
