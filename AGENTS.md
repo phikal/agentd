@@ -20,13 +20,12 @@ not add C code or a second language.
 
 ## Architecture
 
-`agentd` is a per-directory daemon; `agentctl` is the user interface, whose `do`, `continue`,
-and `shell` subcommands run prompts and whose remaining subcommands administer daemons
-and runs. A daemon inhabits
-one directory tree and every session, provider stream, tool execution, and background task for
-that tree. Clients talk to the closest daemon inhabiting the directory over a Unix socket using
-newline-delimited JSON. Daemons forward requests and file-tool calls to the daemon inhabiting
-the target directory.
+`agentd` is a per-directory daemon; `agentctl` is the user interface, whose `do` and `shell`
+subcommands run prompts and whose remaining subcommands administer daemons and runs. A daemon
+inhabits one directory tree and every session, provider stream, tool execution, and background
+task for that tree. Clients talk to the closest daemon inhabiting the directory over a Unix
+socket using newline-delimited JSON. Daemons forward requests and file-tool calls to the daemon
+inhabiting the target directory.
 
 Modules under `lib/`:
 
@@ -63,8 +62,8 @@ client-side helpers (`repl.ml`, `render.ml`, `style.ml`) stay in `lib/` so the u
 them without the binaries.
 
 The examples built on the CLI rather than on new core code live on their own branches rather
-than in this tree: `examples/mail` is an email front end that drives `agentctl do --json` and
-`continue` from IMAP and SMTP, `examples/tui` is a curses front end with a prompt queue built
+than in this tree: `examples/mail` is an email front end that drives `agentctl do --json` from
+IMAP and SMTP, `examples/tui` is a curses front end with a prompt queue built
 on `agentctl do --json`, `examples/web` is a local web interface with the same prompt queue,
 `examples/irc` is a local IRC server whose channels are agentd sessions, `examples/emacs`
 is an Emacs client, and `examples/todo` is an unattended TODO worker built on `agentctl do --json`.
