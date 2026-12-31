@@ -102,17 +102,25 @@ let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -
    A write that fails leaves the writer unusable, and a fiber that waited on the flush is woken
    with [Eio.Buf_write.Flush_aborted] when the connection's switch closes. Both must stay inside
    the critical section: an exception escaping an [Eio.Mutex.use_rw] disables the mutex for good,
-   and every later [send] on that connection would then raise [Poisoned] into its caller. The
-   critical section is protected from cancellation for the same reason. *)
+   and every later [send] on that connection would then raise [Poisoned] into its caller.
+   Cancellation must not be masked inside the critical section either: a fiber stuck in [flush]
+   when its write buffer is full and its peer stops reading can only leave when the switch that
+   owns the connection cancels it, and [Flush_aborted] is not raised before that switch is
+   released, which waits for this fiber. The cancellation is therefore caught, the mutex released
+   normally, and the exception re-raised afterwards. *)
 let send conn json =
-  Eio.Mutex.use_rw ~protect:true conn.write_mutex (fun () ->
+  let cancelled = ref None in
+  Eio.Mutex.use_rw ~protect:false conn.write_mutex (fun () ->
       try
         if not (Eio.Buf_write.is_closed conn.writer) then begin
           Eio.Buf_write.string conn.writer (Jsonu.to_string json);
           Eio.Buf_write.string conn.writer "\n";
           Eio.Buf_write.flush conn.writer
         end
-      with _ -> ())
+      with
+      | Eio.Cancel.Cancelled _ as exn -> cancelled := Some exn
+      | _ -> ());
+  match !cancelled with Some exn -> raise exn | None -> ()
 
 (* Reading returns [None] for a closed or broken connection so callers can distinguish a
    detached client or daemon from a protocol error. Cancellation is passed through: a fiber that

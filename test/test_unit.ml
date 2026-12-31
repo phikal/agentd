@@ -2393,6 +2393,34 @@ let test_cancel () =
   check bool "repeated cancel is idempotent" true
     (try Cancel.check cancel; false with Cancel.Cancelled -> true)
 
+(* A client that stops reading and disconnects must let the connection handler unwind. A send
+   blocked in [flush] on a full write buffer used to mask cancellation while holding the
+   connection's write mutex, so closing the connection's switch waited forever for it and the
+   daemon could no longer stop once such a client had gone. *)
+let test_protocol_send_cancellation () =
+  Eio_main.run @@ fun (env : Eio_unix.Stdenv.base) ->
+  let clock = Eio.Stdenv.clock env in
+  let unwound, resolve_unwound = Eio.Promise.create () in
+  Eio.Switch.run @@ fun sw ->
+  let server_flow, client_flow = Eio_unix.Net.socketpair_stream ~sw () in
+  Eio.Fiber.fork ~sw (fun () ->
+      (try
+         Protocol.with_connection server_flow (fun conn ->
+             Eio.Switch.run @@ fun conn_sw ->
+             Eio.Fiber.fork ~sw:conn_sw (fun () ->
+                 try
+                   Protocol.send conn
+                     (Jsonu.obj
+                        [ Jsonu.field "blob" (`String (String.make 1_000_000 'x')) ])
+                 with Eio.Cancel.Cancelled _ -> ());
+             ignore (Protocol.recv conn))
+       with Eio.Cancel.Cancelled _ | Eio.Io _ -> ());
+      Eio.Promise.resolve resolve_unwound ());
+  Eio.Time.sleep clock 0.1;
+  Eio.Flow.close client_flow;
+  Eio.Time.with_timeout_exn clock 2.0 (fun () -> Eio.Promise.await unwound);
+  check bool "the connection handler unwinds after the peer disconnects" true true
+
 let test_http_cancellation () =
   Eio_main.run @@ fun (env : Eio_unix.Stdenv.base) ->
   Eio.Switch.run @@ fun sw ->
@@ -2709,6 +2737,7 @@ let tests =
     test_case "model inference" `Quick test_model_inference;
     test_case "offline preflight resolution" `Quick test_resolve_cheap;
     test_case "cooperative cancellation" `Quick test_cancel;
+    test_case "protocol send cancellation" `Quick test_protocol_send_cancellation;
     test_case "HTTP transport error classification" `Quick test_http_error_classification;
     test_case "HTTP network errors" `Quick test_http_network_errors;
     test_case "HTTP cancellation" `Quick test_http_cancellation;

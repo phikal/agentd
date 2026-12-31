@@ -774,7 +774,11 @@ let test_e2e_client_stops_reading () =
       check (option string) "following prompt outcome" (Some "complete")
         (Option.bind result_record (fun j -> Jsonu.get_string "outcome" j));
       let _, pid_last = status () in
-      check (option string) "same daemon served the next prompt" (Some pid) pid_last)
+      check (option string) "same daemon served the next prompt" (Some pid) pid_last;
+      (* The abandoned connection must not keep the daemon alive once every prompt finished: a
+         leaked connection fiber stops the daemon from ever exiting. *)
+      let stopped = agentctl t [ "stop"; t.proj ] [] in
+      check int "the daemon stops after the abandoned connection" 0 (exit_code stopped))
 
 let test_e2e_sandbox () =
   match Paths.which "bwrap" with
