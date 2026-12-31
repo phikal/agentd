@@ -25,3 +25,8 @@ val status_text : shell_exit -> string option
 
 (* Append the kept shell runs to [prompt] as context, or leave it unchanged when there are none. *)
 val with_context : prompt:string -> shell_run list -> string
+
+(* Detached prompts remembered for a directory and daemon, so a later shell can re-attach. *)
+val detached_runs : cwd:string -> daemon:string -> string list
+val add_detached_run : cwd:string -> daemon:string -> run_id:string -> unit
+val forget_detached_run : cwd:string -> daemon:string -> run_id:string -> unit

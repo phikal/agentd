@@ -2590,6 +2590,104 @@ print("history=%s" % (open(history).read().strip() if os.path.exists(history) el
                     [ "first prompt"; "first prompt" ] user_texts))
   | _ -> ()
 
+(* While a prompt runs, SIGQUIT detaches the shell from it: the shell exits 0, the daemon
+   finishes the prompt, and the next shell in the directory attaches to it and prints its
+   output before processing its own input. *)
+let test_e2e_repl_detach () =
+  let script =
+    "text partial\ndelay 1200\ntext detached answer\nend-turn\n\
+     text later answer\nend-turn\n"
+  in
+  with_integration ~script_text:script "repl-detach" (fun t ->
+      let io_dir = temp_dir "agentd-int-detach" in
+      let out_path = Filename.concat io_dir "stdout" in
+      let err_path = Filename.concat io_dir "stderr" in
+      let input = Filename.concat t.root "detach-input.txt" in
+      write_file input "first prompt\n";
+      let pid =
+        spawn_proc ~stdin_path:input ~prog:t.agentctl
+          ~args:[ "shell"; "--provider"; "mock" ] ~env:(env_of t []) ~cwd:t.proj ~out_path
+          ~err_path ()
+      in
+      let wait_for path needle deadline =
+        let rec loop () =
+          let content = Option.value (Paths.read_file_opt path) ~default:"" in
+          if contains_substring ~sub:needle content then true
+          else if Unix.gettimeofday () > deadline then false
+          else begin
+            Unix.sleepf 0.05;
+            loop ()
+          end
+        in
+        loop ()
+      in
+      check bool "the prompt starts streaming" true
+        (wait_for out_path "partial" (Unix.gettimeofday () +. 10.));
+      Unix.kill pid Sys.sigquit;
+      let result = read_proc_result io_dir pid 10. in
+      check int "detaching exits 0" 0 (exit_code result);
+      check bool "the shell reports the detach" true
+        (contains_substring ~sub:"[detached]" result.stderr);
+      let session_text () =
+        with_env_var "XDG_STATE_HOME" t.state (fun () ->
+            match Session.newest ~cwd:t.proj with
+            | None -> ""
+            | Some session ->
+                session.Session.items
+                |> List.filter_map (function
+                     | Types.Assistant { text; _ } -> Some text
+                     | _ -> None)
+                |> String.concat "\n")
+      in
+      let deadline = Unix.gettimeofday () +. 10. in
+      while
+        (not (contains_substring ~sub:"detached answer" (session_text ())))
+        && Unix.gettimeofday () < deadline
+      do
+        Unix.sleepf 0.05
+      done;
+      check bool "the daemon finishes the detached prompt" true
+        (contains_substring ~sub:"detached answer" (session_text ()));
+      rm_rf io_dir;
+      let input2 = Filename.concat t.root "attach-input.txt" in
+      write_file input2 "second prompt\n";
+      let second = agentd_shell ~stdin_path:input2 t [ "--provider"; "mock" ] [] in
+      check int "the next shell exits 0" 0 (exit_code second);
+      check bool "the next shell prints the detached prompt" true
+        (contains_substring ~sub:"detached answer" second.stdout);
+      check bool "the next shell answers its own prompt" true
+        (contains_substring ~sub:"later answer" second.stdout);
+      let record = Filename.concat (Filename.concat t.state "agentd") "detached_runs" in
+      check bool "the detached run is forgotten after attaching" false
+        (Sys.file_exists record))
+
+(* A shell that starts while the directory's session has a prompt running attaches to it and
+   prints its output before its own prompts. *)
+let test_e2e_repl_attach_running () =
+  let script =
+    "text running answer\ndelay 2500\nend-turn\ntext second answer\nend-turn\n"
+  in
+  with_integration ~script_text:script "repl-attach" (fun t ->
+      let io_dir = temp_dir "agentd-int-attach" in
+      let out_path = Filename.concat io_dir "stdout" in
+      let err_path = Filename.concat io_dir "stderr" in
+      let pid =
+        spawn_proc ~prog:t.agentctl
+          ~args:[ "do"; "--provider"; "mock"; "--json"; "first prompt" ]
+          ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
+      in
+      check bool "the first prompt creates a session" true (wait_for_session t);
+      let input = Filename.concat t.root "shell-input.txt" in
+      write_file input "second prompt\n";
+      let shell = agentd_shell ~stdin_path:input t [ "--provider"; "mock" ] [] in
+      let first = read_proc_result io_dir pid 15. in
+      check int "the first prompt exits 0" 0 (exit_code first);
+      check int "the shell exits 0" 0 (exit_code shell);
+      check bool "the shell reattaches to the running prompt" true
+        (contains_substring ~sub:"running answer" shell.stdout);
+      check bool "the shell answers its own prompt" true
+        (contains_substring ~sub:"second answer" shell.stdout))
+
 (* The daemon commands report the protocol generation, list the daemon, and clean up on stop. *)
 let test_e2e_daemon_lifecycle () =
   with_integration ~script_text:"text hi\nend-turn\n" "daemon-lifecycle" (fun t ->
@@ -2985,6 +3083,8 @@ let tests =
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "repl rlwrap" `Quick test_e2e_repl_rlwrap;
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
+    test_case "repl detach" `Slow test_e2e_repl_detach;
+    test_case "repl attach running" `Slow test_e2e_repl_attach_running;
     test_case "shell resumes" `Quick test_e2e_shell_resumes;
     test_case "in-process shell" `Quick test_e2e_in_process_shell;
     test_case "in-process shell pid" `Quick test_e2e_in_process_shell_pid;

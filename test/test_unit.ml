@@ -1290,7 +1290,34 @@ let test_repl () =
   check bool "kept command and output" true
     (contains_substring ~sub:"$ printf 'a\\n'\na" context);
   check bool "empty output and status note" true
-    (contains_substring ~sub:"$ false\n(no output)\n[exit 1]" context)
+    (contains_substring ~sub:"$ false\n(no output)\n[exit 1]" context);
+  with_isolated_xdg (fun ~dir ~config:_ ~state:_ ->
+      let cwd = Filename.concat dir "proj" in
+      let other = Filename.concat dir "other" in
+      List.iter (fun d -> Unix.mkdir d 0o755) [ cwd; other ];
+      Repl.add_detached_run ~cwd ~daemon:"d1" ~run_id:"r1";
+      Repl.add_detached_run ~cwd ~daemon:"d1" ~run_id:"r2";
+      Repl.add_detached_run ~cwd ~daemon:"d1" ~run_id:"r2";
+      Repl.add_detached_run ~cwd ~daemon:"d2" ~run_id:"r3";
+      Repl.add_detached_run ~cwd:other ~daemon:"d1" ~run_id:"r4";
+      check (list string) "detached runs are grouped by directory and daemon" [ "r1"; "r2" ]
+        (Repl.detached_runs ~cwd ~daemon:"d1");
+      check (list string) "another daemon keeps its own entry" [ "r3" ]
+        (Repl.detached_runs ~cwd ~daemon:"d2");
+      Repl.forget_detached_run ~cwd ~daemon:"d1" ~run_id:"r1";
+      check (list string) "forgetting one leaves the rest" [ "r2" ]
+        (Repl.detached_runs ~cwd ~daemon:"d1");
+      check (list string) "forgetting in one directory keeps another" [ "r4" ]
+        (Repl.detached_runs ~cwd:other ~daemon:"d1");
+      List.iter
+        (fun (cwd, daemon, run_id) ->
+          Repl.forget_detached_run ~cwd ~daemon ~run_id)
+        [ (cwd, "d1", "r2"); (cwd, "d2", "r3"); (other, "d1", "r4") ];
+      let path =
+        Filename.concat (Filename.concat (Filename.concat dir "state") "agentd") "detached_runs"
+      in
+      check bool "the record disappears when its last entry is forgotten" false
+        (Sys.file_exists path))
 
 (* Every rendered record is one bracketed lowercase label naming its kind, a one-line summary,
    and tab-indented detail, so output rows can never be read as annotations. *)

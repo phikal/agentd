@@ -477,18 +477,19 @@ let run_once ~resume ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~prom
       | Some _ -> Option.iter (fun render -> render event) render
       | None -> ()
   in
-  let result, was_interrupted =
+  let finished =
     Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
         Client.follow_run ~auto_spawn:true ~env ~cwd ~run_id ~on_event
           ~first:(fun ~on_event ->
             Client.stream conn ~method_name:"prompt" ~params ~on_event))
   in
   flush_line ();
-  match result with
-  | Error message ->
+  match finished with
+  | `Detached -> 1 (* unreachable: detaching is only enabled in the shell *)
+  | `Finished (Error message, _) ->
       prerr_plain_line (error_prefix ^ message);
       1
-  | Ok result ->
+  | `Finished (Ok result, was_interrupted) ->
       report_run_result ~mode ~verbose:opts.verbose ~streamed:(mode = Plain) ~was_interrupted
         result
 
@@ -503,28 +504,25 @@ type repl_state = {
   mutable pending_context : Repl.shell_run list;
 }
 
-let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbose ~auto_spawn
-    ~no_sandbox ~no_compact ~text =
-  let prompt = Repl.with_context ~prompt:text state.pending_context in
-  state.pending_context <- [];
-  let run_id = Ids.uuid () in
-  let sandbox = if no_sandbox then Some "off" else None in
-  let params =
-    prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox ~no_compact
-      ~resume:state.resume ~credentials:state.credentials
-  in
+(* Stream one prompt in the REPL and report its outcome. [first] starts the stream, either a
+   new prompt or an attach to a run the daemon still holds. SIGQUIT detaches: the shell exits
+   with [`Detached] while the run keeps going in the daemon. *)
+let follow_repl_run ~env ~socket ~cwd ~run_id ~(state : repl_state) ~style ~verbose ~auto_spawn
+    ~first =
   let on_event, flush_line = stream_renderer ~style ~verbose () in
-  let result, _ =
-    Client.with_cancel_signal ~env ~socket:daemon.Registry.socket ~run_id (fun () ->
-        Client.follow_run ~auto_spawn ~env ~cwd ~run_id ~on_event
-          ~first:(fun ~on_event ->
-            Client.stream conn ~method_name:"prompt" ~params ~on_event))
-  in
-  match result with
-  | Error message ->
+  match
+    Client.with_cancel_signal ~allow_detach:true ~env ~socket ~run_id (fun () ->
+        Client.follow_run ~auto_spawn ~env ~cwd ~run_id ~on_event ~first)
+  with
+  | `Detached ->
       ignore (flush_line ());
-      prerr_plain_line (error_prefix ^ message)
-  | Ok result ->
+      prerr_endline (Style.warning style "[detached]");
+      `Detached
+  | `Finished (Error message, _) ->
+      ignore (flush_line ());
+      prerr_plain_line (error_prefix ^ message);
+      `Done
+  | `Finished (Ok result, _) ->
       let outcome = Option.value (Jsonu.get_string "outcome" result) ~default:"error" in
       (* Notify that the prompt finished; a cancelled run was acknowledged by the user's Ctrl-C.
          The notice is written before the newline that ends the transcript, not after it: rlwrap
@@ -606,7 +604,121 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
         {
           state.selection with
           effort = Selection.nonempty (Jsonu.get_string "effort" result);
-        }
+        };
+      `Done
+
+(* Submit one prompt to the daemon over a connection of its own. A detached prompt closes
+   that connection so the daemon stops streaming to us, and its run id is remembered for the
+   next shell in the directory. *)
+let run_repl_prompt ~env ~cwd ~new_daemon ~auto_spawn ~(state : repl_state) ~style ~verbose
+    ~no_sandbox ~no_compact ~text =
+  let prompt = Repl.with_context ~prompt:text state.pending_context in
+  state.pending_context <- [];
+  let run_id = Ids.uuid () in
+  let sandbox = if no_sandbox then Some "off" else None in
+  let params =
+    prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox ~no_compact
+      ~resume:state.resume ~credentials:state.credentials
+  in
+  match
+    Client.with_daemon ~new_daemon ~auto_spawn ~env ~cwd (fun conn daemon ->
+        let first ~on_event = Client.stream conn ~method_name:"prompt" ~params ~on_event in
+        match
+          follow_repl_run ~env ~socket:daemon.Registry.socket ~cwd ~run_id ~state ~style
+            ~verbose ~auto_spawn ~first
+        with
+        | `Detached ->
+            Repl.add_detached_run ~cwd ~daemon:daemon.Registry.id ~run_id;
+            `Detached
+        | `Done -> `Done)
+  with
+  | Ok outcome -> outcome
+  | Error message ->
+      prerr_plain_line (error_prefix ^ message);
+      `Done
+
+(* Attach to the prompts the daemon still holds for this shell's directory: runs a shell
+   detached from (remembered under the state directory even after they finished) and a run
+   still executing in the session the shell resumes. Their output is printed before the first
+   prompt, so leaving and re-entering the shell does not lose it. *)
+let attach_repl_runs ~env ~cwd ~(state : repl_state) ~style ~verbose ~new_daemon ~auto_spawn
+    ~session_id =
+  let queried =
+    Client.with_daemon ~new_daemon ~auto_spawn ~env ~cwd (fun conn daemon ->
+        match
+          Client.call ~env conn ~method_name:"runs"
+            ~params:(Jsonu.obj [ Jsonu.field "cwd" (`String cwd) ])
+        with
+        | Ok result ->
+            Some (daemon.Registry.id, Option.value (Jsonu.get_list "runs" result) ~default:[])
+        | Error _ -> None)
+  in
+  match queried with
+  | Error _ | Ok None -> `Done
+  | Ok (Some (daemon_id, runs)) ->
+      let run_id_of run = Jsonu.get_string "run_id" run in
+      let started_of run = Option.value (Jsonu.get_float "started" run) ~default:0.0 in
+      let runs_of id = List.find_opt (fun run -> run_id_of run = Some id) runs in
+      let candidates = ref [] in
+      let add id =
+        if id <> "" && not (List.mem id !candidates) then candidates := id :: !candidates
+      in
+      List.iter
+        (fun id ->
+          if runs_of id = None then
+            Repl.forget_detached_run ~cwd ~daemon:daemon_id ~run_id:id
+          else add id)
+        (Repl.detached_runs ~cwd ~daemon:daemon_id);
+      (match session_id with
+      | Some session_id when session_id <> "" ->
+          List.iter
+            (fun run ->
+              if
+                Jsonu.get_string "state" run = Some "running"
+                && Jsonu.get_string "session_id" run = Some session_id
+              then Option.iter add (run_id_of run))
+            runs
+      | _ -> ());
+      let ordered =
+        List.rev !candidates
+        |> List.filter_map runs_of
+        |> List.sort (fun a b -> Float.compare (started_of a) (started_of b))
+      in
+      List.fold_left
+        (fun acc run ->
+          match acc with
+          | `Detached -> `Detached
+          | `Done -> (
+              let run_id = Option.value (run_id_of run) ~default:"" in
+              match
+                Client.with_daemon ~new_daemon ~auto_spawn ~env ~cwd (fun conn daemon ->
+                    let params =
+                      Jsonu.obj
+                        [
+                          Jsonu.field "cwd" (`String cwd);
+                          Jsonu.field "run_id" (`String run_id);
+                          Jsonu.field "after" (`Int 0);
+                        ]
+                    in
+                    let first ~on_event =
+                      Client.stream conn ~method_name:"attach" ~params ~on_event
+                    in
+                    match
+                      follow_repl_run ~env ~socket:daemon.Registry.socket ~cwd ~run_id ~state
+                        ~style ~verbose ~auto_spawn ~first
+                    with
+                    | `Detached ->
+                        Repl.add_detached_run ~cwd ~daemon:daemon_id ~run_id;
+                        `Detached
+                    | `Done ->
+                        Repl.forget_detached_run ~cwd ~daemon:daemon_id ~run_id;
+                        `Done)
+              with
+              | Ok outcome -> outcome
+              | Error message ->
+                  prerr_plain_line (error_prefix ^ message);
+                  `Done))
+        `Done ordered
 
 (* Run one '!' command in a shell from the session directory, printing its combined output as
    it arrives and returning what was captured plus the exit status. Standard input is
@@ -702,7 +814,7 @@ let handle_shell_escape ~env ~cwd ~cfg ~(state : repl_state) (escape : Repl.shel
             state.pending_context @ [ { Repl.command = escape.command; output; status } ]
         end
 
-let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credentials ~resume =
+let repl ~model_hint ~env ~cwd ~(opts : opts) ~selection ~credentials ~resume =
   let cfg = Config.load () in
   let style = Style.for_interactive cfg in
   let state =
@@ -715,10 +827,18 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
       pending_context = [];
     }
   in
-  match
-    resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox:(sandbox_of_opts opts)
-      ~no_compact:(no_compact_of_opts opts) ~resume ~credentials
-  with
+  let resolved =
+    match
+      Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:(not opts.in_process) ~env ~cwd
+        (fun conn _ ->
+          resolve_selection ~model_hint ~env conn ~cwd ~selection
+            ~sandbox:(sandbox_of_opts opts) ~no_compact:(no_compact_of_opts opts) ~resume
+            ~credentials)
+    with
+    | Error message -> Error message
+    | Ok result -> result
+  in
+  match resolved with
   | Error message ->
       prerr_plain_line (error_prefix ^ message);
       1
@@ -729,43 +849,54 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
           state.selection <- { state.selection with model = Some model }
       | _ -> ());
       Sys.catch_break true;
-      (* Piped standard input is a batch of lines, not a terminal conversation: keep stdout
-         free of prompts and the closing newline. Escape sequences typed at a terminal (such
-         as arrow keys, which a plain line reader receives as raw bytes) are removed before
-         the line becomes a prompt. *)
-      let interactive_input = Unix.isatty Unix.stdin in
-      let rec loop () =
-        if interactive_input then begin
-          print_string "> ";
-          flush stdout
-        end;
-        let line =
-          try Some (input_line stdin)
-          with
-          | End_of_file -> None
-          | Sys.Break ->
-              if interactive_input then print_newline ();
-              Some ""
-        in
-        match line with
-        | None ->
-            if interactive_input then print_newline ();
-            0
-        | Some line ->
-            let trimmed = String.trim (Text.sanitize_terminal_text line) in
-            if trimmed = "" then loop ()
-            else
-              match Repl.shell_escape trimmed with
-              | Some escape ->
-                  handle_shell_escape ~env ~cwd ~cfg ~state escape;
-                  loop ()
-              | None ->
-                  run_repl_prompt ~env ~conn ~daemon ~cwd ~state ~style ~verbose:opts.verbose
-                    ~auto_spawn:(not opts.in_process) ~no_sandbox:opts.no_sandbox
-                    ~no_compact:opts.no_compact ~text:trimmed;
-                  loop ()
-      in
-      loop ()
+      let auto_spawn = not opts.in_process in
+      (match
+         attach_repl_runs ~env ~cwd ~state ~style ~verbose:opts.verbose
+           ~new_daemon:opts.new_daemon ~auto_spawn
+           ~session_id:(Jsonu.get_string "session_id" resolved)
+       with
+      | `Detached -> 0
+      | `Done ->
+          (* Piped standard input is a batch of lines, not a terminal conversation: keep stdout
+             free of prompts and the closing newline. Escape sequences typed at a terminal (such
+             as arrow keys, which a plain line reader receives as raw bytes) are removed before
+             the line becomes a prompt. *)
+          let interactive_input = Unix.isatty Unix.stdin in
+          let rec loop () =
+            if interactive_input then begin
+              print_string "> ";
+              flush stdout
+            end;
+            let line =
+              try Some (input_line stdin)
+              with
+              | End_of_file -> None
+              | Sys.Break ->
+                  if interactive_input then print_newline ();
+                  Some ""
+            in
+            match line with
+            | None ->
+                if interactive_input then print_newline ();
+                0
+            | Some line ->
+                let trimmed = String.trim (Text.sanitize_terminal_text line) in
+                if trimmed = "" then loop ()
+                else
+                  match Repl.shell_escape trimmed with
+                  | Some escape ->
+                      handle_shell_escape ~env ~cwd ~cfg ~state escape;
+                      loop ()
+                  | None -> (
+                      match
+                        run_repl_prompt ~env ~cwd ~new_daemon:opts.new_daemon ~auto_spawn ~state
+                          ~style ~verbose:opts.verbose ~no_sandbox:opts.no_sandbox
+                          ~no_compact:opts.no_compact ~text:trimmed
+                      with
+                      | `Detached -> 0
+                      | `Done -> loop ())
+          in
+          loop ())
 
 (* ---- Daemon management commands ---- *)
 
@@ -1269,15 +1400,7 @@ let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint
               | Ok () -> ()
               | Error message -> prerr_plain_line (error_prefix ^ message))
             (fun () ->
-              match
-                Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:false ~env ~cwd
-                  (fun conn daemon ->
-                    repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~resume)
-              with
-              | Ok code -> code
-              | Error e ->
-                  prerr_plain_line (error_prefix ^ e);
-                  1))
+              repl ~model_hint ~env ~cwd ~opts ~selection ~credentials ~resume))
 
 (* Interactive line-oriented REPL. *)
 let shell_main opts =
@@ -1303,15 +1426,7 @@ let shell_main opts =
       let credentials = credentials_of_resolution ~cfg local_resolved in
       if opts.in_process then
         shell_with_in_process_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials ~resume
-      else
-        (match
-           Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-               repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~resume)
-         with
-        | Ok code -> code
-        | Error e ->
-            prerr_plain_line (error_prefix ^ e);
-            1)
+      else repl ~model_hint ~env ~cwd ~opts ~selection ~credentials ~resume
 
 (* 'agentctl stop' / 'agentctl kill': stop the closest daemon and its sub-daemons, children
    first. [action] is "stop" (graceful) or "kill" (forceful). With [--json], write one object
