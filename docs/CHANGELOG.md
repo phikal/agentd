@@ -10,6 +10,13 @@
   client whose connection drops re-attaches on its own without the user naming
   the run.
 
+- The manual pages, the user-facing messages, and the Emacs client now speak of
+  prompts instead of runs: the Emacs mode line no longer shows a run id, a
+  result without a message reports `prompt failed`, and a dropped connection
+  says the prompt continues. Queued entries remain scheduled runs, so queue
+  notices still count the runs ahead and a queued run is cancelled by removing
+  it from the queue.
+
 - `agentctl shell` now continues the directory's newest session, as
   `agentctl continue` does, instead of always starting a new conversation, so
   an interactive session picks up the context of the previous run or shell.

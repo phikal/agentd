@@ -407,7 +407,7 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted (result : Jsonu.
       | _ ->
           prerr_plain_line
             (error_prefix
-            ^ Option.value (Jsonu.get_string "error" result) ~default:"run failed");
+            ^ Option.value (Jsonu.get_string "error" result) ~default:"prompt failed");
           1
     in
     if verbose then begin
@@ -563,7 +563,7 @@ let run_repl_prompt ~env ~conn ~daemon ~cwd ~(state : repl_state) ~style ~verbos
           release_notice ();
           prerr_endline
             (Style.error style
-               ("error: " ^ Option.value (Jsonu.get_string "error" result) ~default:"run failed"))
+               ("error: " ^ Option.value (Jsonu.get_string "error" result) ~default:"prompt failed"))
       | "interrupted" -> prerr_endline (Style.warning style "[interrupted]")
       | "max_turns" ->
           release_notice ();
@@ -1365,20 +1365,20 @@ let in_process_doc =
    exits when the shell does."
 
 let no_sandbox_doc =
-  "Disable the filesystem sandbox for the runs this client starts, without changing the \
-   configuration of the daemon serving other clients."
+  "Disable the filesystem sandbox for the prompts this client submits, without changing \
+   the configuration of the daemon serving other clients."
 
 let no_compact_doc =
-  "Disable automatic compaction for the runs this client starts, without changing the \
-   configuration of the daemon serving other clients."
+  "Disable automatic compaction for the prompts this client submits, without changing \
+   the configuration of the daemon serving other clients."
 
-let provider_doc = "Select the provider for this run."
+let provider_doc = "Select the provider for this prompt."
 
 let model_doc =
   "Select the model (default: AGENTD_MODEL). Use 'auto' to infer one from the provider's \
    /models listing."
 
-let effort_doc = "Select reasoning effort for this run."
+let effort_doc = "Select reasoning effort for this prompt."
 
 let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
 let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)

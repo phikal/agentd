@@ -21,7 +21,7 @@ It inhabits the directory tree named by its
 .Ar directory
 argument (the current working directory by default), including subdirectories
 without their own daemon, and keeps that tree's sessions, provider streams,
-tool executions, background tasks, and queued prompt runs alive across client
+tool executions, background tasks, and queued prompts alive across client
 invocations and connections.
 Clients talk to the closest daemon over a Unix domain socket using
 newline-delimited JSON.
@@ -29,8 +29,8 @@ newline-delimited JSON.
 A daemon normally starts automatically when a user interface runs in a
 directory no daemon inhabits.
 It can also be started by hand, optionally with a provider, model, and reasoning
-effort selection; those flags become the daemon's configuration for every run it
-serves and take precedence over
+effort selection; those flags become the daemon's configuration for every
+prompt it serves and take precedence over
 .Ev AGENTD_PROVIDER ,
 .Ev AGENTD_MODEL ,
 .Ev AGENTD_EFFORT ,
@@ -52,12 +52,12 @@ can exchange messages with every other member, and an agent can spawn a
 temporary subagent daemon rooted at a subdirectory to take care of the work
 there.
 .Pp
-Prompt runs execute one at a time per working directory in submission order.
-A run that arrives while another run is active for the same directory waits in a
-queue, reports its position, and can be cancelled before it starts.
-Run output stays in a daemon-side journal so clients render all output
-themselves and can re-attach to a run after a lost connection without losing
-events.
+Prompts execute one at a time per working directory in submission order.
+A prompt that arrives while another is active for the same directory is
+scheduled as a run behind it, waits in a queue, reports its position, and can
+be cancelled before it starts.
+Prompt output stays in a daemon-side journal so clients render all output
+themselves and can re-attach after a lost connection without losing events.
 .Pp
 The daemon does not write user-facing rendered output; it serves structured
 events, session records, and results.
@@ -72,9 +72,9 @@ for.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl p , Fl -provider Ar name
-Select the provider for runs served by this daemon.
+Select the provider for prompts served by this daemon.
 .It Fl m , Fl -model Ar id
-Select the model for runs served by this daemon.
+Select the model for prompts served by this daemon.
 An explicit request from a prompt client still overrides it.
 When set to
 .Cm auto ,
@@ -82,13 +82,13 @@ a model is inferred from the provider's
 .Pa /models
 listing as usual.
 .It Fl e , Fl -effort Ar level
-Select the reasoning effort for runs served by this daemon.
+Select the reasoning effort for prompts served by this daemon.
 .It Fl -no-sandbox
-Disable the filesystem sandbox for every run this daemon serves, overriding
+Disable the filesystem sandbox for every prompt this daemon serves, overriding
 .Ev AGENTD_SANDBOX
 and the configuration script.
 .It Fl -no-compact
-Disable automatic compaction for every run this daemon serves, overriding
+Disable automatic compaction for every prompt this daemon serves, overriding
 .Ev AGENTD_COMPACT_AUTO
 and the configuration script.
 .It Fl h , Fl -help
@@ -108,7 +108,7 @@ them, or set the selection, sandbox, and compaction in its environment or
 .Pa config.sh
 before starting it.
 A prompt client can still turn the sandbox or automatic compaction off for the
-runs it starts with
+prompts it submits with
 .Xr agentctl 1 Ns 's
 .Fl -no-sandbox
 or
@@ -189,7 +189,7 @@ Context usage percent that triggers auto compaction; default
 Context window in tokens used for compaction decisions; default
 .Cm 128000 .
 .It Ev AGENTD_DAEMON_IDLE_TIMEOUT
-Exit after this long with no client connection, live run, or running task;
+Exit after this long with no client connection, live prompt, or running task;
 default
 .Cm 30m .
 .Cm 0
@@ -474,7 +474,7 @@ to
 The client compares the invocation name without regard to case against
 available provider names and model identifiers.
 A hint can match part of a model name, such as a family or variant.
-For equally good matches, the client prefers recent runs on live daemons,
+For equally good matches, the client prefers recent prompts on live daemons,
 starting with the current directory, then provider defaults.
 Only the selected provider's chat catalog is queried.
 Explicit options take precedence, and continuing a session ignores the link name.
@@ -506,7 +506,7 @@ for OpenAI-shaped requests; Anthropic requests do not enable extended thinking.
 A provider's answer names the model that actually served it, which can differ
 from the one requested when the provider is a router such as
 .Cm openrouter .
-Once a turn reports one, that model is what the run is attributed to: it
+Once a turn reports one, that model is what the prompt is attributed to: it
 replaces the requested model in the Environment section the model reads, in the
 author of the commits the bash tool makes, and in the
 .Ql model_label
@@ -517,7 +517,7 @@ fields of the turn's
 record.
 .Sh SANDBOX
 When a sandbox mechanism is available, tool reads and writes are confined to
-the directory tree inhabited by the daemon serving the run:
+the directory tree inhabited by the daemon serving the prompt:
 .Cm bash
 commands and background tasks run under the mechanism, and the daemon's root,
 the session working directory,
@@ -639,7 +639,7 @@ names additional read-only directories.
 The daemon resolves the setting on each request, so restart a daemon for
 environment-variable changes other than provider keys to take effect, while a
 .Pa config.sh
-change applies to the next run.
+change applies to the next prompt.
 Provider keys supplied by the current client are refreshed per request as
 described in
 .Sx ENVIRONMENT .
@@ -667,7 +667,7 @@ daemon's
 .Ev AGENTD_SUBAGENT_MAX_RUNNING
 limit is enforced.
 Spawning starts a daemon rooted at that subdirectory and runs the prompt there
-with the parent run's resolved provider, model, effort, credentials, sandbox,
+with the parent's resolved provider, model, effort, credentials, sandbox,
 and compaction settings.
 A foreground spawn waits for the child's prompt to finish and returns its final
 report.
@@ -678,7 +678,7 @@ the call returns immediately with the child's id, and
 collects its result later.
 The child daemon joins the same agent group as the parent and is stopped once
 its delegated prompt finishes.
-An interrupted or cancelled parent cancels the child's run, and
+An interrupted or cancelled parent cancels the child's prompt, and
 .Cm wait
 with
 .Cm kill
@@ -720,8 +720,8 @@ with
 still sees them.
 A message can be sent to an idle agent; it is delivered when that agent next
 runs a turn.
-Temporary children are pruned from their parent's handle list like recent runs,
-and a parent daemon stays alive while one of its subagents is running.
+Temporary children are pruned from their parent's handle list like recent
+prompts, and a parent daemon stays alive while one of its subagents is running.
 .Sh SESSIONS
 Conversations are recorded as append-only JSONL files under
 .Pa $XDG_STATE_HOME Ns /agentd/sessions/<encoded-cwd>/ ,
@@ -747,7 +747,7 @@ It is turned off with
 .Ev AGENTD_COMPACT_AUTO Ns = Ns Cm 0 ,
 by starting the daemon with
 .Fl -no-compact ,
-or for one client's runs with
+or for one client's prompts with
 .Xr agentctl 1 Ns 's
 .Fl -no-compact .
 The same records appear in the

@@ -352,7 +352,7 @@ let follow_run ~(auto_spawn : bool) ~(env : Eio_unix.Stdenv.base) ~cwd ~run_id
   let rec retry attempts =
     let clock = Eio.Stdenv.clock env in
     if attempts <= 0 then
-      Error "lost connection to agentd; the run continues, re-attach with agentctl attach"
+      Error "lost connection to agentd; the prompt continues"
     else begin
       Eio.Time.sleep clock 0.1;
       match

@@ -189,37 +189,37 @@ With
 .Cm continue ,
 and
 .Cm shell ,
-run commands and background tasks of the runs this client starts without the
-filesystem sandbox, as if
+run commands and background tasks of the prompts this client submits without
+the filesystem sandbox, as if
 .Ev AGENTD_SANDBOX
 were
 .Cm off .
-The daemon's configuration is unchanged, so its other runs stay confined.
+The daemon's configuration is unchanged, so its other prompts stay confined.
 .It Fl -no-compact
 With
 .Cm do ,
 .Cm continue ,
 and
 .Cm shell ,
-disable automatic compaction for the runs this client starts, as if
+disable automatic compaction for the prompts this client submits, as if
 .Ev AGENTD_COMPACT_AUTO
 were
 .Cm 0 .
-The daemon's configuration is unchanged, so its other runs still compact.
+The daemon's configuration is unchanged, so its other prompts still compact.
 .It Fl p , Fl -provider Ar name
 With
 .Cm do ,
 .Cm continue ,
 and
 .Cm shell ,
-select the provider for this run.
+select the provider for this prompt.
 .It Fl m , Fl -model Ar id
 With
 .Cm do ,
 .Cm continue ,
 and
 .Cm shell ,
-select the model for this run, overriding
+select the model for this prompt, overriding
 .Ev AGENTD_MODEL .
 When no model is configured or the value is
 .Cm auto ,
@@ -232,7 +232,7 @@ With
 .Cm continue ,
 and
 .Cm shell ,
-select reasoning effort for this run.
+select reasoning effort for this prompt.
 .It Fl h , Fl -help
 With one subcommand, show a short help page for it listing only the options it
 accepts.
@@ -280,11 +280,11 @@ mode, standard output is a JSONL stream framed by two records: a leading
 .Ql type=session
 record carrying the session header fields without a timestamp
 .Pq with Cm id No omitted when recording is disabled ,
-the records the run appends as they are written
+the records the prompt appends as they are written
 .Pq Cm user , assistant , reasoning , tool_call , tool_result , turn_usage , No and Cm turn_boundary ,
 plus a
 .Ql type=queued
-record (\(Fn ahead N\)) when the run had to wait behind another,
+record (\(Fn ahead N\)) when the prompt had to wait behind another,
 and a closing
 .Ql type=result
 record carrying
@@ -370,7 +370,8 @@ An unknown or unavailable provider exits 1.
 Gracefully stop the closest daemon inhabiting
 .Ar directory
 and every daemon rooted below it: new prompts are refused, queued runs are
-cancelled, in-flight runs finish, then each daemon exits, children first.
+cancelled, prompts already executing finish, then each daemon exits, children
+first.
 With
 .Fl -json
 write one JSON object per daemon in stop order carrying
@@ -447,8 +448,8 @@ Pending context is sent with the next prompt.
 .Pp
 At the interactive prompt,
 .Dv SIGINT
-redraws the prompt; during a run it sends a cancel request while keeping the
-session open.
+redraws the prompt; while a prompt is running it sends a cancel request and
+keeps the session open.
 Completed work is saved and the session stays resumable.
 .Pp
 Output is strictly line-oriented.
@@ -477,14 +478,16 @@ A prompt submitted through
 .Cm agentctl continue ,
 or
 .Cm agentctl shell
-becomes a run of the daemon.
-The run continues in the daemon even if the client disconnects, and its events
-and final result are kept in a daemon-side journal, so a client that comes
-back re-attaches without losing output.
+runs in the daemon.
+It continues even if the client disconnects, and its events and final result
+are kept in a daemon-side journal, so a client that comes back re-attaches
+without losing output.
 .Pp
-Runs for the same working directory execute one at a time in submission order.
-A prompt submitted while another run is active for that directory waits in the
-queue and reports its position on standard error.
+Prompts for the same working directory execute one at a time in submission
+order.
+A prompt submitted while another is active for that directory is scheduled as
+a run behind it, waits in the queue, and reports its position on standard
+error.
 Unless
 .Cm agentctl continue
 or
@@ -501,17 +504,17 @@ or
 .Dv SIGTERM
 to
 .Nm
-during a run cancels the run instead of discarding it: completed work is saved
-and the session stays resumable.
-The exit status is 130 for a cancelled run.
-If the connection to the daemon is lost before the run finishes,
+while a prompt runs cancels it instead of discarding it: completed work is
+saved and the session stays resumable.
+The exit status is 130 for a cancelled prompt.
+If the connection to the daemon is lost before the prompt finishes,
 .Nm
 reconnects and re-attaches automatically.
 .Sh OUTPUT ANNOTATIONS
 A line that reports something other than model text starts with an annotation:
 one bracketed lowercase label naming the kind of record, followed by a one-line
 summary.
-A tool call is labelled with the tool's name and a finished run with its
+A tool call is labelled with the tool's name and a finished prompt with its
 outcome, the same names the records use in the
 .Fl -json
 stream and in the session files described in
@@ -558,9 +561,10 @@ tool call.
 .It Cm [compacted]
 A compaction seed replaced the older context.
 .It Cm [interrupted]
-The run was cancelled; completed work is kept and the session stays resumable.
+The prompt was cancelled; completed work is kept and the session stays
+resumable.
 .It Cm [max_turns]
-The run stopped after the configured provider round-trip limit.
+The prompt stopped after the configured provider round-trip limit.
 .It Cm [exit Ar n ]
 A command run by
 .Cm bash
@@ -575,11 +579,11 @@ was killed by a signal, named as in
 A signal outside the standard set keeps its number.
 .El
 .Pp
-The run outcomes
+The prompt outcomes
 .Cm [interrupted]
 and
 .Cm [max_turns]
-and the error message of a failed run are written to standard error.
+and the error message of a failed prompt are written to standard error.
 Queue notices
 .Pq Ql agentctl: queued
 and retry notices
@@ -674,7 +678,7 @@ Use the sandbox described in the SANDBOX section of
 .Xr agentd 1
 as a guardrail,
 .Ev AGENTD_MAX_TURNS
-to bound unattended runs, and a container or virtual machine for untrusted
+to bound unattended prompts, and a container or virtual machine for untrusted
 input.
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
@@ -737,18 +741,18 @@ Daemon registry entries and Unix sockets.
 .El
 .Sh EXIT STATUS
 .Nm
-exits 0 when a prompt run completes
+exits 0 when a prompt completes
 .Pq outcome Dq complete ,
 when an administration command succeeds, or when help or the version is
 printed.
-It exits 130 when a run is interrupted or cancelled, 1 on any other error or
-incomplete outcome, and 2 on command-line usage errors, including options a
+It exits 130 when a prompt is interrupted or cancelled, 1 on any other error
+or incomplete outcome, and 2 on command-line usage errors, including options a
 subcommand does not accept.
 With
 .Cm agentctl shell ,
 exits 0 when input ends or the session is closed normally, and 1 on a startup
-or connection error; cancelling an individual run does not by itself exit the
-REPL.
+or connection error; cancelling an individual prompt does not by itself exit
+the REPL.
 .Sh EXAMPLES
 Run a one-shot prompt:
 .Bd -literal -offset indent

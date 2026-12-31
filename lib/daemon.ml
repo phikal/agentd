@@ -428,7 +428,7 @@ let run_subagent_worker (st : state) ~cfg ~selection ~target ~prompt ~handle ~pa
                   | Some false ->
                       Error
                         (Option.value (Jsonu.get_string "error" msg)
-                           ~default:"subagent run failed")
+                           ~default:"subagent failed")
                   | None -> loop ())
           in
           loop ())
