@@ -26,9 +26,9 @@
 <img style="float: right; max-width: 80px; padding-left: 1ch" src="https://upload.wikimedia.org/wikipedia/commons/0/06/AGPLv3_Logo.svg">
 agentd is a coding assistant you run from the shell.  A small daemon inhabits a
 directory tree and the <code>agentctl</code> client drives it from anywhere inside that
-tree: <code>agentctl do</code> runs one prompt, <code>agentctl shell</code> is the
-interactive REPL, and the rest of <code>agentctl</code> administers daemons, sessions,
-and runs.
+tree: <code>agentctl do</code> runs one prompt, <code>agentctl continue</code> continues
+the directory's conversation, <code>agentctl shell</code> is the interactive REPL, and the
+rest of <code>agentctl</code> administers daemons, sessions, and runs.
 It talks to hosted or local models, executes tools, keeps plain-text sessions, and prints
 line-oriented output suitable for scripts, mail, and other automation.
 It is published under <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</a>.
@@ -66,6 +66,12 @@ Client-server architecture: A daemon is responsible (<q>inhabits</q>)
 for a sub-tree of your file system, and you can connect to it via
 different tools.
 
+<dt>Subagents and agent groups
+<dd>
+Daemons rooted below one topmost daemon form an agent group: agents can exchange
+messages, and an agent can spawn a temporary subagent daemon in a subdirectory to
+delegate work there.
+
 <dt>Support for multiple inference providers
 <dd>
 The daemon can connect to both mainstream services
@@ -76,17 +82,17 @@ and local models (<i>e.g.</i> <a href="https://ollama.com/">Ollama</a>).
 
 <dt>Sandboxing
 <dd>
-An agent is isolated from the rest of the system
+An agent's tools are confined to the directory tree its daemon inhabits
 using <a href="https://github.com/containers/bubblewrap">bubblewrap</a> on
 Linux or <code>sandbox-exec</code> on macOS, if the tool is installed, preventing
-accidental access outside of the intended directory, and allowing to hide parts
-of your file system.
+accidental access outside of that tree and allowing to hide parts of your file
+system; shell commands and tasks can also be denied network access.
 
 <dt>Multiple front-ends
 <dd>
 Next to the core utilities, the compositional design allows it for
-agentd to integrate into an existing Unix system.  You can find some
-demo applications that build on the CLI interface <a href="./examples/">here</a>.
+agentd to integrate into an existing Unix system.  Some example front ends
+that build on the CLI interface are described <a href="./examples/">here</a>.
 
 </dl>
 
@@ -98,7 +104,7 @@ The client chooses the workflow; the daemon and the model-facing project tools s
 
 <svg viewBox="0 0 800 496" width="800" height="496" style="max-width: 100%; height: auto;" role="img" aria-labelledby="workflow-diagram-title workflow-diagram-description">
   <title id="workflow-diagram-title">Agentd workflows and tools</title>
-  <desc id="workflow-diagram-description">The interactive agentctl shell and one-shot agentctl do clients connect over a Unix socket to the agentd daemon that inhabits a directory tree. The unattended TODO worker (agentd-todo) is an example front end built on agentctl do, as are the mail, TUI, web, IRC, and Emacs front ends, which invoke agentctl do --json. The TUI, web, and Emacs front ends also run agentctl's admin subcommands to select providers and models; the TUI and Emacs front ends also use them to inspect runs and attach. agentctl also lists daemons and sessions and stops daemon trees. The daemon streams requests to a model provider over hosted HTTPS or local HTTP, executes model-facing tools itself, records resumable JSONL sessions, runs background tasks, and confines reads and writes with a bwrap or sandbox-exec sandbox when one is available. Solid arrows show daemon RPC flow; dashed arrows show a front end invoking a client.</desc>
+  <desc id="workflow-diagram-description">The interactive agentctl shell and the one-shot agentctl do and agentctl continue clients connect over a Unix socket to the agentd daemon that inhabits a directory tree. The unattended TODO worker (agentd-todo) is an example front end built on agentctl do and continue, as are the mail, TUI, web, IRC, and Emacs front ends, which invoke agentctl do --json and continue --json. The TUI, web, and Emacs front ends also run agentctl's admin subcommands to select providers and models; the TUI and Emacs front ends also use them to inspect runs and attach. agentctl also lists daemons and sessions and stops daemon trees. The daemon streams requests to a model provider over hosted HTTPS or local HTTP, executes model-facing tools itself, spawns temporary subagent daemons, records resumable JSONL sessions, runs background tasks, and confines reads and writes with a bwrap or sandbox-exec sandbox when one is available; no_network can additionally deny shell commands and tasks network access. Solid arrows show daemon RPC flow; dashed arrows show a front end invoking a client.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 Z" fill="currentColor"/>
@@ -142,7 +148,7 @@ The client chooses the workflow; the daemon and the model-facing project tools s
     <text x="44" y="98" font-size="11">conversation, !cmd</text>
 
     <text x="44" y="140" font-size="14" font-weight="bold">One-shot or scripted</text>
-    <text x="44" y="160" font-size="12">agentctl do</text>
+    <text x="44" y="160" font-size="12">agentctl do, continue</text>
     <text x="44" y="176" font-size="11">stdout answer, --json</text>
 
     <text x="44" y="218" font-size="14" font-weight="bold">Unattended (example)</text>
@@ -162,7 +168,7 @@ The client chooses the workflow; the daemon and the model-facing project tools s
       <text x="430" y="170" font-size="11" font-weight="bold">Keeps alive</text>
       <text x="430" y="188" font-size="12">sessions + streams</text>
       <text x="430" y="206" font-size="12">tool executions</text>
-      <text x="430" y="224" font-size="12">background tasks</text>
+      <text x="430" y="224" font-size="12">background tasks, subagents</text>
       <text x="430" y="260" font-size="12">Unix socket, JSONL</text>
       <text x="430" y="306" font-size="11">forwards to peer daemons</text>
     </g>
@@ -173,20 +179,21 @@ The client chooses the workflow; the daemon and the model-facing project tools s
 
     <text x="574" y="148" font-size="11" font-weight="bold">Model-facing tools</text>
     <text x="574" y="162" font-size="11">executed by the daemon</text>
-    <text x="588" y="189" font-size="12">read, write, edit</text>
+    <text x="588" y="189" font-size="11">read, write, edit, subagent</text>
     <text x="588" y="225" font-size="12">bash, shell commands</text>
-    <text x="588" y="261" font-size="12">wait, background tasks</text>
+    <text x="588" y="261" font-size="11">wait, tasks, agent messages</text>
 
-    <text x="574" y="312" font-size="11" font-weight="bold">Execution policy</text>
-    <text x="574" y="329" font-size="11">confines reads and writes</text>
-    <text x="574" y="345" font-size="11">bwrap or macOS sandbox-exec</text>
+    <text x="574" y="310" font-size="11" font-weight="bold">Execution policy</text>
+    <text x="574" y="325" font-size="11">confines reads and writes</text>
+    <text x="574" y="339" font-size="11">bwrap or sandbox-exec</text>
+    <text x="574" y="353" font-size="11">can deny network access</text>
 
     <text x="44" y="410" font-size="14" font-weight="bold">Front ends</text>
     <text x="44" y="430" font-size="12">TODO, mail, TUI, web, IRC, Emacs</text>
-    <text x="44" y="446" font-size="11">agentctl do; TUI, web, Emacs also agentctl</text>
+    <text x="44" y="446" font-size="10">agentctl do/continue; TUI, web, Emacs also agentctl</text>
 
     <text x="344" y="410" font-size="14" font-weight="bold">Recorded JSONL sessions</text>
-    <text x="344" y="430" font-size="12">resume, compaction, XDG_STATE_HOME</text>
+    <text x="344" y="430" font-size="12">continue, compaction, XDG_STATE_HOME</text>
     <text x="344" y="446" font-size="11">shared by subsequent clients</text>
 
     <text x="30" y="480" font-size="11">solid arrows: request, event, and result flow; dashed arrows: front ends invoke clients</text>
@@ -200,6 +207,9 @@ over a Unix socket using newline-delimited <a href="https://jsonlines.org/">JSON
 daemons inhabit their own subtrees; a daemon that receives a request for a directory inhabited by a
 peer relays the request, its
 events, and its response, and file tools aimed at a peer's path are forwarded the same way.
+Daemons rooted below one topmost daemon form an agent group, so they can exchange messages,
+and an agent can spawn a temporary subagent daemon in a subdirectory to carry out a delegated
+prompt.
 </p>
 
 </main>
