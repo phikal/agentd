@@ -6,10 +6,8 @@ val getenv : string -> string option
 val getenv_nonempty : string -> string option
 
 val home : unit -> string
-val xdg : var:string -> fallback:string -> string
 
 val config_dir : unit -> string
-val cache_dir : unit -> string
 val state_dir : unit -> string
 val runtime_dir : unit -> string
 val config_script : unit -> string

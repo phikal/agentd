@@ -40,9 +40,6 @@ type origin =
   | Agent_note
   | Compaction
 
-val origin_name : origin -> string
-val origin_of_name : string -> origin option
-
 type item =
   | User of { text : string; origin : origin option }
   | Assistant of { text : string; origin : origin option }
@@ -59,7 +56,6 @@ type item =
 
 (* Rough token estimate: four bytes per token. *)
 val text_token_estimate : string option -> int
-val item_token_estimate : item -> int
 val tokens_of_items : item list -> int
 
 (* The model-facing conversation: the newest compaction seed followed by the context it did
@@ -70,11 +66,6 @@ val context_window : item list -> item list
 (* ---- JSON serialization ---- *)
 val usage_to_json : usage -> Jsonu.t
 val usage_of_json : Jsonu.t -> usage
-val provenance_to_fields : provenance -> (string * Jsonu.t) list list
-val provenance_of_json : Jsonu.t -> provenance
-val turn_usage_fields : turn_usage -> (string * Jsonu.t) list list
-val turn_usage_of_json : Jsonu.t -> turn_usage
-val origin_fields : origin option -> (string * Jsonu.t) list
 val item_to_json : item -> Jsonu.t
 val item_of_json : Jsonu.t -> item option
 

@@ -29,7 +29,6 @@ val obj : (string * t) list list -> t
 
 (* Replace invalid UTF-8 sequences with U+FFFD so every JSON we emit is valid. *)
 val sanitize_utf8 : string -> string
-val sanitize_json : t -> t
 
 val to_string : t -> string
 val parse_opt : string -> t option
