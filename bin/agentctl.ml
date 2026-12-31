@@ -1371,7 +1371,6 @@ let subcommands =
     ("models", "list a provider's available models");
     ("stop", "gracefully stop a daemon and its sub-daemons");
     ("kill", "forcefully stop a daemon and its sub-daemons");
-    ("help", "show help for agentctl or one subcommand");
     ("version", "print the version");
   ]
 
@@ -1388,7 +1387,7 @@ let allowed_options = function
       [ "verbose"; "new"; "in-process"; "no-sandbox"; "no-compact"; "provider"; "model";
         "effort" ]
   | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" -> [ "json" ]
-  | "help" | "version" -> []
+  | "version" -> []
   | _ -> []
 
 let supplied_options (opts : opts) =
@@ -1499,25 +1498,18 @@ let scan_argv argv =
   let subcommand, wants_help = go 1 None false in
   (Option.map canonical_command subcommand, wants_help)
 
-(* Rewrite -h to --help. When it follows a subcommand, show that subcommand's short help. *)
+(* Rewrite -h to --help so cmdliner handles it as the long option. *)
 let argv_with_short_help argv =
-  let subcommand, wants_help = scan_argv argv in
-  let translate () =
-    let rec rewrite i acc =
-      if i >= Array.length argv then Array.of_list (List.rev acc)
-      else if argv.(i) = "--" then
-        Array.of_list
-          (List.rev_append acc (Array.to_list (Array.sub argv i (Array.length argv - i))))
-      else
-        let arg = if argv.(i) = "-h" then "--help" else argv.(i) in
-        rewrite (i + 1) (arg :: acc)
-    in
-    rewrite 0 []
+  let rec rewrite i acc =
+    if i >= Array.length argv then Array.of_list (List.rev acc)
+    else if argv.(i) = "--" then
+      Array.of_list
+        (List.rev_append acc (Array.to_list (Array.sub argv i (Array.length argv - i))))
+    else
+      let arg = if argv.(i) = "-h" then "--help" else argv.(i) in
+      rewrite (i + 1) (arg :: acc)
   in
-  match (subcommand, wants_help) with
-  | Some name, true when List.mem_assoc name subcommands && name <> "help" ->
-      [| argv.(0); "help"; name |]
-  | _ -> translate ()
+  rewrite 0 []
 
 let asks_for_help_or_version argv =
   let rec scan i =
@@ -1546,7 +1538,6 @@ let print_command_help command =
     | "providers" -> "agentctl providers [OPTIONS]"
     | "models" -> "agentctl models [OPTIONS] [PROVIDER]"
     | "list" -> "agentctl list [OPTIONS]"
-    | "help" -> "agentctl help [COMMAND]"
     | "version" -> "agentctl version"
     | _ -> Printf.sprintf "agentctl %s" command
   in
@@ -1581,21 +1572,6 @@ let unknown_command name =
     (Printf.sprintf "agentctl: unknown command: %s (try 'agentctl --help')" name)
 
 let print_top_help = ref (fun () -> ())
-
-let help_command rest =
-  match rest with
-  | [] ->
-      !print_top_help ();
-      0
-  | [ name ] when List.mem_assoc (canonical_command name) subcommands ->
-      print_command_help (canonical_command name);
-      0
-  | [ name ] ->
-      unknown_command name;
-      2
-  | _ ->
-      prerr_endline "usage: agentctl help [COMMAND]";
-      2
 
 let version_command rest =
   match rest with
@@ -1634,7 +1610,6 @@ let run (opts : opts) =
             | "models" -> models_command ~opts rest
             | "stop" -> tree_stop_command ~opts ~action:"stop" rest
             | "kill" -> tree_stop_command ~opts ~action:"kill" rest
-            | "help" -> help_command rest
             | "version" -> version_command rest
             | other ->
                 unknown_command other;
@@ -1701,9 +1676,10 @@ let make_opts json verbose new_daemon in_process no_sandbox no_compact provider 
 let prompt_args_term =
   let doc =
     "A subcommand (do, shell, list, status, queue, providers, models, stop, kill, \
-     help, or version; 'repl' is an alias for 'shell') followed by its \
+     or version; 'repl' is an alias for 'shell') followed by its \
      arguments. 'do' takes the prompt text as its arguments (or on standard input); with no \
-     subcommand, agentctl prints help."
+     subcommand, agentctl shows the manual. Use 'agentctl --help' for the manual and \
+     'agentctl SUBCOMMAND --help' for a subcommand's short help."
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
@@ -1748,10 +1724,14 @@ let () =
 let () =
   Child.handle_helper_mode ();
   reexec_under_rlwrap ();
-  (* Without a subcommand there is no short help, so '-h' and '--help' show the manual. *)
+  (* Without a subcommand there is no short help, so '-h' and '--help' show the manual.
+     After a subcommand, they show that subcommand's short help. *)
   (match scan_argv Sys.argv with
   | None, true ->
       !print_top_help ();
+      exit 0
+  | Some name, true when List.mem_assoc name subcommands ->
+      print_command_help name;
       exit 0
   | _ -> ());
   let code = Cmd.eval' ~argv:(argv_with_short_help Sys.argv) cmd in

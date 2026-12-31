@@ -58,9 +58,6 @@
 .Op Fl -json
 .Op Ar directory
 .Nm
-.Cm help
-.Op Ar command
-.Nm
 .Cm version
 .Sh DESCRIPTION
 .Nm
@@ -108,10 +105,6 @@ list the configured providers and the models a provider offers.
 and
 .Cm agentctl kill
 shut the closest daemon and its sub-daemons down gracefully or forcefully.
-.Cm agentctl help
-shows help for
-.Nm
-or one subcommand, and
 .Cm agentctl version
 prints the version.
 With no subcommand,
@@ -119,7 +112,9 @@ With no subcommand,
 shows this manual, as does
 .Fl h
 or
-.Fl -help .
+.Fl -help ;
+after a subcommand those options show a short help page for that subcommand
+listing only the options it accepts.
 .Pp
 Output is line-oriented plain text or newline-delimited JSON.
 Diagnostics go to standard error.
@@ -403,11 +398,6 @@ With
 .Fl -json
 write the same per-daemon objects as
 .Cm stop .
-.It Cm help Op Ar command
-Show this manual for
-.Nm
-without an argument, or a short help page for one subcommand listing only the
-options it accepts.
 .It Cm version
 Print the version.
 .El

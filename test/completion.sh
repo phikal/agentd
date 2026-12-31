@@ -52,7 +52,7 @@ check --in-process _agentctl_completion agentctl shell --i
 check status _agentctl_completion agentctl st
 check repl _agentctl_completion agentctl re
 check --json _agentctl_completion agentctl list --j
-check kill _agentctl_completion agentctl help k
+check kill _agentctl_completion agentctl k
 check --help=plain _agentctl_completion agentctl do --help=p
 check --effort=medium _agentctl_completion agentctl do --effort=m
 check mock _agentctl_completion agentctl do --provider m

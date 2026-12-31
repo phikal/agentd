@@ -2388,11 +2388,7 @@ let test_e2e_repl_alias () =
       let helped = agentctl t [ "repl"; "--help" ] [] in
       check int "agentctl repl --help exits 0" 0 (exit_code helped);
       check bool "repl help describes shell" true
-        (contains_substring ~sub:"agentctl shell - " helped.stdout);
-      let alias_help = agentctl t [ "help"; "repl" ] [] in
-      check int "agentctl help repl exits 0" 0 (exit_code alias_help);
-      check bool "help repl describes shell" true
-        (contains_substring ~sub:"agentctl shell - " alias_help.stdout))
+        (contains_substring ~sub:"agentctl shell - " helped.stdout))
 
 let test_e2e_repl_shell_escapes () =
   with_integration ~script_text:"text first answer\nend-turn\ntext second answer\nend-turn\n"
@@ -2704,7 +2700,7 @@ let manual_renderer () =
   | Some _, _ | _, Some _ -> true
   | None, None -> false
 
-(* '--help', '-h', and 'help' show the manual page itself: the text is what 'man' renders from
+(* '--help' and '-h' show the manual page itself: the text is what 'man' renders from
    docs/man/, not a separately generated summary. *)
 let test_e2e_manual_help () =
   let page name =
@@ -2741,7 +2737,6 @@ let test_e2e_manual_help () =
             [
               ("agentctl", t.agentctl, [ "-h" ]);
               ("agentctl", t.agentctl, [ "--help" ]);
-              ("agentctl", t.agentctl, [ "help" ]);
               ("agentd", t.agentd, [ "-h" ]);
               ("agentd", t.agentd, [ "--help" ]);
             ]
@@ -2756,8 +2751,8 @@ let test_e2e_manual_help () =
             invocations)
   | _ -> ()
 
-(* The command line agrees with the manual: the top-level -h, --help, and 'help' show the manual
-   page, per-subcommand help is short, and usage errors exit 2 instead of cmdliner's internal
+(* The command line agrees with the manual: the top-level -h and --help show the manual page,
+   per-subcommand --help is short, and usage errors exit 2 instead of cmdliner's internal
    status. *)
 let test_e2e_cli_usage () =
   with_integration "cli-usage" (fun t ->
@@ -2772,11 +2767,15 @@ let test_e2e_cli_usage () =
       check bool "--help prints the same text as -h" true (long.stdout = short.stdout);
       let bogus = agentd_do t [ "--bogus"; "hi" ] [] in
       check int "unknown option exits 2" 2 (exit_code bogus);
-      (* 'help' and 'version' are subcommands, and per-subcommand help lists only the options
-         that command accepts. *)
+      (* There is no 'help' subcommand; the unknown command message points at --help.
+         'version' is a subcommand, and per-subcommand --help lists only the options that
+         command accepts. *)
       let helped = agentctl t [ "help" ] [] in
-      check int "help exits 0" 0 (exit_code helped);
-      check bool "help prints the top-level help" true (helped.stdout = short.stdout);
+      check int "the removed help command exits 2" 2 (exit_code helped);
+      check bool "the removed help command is unknown" true
+        (contains_substring ~sub:"unknown command: help" helped.stderr);
+      check bool "the unknown command points at --help" true
+        (contains_substring ~sub:"--help" helped.stderr);
       let agentd_help =
         run_proc ~prog:t.agentd ~args:[ "--help" ] ~env:(env_of t []) ~cwd:t.proj ()
       in
@@ -2799,8 +2798,6 @@ let test_e2e_cli_usage () =
       let version = agentctl t [ "version" ] [] in
       check int "version exits 0" 0 (exit_code version);
       check string "version prints the version" (Version.version ^ "\n") version.stdout;
-      let unknown_help = agentctl t [ "help"; "bogus" ] [] in
-      check int "help for an unknown command exits 2" 2 (exit_code unknown_help);
       let unknown_command = agentctl t [ "bogus"; "--json" ] [] in
       check int "unknown command with an option exits 2" 2 (exit_code unknown_command);
       check bool "the unknown command is named" true
@@ -2814,11 +2811,11 @@ let test_e2e_cli_usage () =
       check int "unsupported option exits 2" 2 (exit_code rejected);
       check bool "the unsupported option is named" true
         (contains_substring ~sub:"--verbose is not valid with 'agentctl list'" rejected.stderr);
-      let shell_help = agentctl t [ "help"; "shell" ] [] in
-      check int "help shell exits 0" 0 (exit_code shell_help);
-      check bool "help shell names the subcommand" true
+      let shell_help = agentctl t [ "shell"; "--help" ] [] in
+      check int "shell --help exits 0" 0 (exit_code shell_help);
+      check bool "shell --help names the subcommand" true
         (contains_substring ~sub:"agentctl shell - " shell_help.stdout);
-      check bool "help shell omits --json" false
+      check bool "shell --help omits --json" false
         (contains_substring ~sub:"--json" shell_help.stdout);
       let shell_json = agentctl t [ "shell"; "--json" ] [] in
       check int "--json is rejected for shell" 2 (exit_code shell_json);
@@ -2934,9 +2931,9 @@ let test_e2e_providers_models () =
         (contains_substring ~sub:"usage: agentctl providers" usage.stderr);
       let verbose = agentctl t [ "providers"; "--verbose" ] [] in
       check int "--verbose is rejected for providers" 2 (exit_code verbose);
-      let helped = agentctl t [ "help"; "providers" ] [] in
-      check int "help providers exits 0" 0 (exit_code helped);
-      check bool "providers help names the subcommand" true
+      let helped = agentctl t [ "providers"; "--help" ] [] in
+      check int "providers --help exits 0" 0 (exit_code helped);
+      check bool "providers --help names the subcommand" true
         (contains_substring ~sub:"agentctl providers - " helped.stdout))
 
 let test_e2e_daemon_idle_timeout () =

@@ -137,7 +137,7 @@ _agentctl_options_for()
 _agentctl_completion()
 {
     local current=${COMP_WORDS[COMP_CWORD]-} previous=${COMP_WORDS[COMP_CWORD-1]-}
-    local commands='do shell repl list status queue providers models stop kill help version'
+    local commands='do shell repl list status queue providers models stop kill version'
     local command='' positional=0 i word
     COMPREPLY=()
 
@@ -191,7 +191,6 @@ _agentctl_completion()
             status|stop|kill) _agentd_directories "$current" ;;
             queue) _agentd_words 'delete' "$current" ;;
             models) _agentd_providers "$current" ;;
-            help) _agentd_words "$commands" "$current" ;;
         esac
     fi
 }
