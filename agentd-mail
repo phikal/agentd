@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Answer email with an agentd agent.
 
-Polls an IMAP mailbox, hands each new message to `agentctl do --json` in
-AGENTD_MAIL_DIR, and mails the agent's final answer back over SMTP. Replies
-carry In-Reply-To and References headers built from the incoming message, so
-an ordinary mail client threads them. One agentd session is kept per mail
-thread, so follow-up mail continues the same conversation.
+Polls an IMAP mailbox, hands each new message to `agentctl do --json` or
+`agentctl continue --json` in AGENTD_MAIL_DIR, and mails the agent's final
+answer back over SMTP. Replies carry In-Reply-To and References headers built
+from the incoming message, so an ordinary mail client threads them. The
+mailbox directory is one agentd conversation: the first message starts a
+session and every later message continues it.
 """
 
 import argparse
@@ -124,11 +125,11 @@ class Config:
 
 
 class State:
-    """Thread-to-session map plus the message ids already answered."""
+    """Whether a session has started, plus the message ids already answered."""
 
     def __init__(self, path):
         self.path = path
-        self.threads = {}
+        self.started = False
         self.seen = []
         self.attempts = {}
         try:
@@ -139,7 +140,7 @@ class State:
         except (OSError, ValueError) as err:
             log(f"ignoring unreadable state file {path}: {err}")
             return
-        self.threads = dict(data.get("threads") or {})
+        self.started = bool(data.get("started"))
         self.seen = list(data.get("seen") or [])
         self.attempts = dict(data.get("attempts") or {})
 
@@ -149,7 +150,7 @@ class State:
             os.makedirs(directory, exist_ok=True)
         temp = self.path + ".tmp"
         payload = {
-            "threads": self.threads,
+            "started": self.started,
             "seen": self.seen[-MAX_SEEN:],
             "attempts": self.attempts,
         }
@@ -309,8 +310,7 @@ def run_prompt(cfg, cmd, prompt, verbose):
             cwd=cfg.directory,
         )
     except OSError as err:
-        return False, "", None, f"cannot run {cfg.agentctl}: {err}"
-    session_id = None
+        return False, "", f"cannot run {cfg.agentctl}: {err}"
     result = {}
     for line in proc.stdout.decode("utf-8", "replace").splitlines():
         line = line.strip()
@@ -320,31 +320,31 @@ def run_prompt(cfg, cmd, prompt, verbose):
             record = json.loads(line)
         except ValueError:
             continue
-        if record.get("type") == "session":
-            session_id = record.get("id") or session_id
-        elif record.get("type") == "result":
+        if record.get("type") == "result":
             result = record
     stderr = proc.stderr.decode("utf-8", "replace").strip()
     outcome = result.get("outcome") or ("complete" if proc.returncode == 0 else "error")
     error = result.get("error") or (stderr if proc.returncode != 0 else "")
     ok = proc.returncode == 0 and outcome == "complete"
-    return ok, result.get("text") or "", result.get("session_id") or session_id, error
+    return ok, result.get("text") or "", error
 
 
-def run_agent(cfg, prompt, session_id, verbose):
-    cmd = [cfg.agentctl, "do", "--json"]
+def agent_command(cfg, subcommand):
+    cmd = [cfg.agentctl, subcommand, "--json"]
     if cfg.provider:
         cmd += ["--provider", cfg.provider]
     if cfg.model:
         cmd += ["--model", cfg.model]
-    if session_id:
-        cmd.append(f"--resume={session_id}")
-    ok, text, new_session, error = run_prompt(cfg, cmd, prompt, verbose)
-    if not ok and session_id and "no session matching" in (error or ""):
-        log(f"session {session_id} no longer exists; starting a new one")
-        cmd = [part for part in cmd if not part.startswith("--resume=")]
-        ok, text, new_session, error = run_prompt(cfg, cmd, prompt, verbose)
-    return ok, text, new_session, error
+    return cmd
+
+
+def run_agent(cfg, prompt, state, verbose):
+    subcommand = "continue" if state.started else "do"
+    ok, text, error = run_prompt(cfg, agent_command(cfg, subcommand), prompt, verbose)
+    if not ok and state.started and "no session to continue" in (error or ""):
+        log(f"no session to continue in {cfg.directory}; starting a new one")
+        ok, text, error = run_prompt(cfg, agent_command(cfg, "do"), prompt, verbose)
+    return ok, text, error
 
 
 def build_reply(cfg, original, sender, sender_name, text):
@@ -403,14 +403,13 @@ def handle_message(cfg, state, raw, verbose, dry_run):
 
     subject = header(message, "Subject")
     thread_key = root or fallback_thread_key(sender, subject)
-    session_id = state.threads.get(thread_key)
     attempt_key = message_id or thread_key
 
     body = message_body(message)
     prompt = build_prompt(from_name, message, body)
     if verbose:
-        log(f"mail from {sender} in thread {thread_key} (session {session_id or 'new'})")
-    ok, text, new_session, error = run_agent(cfg, prompt, session_id, verbose)
+        log(f"mail from {sender} in thread {thread_key}")
+    ok, text, error = run_agent(cfg, prompt, state, verbose)
     if not ok:
         attempts = state.attempts.get(attempt_key, 0) + 1
         state.attempts[attempt_key] = attempts
@@ -421,8 +420,7 @@ def handle_message(cfg, state, raw, verbose, dry_run):
             return "ignored"
         return "retry"
 
-    if new_session:
-        state.threads[thread_key] = new_session
+    state.started = True
 
     if not text.strip():
         log(f"agent answered {thread_key} with no text; nothing to send")
@@ -454,7 +452,7 @@ def handle_message(cfg, state, raw, verbose, dry_run):
         state.seen.append(message_id)
     state.save()
     if verbose:
-        log(f"replied to {sender} ({'new' if session_id is None else 'existing'} session {new_session or session_id})")
+        log(f"replied to {sender} in thread {thread_key}")
     return "replied"
 
 

@@ -10,5 +10,4 @@ as the plain-text reply, so:
   say briefly what changed.
 - If a request is destructive, outside this directory, or unclear, ask the sender instead of
   guessing.
-- Follow-ups arrive in the same conversation as new mail, so you do not need to repeat earlier
-  answers.
+- Mail arrives in this conversation as new turns, so you do not need to repeat earlier answers.

@@ -3,8 +3,8 @@
 """End-to-end test for agentd-mail.
 
 Runs the poller against a fake IMAP server and a fake SMTP server, with the
-real `agentctl do --json` client and the scripted mock provider, and checks that replies
-are threaded and that one agentd session is reused per mail thread.
+real `agentctl` client and the scripted mock provider, and checks that replies
+are threaded and that the mailbox's agentd session is continued.
 
 Usage: python3 test_mail.py   (after building agentd with `make`, or with
 agentctl on PATH)
@@ -224,6 +224,7 @@ def main():
     with open(mock_script, "w", encoding="utf-8") as handle:
         handle.write("text first reply\nend-turn\n")
         handle.write("text second reply\nend-turn\n")
+        handle.write("text third reply\nend-turn\n")
 
     imap = start_server(Server(("127.0.0.1", 0), ImapHandler))
     imap.messages = []
@@ -291,8 +292,6 @@ def main():
 
         with open(env["AGENTD_MAIL_STATE_FILE"], encoding="utf-8") as handle:
             saved = json.load(handle)
-        check(list(saved["threads"]) == ["<a@example.com>"], "thread is keyed by its root Message-ID")
-        first_session = saved["threads"]["<a@example.com>"]
         check("<a@example.com>" in saved["seen"], "answered message id is recorded")
 
         # 2. A follow-up in the same thread reuses the session, not a new one.
@@ -317,13 +316,7 @@ def main():
             second["References"] == "<a@example.com> <b@example.com>",
             "follow-up reply extends the References chain",
         )
-        check(second.get_content().strip() == "second reply", "follow-up resumed the same mock session")
-        with open(env["AGENTD_MAIL_STATE_FILE"], encoding="utf-8") as handle:
-            saved = json.load(handle)
-        check(
-            saved["threads"] == {"<a@example.com>": first_session},
-            "thread still maps to the original session",
-        )
+        check(second.get_content().strip() == "second reply", "follow-up continued the same mock session")
         sessions = glob.glob(os.path.join(state, "agentd", "sessions", "*", "*.jsonl"))
         check(len(sessions) == 1, "one agentd session file was created for both messages")
 
@@ -369,7 +362,7 @@ def main():
         proc = poll("--dry-run", "--verbose")
         check(len(smtp.messages) == 2, "dry run sends nothing")
         check("--- reply to bob@example.com (dry run) ---" in proc.stdout, "dry run prints the reply")
-        check("first reply" in proc.stdout, "dry run prints the agent's answer")
+        check("third reply" in proc.stdout, "dry run prints the agent's answer")
         check(not imap.messages[-1]["seen"], "dry run leaves the message unseen")
         with open(env["AGENTD_MAIL_STATE_FILE"], encoding="utf-8") as handle:
             saved = json.load(handle)
