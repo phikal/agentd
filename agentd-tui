@@ -4,9 +4,11 @@
 
 Like the Emacs client, it opens a transcript for the current directory: a new
 conversation, or a run known to the daemon replayed with `agentctl attach
---json`.  A prompt is one `agentctl do --json` process whose record stream is
-rendered directly; prompts typed while a run is working are queued and can be
-edited, reordered, started, or deleted before they run.  The transcript uses
+--json`.  A prompt is one `agentctl do --json` or `agentctl continue --json`
+process (the first starts a session, later prompts continue the directory's
+newest one) whose record stream is rendered directly; prompts typed while a
+run is working are queued and can be edited, reordered, started, or deleted
+before they run.  The transcript uses
 plain text and semantic markers (`> `, `[tool] `, tab-indented tool output)
 instead of terminal attributes or backgrounds.  Plain curses and the standard
 library only.
@@ -170,9 +172,7 @@ class App:
         self.run_id = ""
         self.local_prompt = prompt
         self.entries.append(("user", "> " + prompt))
-        command = ["do", "--json"]
-        if self.session:
-            command += ["--resume", self.session]
+        command = ["continue" if self.session else "do", "--json"]
         if self.selected_provider:
             command += ["--provider", self.selected_provider]
         if self.selected_model:

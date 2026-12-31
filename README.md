@@ -3,9 +3,10 @@
 `agentd-tui` is a small full-screen front end for agentd with the same conversation workflow as
 the Emacs client (`examples/emacs`). It opens a transcript for the current directory: a new
 conversation, or a run known to the daemon replayed through `agentctl attach --json`. A prompt is
-one `agentctl do --json` process whose record stream is rendered directly; prompts typed while a
-run is working are queued and can be edited, reordered, started, or deleted before they run, each
-resuming the same session.
+one `agentctl do --json` or `agentctl continue --json` process whose record stream is rendered
+directly; prompts typed while a run is working are queued and can be edited, reordered, started,
+or deleted before they run, each continuing the same directory session. The first prompt starts
+a session with `do`; later prompts continue the directory's newest session with `continue`.
 
 The transcript is plain text. Semantic markers carry the structure like `agentctl shell` and the
 Emacs transcript — `> ` for user prompts, `[tool] detail` for tool calls, tab-indented tool
@@ -56,17 +57,16 @@ provider. `/model` opens a picker of the current provider's models from `agentct
 directly. `/effort` opens a picker of `default`, `low`, `medium`, `high`, and `max`, and
 `/effort LEVEL` selects directly.
 
-The selection is passed to the next `agentctl do` prompt as `--provider`/`--model`/`--effort`,
-and changing the provider resets the model to `auto` so a model id from the old provider is not
-carried over. The status line shows the pending selection before the last reported provider,
+The selection is passed to the next prompt as `--provider`/`--model`/`--effort`, and changing
+the provider resets the model to `auto` so a model id from the old provider is not carried over. The status line shows the pending selection before the last reported provider,
 model, and effort.
 
 ## Queueing
 
 While a run is in flight, submitted prompts are appended to a queue and drawn on their own rows
 directly above the input line, with the depth in the status line. When the current run finishes,
-the next queued prompt starts with `agentctl do --json --resume SESSION`, so the whole terminal
-session is one agentd session and the model sees the earlier exchange.
+the next queued prompt starts with `agentctl continue --json`, so the whole terminal session is
+one agentd session and the model sees the earlier exchange.
 
 `/queue` opens the pending queue for editing. Up and Down select a queued prompt, `Enter` or `e`
 loads it into the input line (save with `Enter`, cancel with `Esc`), `s` starts it now when idle,
@@ -95,6 +95,6 @@ from this session.
 ## Environment
 
 `AGENTD_TUI_AGENTCTL` overrides the client executable (default `agentctl` on `PATH`), which runs
-prompts with `do` and provides `attach`, `queue`, `providers`, and `models`. Session,
+prompts with `do` and `continue` and provides `attach`, `queue`, `providers`, and `models`. Session,
 configuration, and daemon state are the user's usual XDG directories, so the daemon it starts is
 shared with the other clients for that directory.
