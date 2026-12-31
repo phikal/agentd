@@ -13,7 +13,6 @@ type event =
   | Reasoning_item of string
   | Reasoning_delta of string option
   | Retry of { attempt : int; max_attempts : int; delay_ms : int; http_status : int; message : string }
-  | Progress of { processed : int; total : int; cache : int }
   | Done of {
       stop_reason : string option;
       usage : usage;

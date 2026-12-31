@@ -419,7 +419,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                         | Llm.Tool_call_start _ | Llm.Tool_call_delta _ | Llm.Tool_call_end _
                         | Llm.Reasoning_item _ ->
                             Turn.consume turn event
-                        | Llm.Reasoning_delta _ | Llm.Progress _ -> ()
+                        | Llm.Reasoning_delta _ -> ()
                         | Llm.Retry r ->
                             req.on_event
                               (Retry

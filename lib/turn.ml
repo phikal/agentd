@@ -78,7 +78,7 @@ let consume t (event : Llm.event) =
           (Types.Reasoning
              { reasoning_json = Some json; reasoning_text = None; provider = None; model = None })
     | Reasoning_delta _ -> ()
-    | Retry _ | Progress _ -> ()
+    | Retry _ -> ()
     | Done _ ->
         flush_text t;
         finish_pending t;

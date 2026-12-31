@@ -56,7 +56,7 @@ let run ~cwd ~session_id ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t)
         error := Some message;
         (match u with Some u -> usage := u | None -> ());
         Turn.consume turn event
-    | Llm.Retry _ | Llm.Progress _ | Llm.Reasoning_delta _ -> ()
+    | Llm.Retry _ | Llm.Reasoning_delta _ -> ()
   in
   Provider.stream ~env ~cfg ~def ~cancel request ~model ~on_event:emit_event;
   let elapsed_ms =
