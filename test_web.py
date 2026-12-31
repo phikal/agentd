@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """End-to-end checks for agentd-web.
 
-Runs the local web server with the real `agentctl do` client and the scripted
+Runs the local web server with the real `agentctl` client and the scripted
 mock provider, drives its JSON API, and checks queueing, dropping, history,
-resume, and interruption.
+continuing a session, and interruption.
 
 Usage: python3 test_web.py   (after building agentd with `make`, or with
 agentctl on PATH)
@@ -210,7 +210,7 @@ def main():
             not any("dropped" in event["text"] for event in state["events"]),
             "the dropped prompt adds no transcript line",
         )
-        # Interrupt a running prompt, then submit another that resumes the same session.
+        # Interrupt a running prompt, then submit another that continues the same session.
         api.post("/api/prompt", {"prompt": "interrupt me"})
         wait_for(api, lambda s: s["status"] == "working")
         time.sleep(0.4)
@@ -227,7 +227,7 @@ def main():
             api,
             lambda s: s["status"] == "idle" and has_text(s, "resumed answer"),
         )
-        check(state is not None, "a later prompt resumes the conversation after an interrupt")
+        check(state is not None, "a later prompt continues the conversation after an interrupt")
 
         seq = state["seq"]
         check(

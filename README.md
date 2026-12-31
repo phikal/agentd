@@ -1,7 +1,8 @@
 # Web front end
 
 `agentd-web` is a small local web interface for agentd, built on the same
-`agentctl do --json` records as the terminal front end (`examples/tui`). It serves one
+`agentctl do --json` and `agentctl continue --json` records as the terminal front end
+(`examples/tui`). It serves one
 conversation for the directory it was started in: the transcript, an input box, an
 interrupt button, and the prompt queue are all updated in the browser as runs progress. An
 example session is on the [web example](https://phikal.github.io/agentd/examples/web.html).
@@ -21,10 +22,10 @@ loopback. `AGENTD_WEB_AGENTCTL` overrides the `agentctl` executable (default `ag
 `PATH`), which both runs prompts and provides provider and model discovery, and
 `AGENTD_WEB_PORT` sets the default port.
 
-The first prompt starts a session; each later prompt runs
-`agentctl do --json --resume SESSION` in the same directory, so the whole page is one
-conversation. Provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read
-by `agentctl do` as usual.
+The first prompt starts a session with `agentctl do --json`; each later prompt runs
+`agentctl continue --json` in the same directory, so the whole page is one conversation.
+Provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read by
+`agentctl` as usual.
 
 ## Queueing and controls
 
@@ -51,9 +52,9 @@ API is:
 
 Selecting a provider resets the model to automatic, because a model id from the old provider
 rarely exists on the new one. Empty or `auto` selections return to the provider and model
-`agentctl do` resolves from configuration and the resumed session. The provider and model
+`agentctl` resolves from configuration and the continued session. The provider and model
 dropdowns above the transcript read these endpoints and pass `--provider`/`--model` to
-`agentctl do` for subsequent prompts.
+`agentctl` for subsequent prompts.
 
 ## Security
 
@@ -72,6 +73,6 @@ python3 test_web.py
 The test finds the `agentctl` binary in a build tree above this checkout
 (for example `etc/web/` inside a checkout of `master` after `make examples`), or on `PATH`.
 
-The end-to-end test drives the real `agentctl do` with the scripted mock provider through the
-HTTP API and checks queueing, dropping a queued prompt, answers arriving in order,
-interruption, resuming after an interrupt, and the single shared session.
+The end-to-end test drives the real `agentctl` client with the scripted mock provider through
+the HTTP API and checks queueing, dropping a queued prompt, answers arriving in order,
+interruption, continuing after an interrupt, and the single shared session.

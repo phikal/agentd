@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A small local web interface for agentd.
 
-The server keeps one conversation for the current directory.  Each prompt
-runs ``agentctl do --json`` (resuming the session of the earlier prompts) and
-its JSON records are appended to a transcript the browser polls for.  Prompts
+The server keeps one conversation for the current directory.  The first
+prompt runs ``agentctl do --json`` and later prompts run ``agentctl continue
+--json`` in the same directory; their JSON records are appended to a
+transcript the browser polls for.  Prompts
 sent while a run is working are queued and started one at a time when the run
 before them finishes, like ``agentd-tui`` in the TUI example.  It listens on loopback and
 uses only the Python standard library.
@@ -70,7 +71,7 @@ class Conversation:
         self.provider = ""
         self.model = ""
         # Explicit selection for the next prompt (--provider/--model); empty means use
-        # agentctl do's own defaults (config, environment, or the resumed session).
+        # agentctl's own defaults (config, environment, or the continued session).
         self.selected_provider = ""
         self.selected_model = ""
         self.running = False
@@ -219,9 +220,7 @@ class Conversation:
             session = self.session
             provider = self.selected_provider
             model = self.selected_model
-        command = [self.agentctl, "do", "--json"]
-        if session:
-            command += ["--resume", session]
+        command = [self.agentctl, "continue" if session else "do", "--json"]
         if provider:
             command += ["--provider", provider]
         if model:
