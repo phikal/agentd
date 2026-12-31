@@ -2399,5 +2399,6 @@ let tests =
   ]
 
 let () =
+  without_git_identity ();
   Random.self_init ();
   Alcotest.run "agentd" [ ("unit", tests) ]

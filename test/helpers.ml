@@ -49,6 +49,35 @@ let with_env_var name value f =
       Unix.putenv name (Option.value previous ~default:""))
     f
 
+(* An enclosing sandbox hands the process it runs a Git identity through the environment:
+   agentd exports GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL for confined commands and the
+   task environment adds GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL for the model. Git prefers those
+   over the repository's configuration, so a test that checks which identity Git resolves for
+   a repository would see the enclosing identity instead. OCaml cannot unset a variable, so
+   the test executables re-execute themselves once with the identity variables filtered out. *)
+let without_git_identity () =
+  let identity_vars =
+    [
+      "EMAIL";
+      "GIT_AUTHOR_NAME";
+      "GIT_AUTHOR_EMAIL";
+      "GIT_COMMITTER_NAME";
+      "GIT_COMMITTER_EMAIL";
+    ]
+  in
+  let name_of entry =
+    match String.index_opt entry '=' with
+    | Some at -> String.sub entry 0 at
+    | None -> entry
+  in
+  let env = Unix.environment () in
+  let kept =
+    Array.to_list env
+    |> List.filter (fun entry -> not (List.mem (name_of entry) identity_vars))
+  in
+  if List.length kept <> Array.length env then
+    Unix.execve Sys.executable_name Sys.argv (Array.of_list kept)
+
 let with_isolated_xdg f =
   let dir = temp_dir "agentd-unit" in
   let config = Filename.concat dir "config" in
