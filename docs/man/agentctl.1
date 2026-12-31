@@ -17,6 +17,17 @@
 .Op Fl e , Fl -effort Ar level
 .Op Ar prompt ...
 .Nm
+.Cm continue
+.Op Fl -json
+.Op Fl v , Fl -verbose
+.Op Fl -new
+.Op Fl -no-sandbox
+.Op Fl -no-compact
+.Op Fl p , Fl -provider Ar name
+.Op Fl m , Fl -model Ar id
+.Op Fl e , Fl -effort Ar level
+.Op Ar prompt ...
+.Nm
 .Cm shell
 .Op Fl v , Fl -verbose
 .Op Fl -new
@@ -71,12 +82,13 @@ directory, starting one when no daemon inhabits the directory, and inspects
 and administers running daemons and their recorded state.
 .Pp
 .Cm agentctl do
-runs one prompt to completion and exits; without a prompt it continues the most
-recent session for the current directory.
+runs one prompt to completion and exits.
+.Cm agentctl continue
+continues the most recent session for the current directory, with an optional
+follow-up prompt.
 .Cm agentctl shell
 .Pq alias Cm repl
-runs an interactive read-eval-print loop that continues the directory's newest
-session.
+runs an interactive read-eval-print loop.
 The prompt commands connect to the daemon over a Unix domain socket, starting
 a daemon at the Git repository root (or at the current directory outside Git)
 when no daemon inhabits the directory.
@@ -127,7 +139,9 @@ Diagnostics go to standard error.
 .Bl -tag -width Ds
 .It Fl -json
 With
-.Cm do ,
+.Cm do
+and
+.Cm continue ,
 write a JSONL stream of conversation and result records instead of plain
 text.
 With
@@ -141,12 +155,15 @@ and
 write one JSON object per line instead of the human-readable listing.
 .It Fl v , Fl -verbose
 With
-.Cm do
+.Cm do ,
+.Cm continue ,
 and
 .Cm shell ,
 show the provider and model on separate lines on standard error.
 With
-.Cm do ,
+.Cm do
+and
+.Cm continue ,
 also show usage statistics on standard error, the served model when the
 provider reports one different from the requested model, and file contents
 returned by
@@ -160,7 +177,8 @@ tool calls.
 Other subcommands do not accept this option.
 .It Fl -new
 With
-.Cm do
+.Cm do ,
+.Cm continue ,
 and
 .Cm shell ,
 start a sub-agent in the current directory instead of using the closest
@@ -179,7 +197,8 @@ When a daemon already inhabits the directory the shell would root it in,
 reports that daemon and exits instead of starting a second one.
 .It Fl -no-sandbox
 With
-.Cm do
+.Cm do ,
+.Cm continue ,
 and
 .Cm shell ,
 run commands and background tasks of the prompts this client submits without
@@ -190,7 +209,8 @@ were
 The daemon's configuration is unchanged, so its other prompts stay confined.
 .It Fl -no-compact
 With
-.Cm do
+.Cm do ,
+.Cm continue ,
 and
 .Cm shell ,
 disable automatic compaction for the prompts this client submits, as if
@@ -200,13 +220,15 @@ were
 The daemon's configuration is unchanged, so its other prompts still compact.
 .It Fl p , Fl -provider Ar name
 With
-.Cm do
+.Cm do ,
+.Cm continue ,
 and
 .Cm shell ,
 select the provider for this prompt.
 .It Fl m , Fl -model Ar id
 With
-.Cm do
+.Cm do ,
+.Cm continue ,
 and
 .Cm shell ,
 select the model for this prompt, overriding
@@ -218,7 +240,8 @@ infer one from the provider's
 listing.
 .It Fl e , Fl -effort Ar level
 With
-.Cm do
+.Cm do ,
+.Cm continue ,
 and
 .Cm shell ,
 select reasoning effort for this prompt.
@@ -243,11 +266,13 @@ context; when there are no arguments, that input becomes the prompt.
 With neither a positional prompt nor standard input,
 .Nm
 continues the most recent session for the current directory, if one exists.
-A prompt starts a new session; sessions belong to their directory and are never
-named by id on the command line.
+Sessions belong to their directory and are never named by id on the command
+line.
 Use
+.Cm agentctl continue
+to continue the directory's newest session with a follow-up prompt, and
 .Cm agentctl shell
-to continue a conversation interactively.
+for an interactive conversation.
 All output is strictly line-oriented: complete plain-text lines with no cursor
 movement or raw terminal mode.
 One-shot and
@@ -255,7 +280,8 @@ One-shot and
 output never contains escape sequences.
 The final assistant message and tool annotations go to standard output.
 Queue and retry notices go to standard error as they happen; the provider and
-model and usage statistics go to standard error and are shown only with
+model, usage statistics, and the continue hint go to standard error and are
+shown only with
 .Fl -verbose ;
 errors always go to standard error.
 Model output is printed with terminal control sequences removed.
@@ -282,14 +308,18 @@ and
 .Cm served_model
 when the provider reports a model different from the one requested.
 Errors and warnings go to standard error in both modes.
+.It Cm continue Op Ar prompt ...
+Run a prompt in the most recent session for the current directory.
+The prompt is optional; without one, the session continues where it stopped.
 .It Cm shell , Cm repl
 Run the interactive read-eval-print loop described under
 .Sx PROMPTS AND SHELL ESCAPES .
 .Cm repl
 is accepted as an alias for
 .Cm shell .
-The shell continues the directory's newest session and starts a new one only
-when the directory has none.
+The shell continues the directory's newest session, as
+.Cm agentctl continue
+does, and starts a new one only when the directory has none.
 The provider, model, and reasoning effort selection is fixed by the options with
 which
 .Cm agentctl shell
@@ -489,7 +519,8 @@ and otherwise color is used only when standard output is a terminal.
 One-shot and structured output never contain these escape sequences.
 .Sh QUEUEING AND INTERRUPTION
 A prompt submitted through
-.Cm agentctl do
+.Cm agentctl do ,
+.Cm agentctl continue ,
 or
 .Cm agentctl shell
 runs in the daemon.
@@ -502,10 +533,12 @@ order.
 A prompt submitted while another is active for that directory is scheduled as
 a run behind it, waits in the queue, and reports its position on standard
 error.
-Unless a prompt resumes a session explicitly
-.Pq Cm agentctl shell No or a promptless Cm agentctl do ,
-a queued prompt inherits the session of the nearest predecessor that produced
-one, so overlapping prompts share a conversation.
+Unless
+.Cm agentctl continue
+or
+.Cm agentctl shell
+is used, a queued prompt inherits the session of the nearest predecessor that
+produced one, so overlapping prompts share a conversation.
 Cancelling a queued run removes it from the queue without executing it, and
 .Cm agentctl queue delete
 removes a waiting run from another terminal by its run id.
@@ -604,8 +637,8 @@ and retry notices
 .Pq Ql retrying
 are written to standard error as they happen; in a record stream they are also
 records of their own.
-The provider and model and usage statistics are written to standard error only
-when
+The provider and model, usage statistics, and the continue hint are written to
+standard error only when
 .Fl -verbose
 is given.
 .Sh PROJECT CONTEXT
@@ -778,9 +811,10 @@ Review piped changes:
 git diff | agentctl do "review these changes"
 .Ed
 .Pp
-Continue the newest session where it stopped:
+Continue the newest session, then update its recorded selection explicitly:
 .Bd -literal -offset indent
-agentctl do
+agentctl continue "then update the changelog"
+agentctl continue --provider mock --model mock "use another model"
 .Ed
 .Pp
 Start an interactive session:
@@ -839,7 +873,9 @@ The
 and
 .Pa examples/todo
 branches of the source repository drive
-.Cm agentctl do Fl -json ;
+.Cm agentctl do Fl -json
+and
+.Cm agentctl continue ;
 .Cm make examples
 checks them out as git worktrees under
 .Pa etc/ .

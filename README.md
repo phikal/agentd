@@ -5,10 +5,10 @@ clients:
   system. If possible, it is isolated to only write files in the directory it
   manages.
 - `agentctl` is the user interface. Its `do` subcommand runs one prompt to
-  completion (or continues the newest session when given no prompt), and `shell`
-  provides an interactive line-oriented REPL that continues the directory's
-  newest session. It also administers daemons: inspect status, list them, or
-  stop a daemon tree. All of it communicates with the closest daemon.
+  completion, `continue` continues the newest session, and `shell` provides an
+  interactive line-oriented REPL. It also administers daemons: inspect status,
+  list them, or stop a daemon tree. All of it communicates with the closest
+  daemon.
 
 See https://phikal.github.io/agentd/ or the man pages agentctl(1) and
 agentd(1) for more information.
@@ -27,8 +27,8 @@ agentctl shell                      # interactive REPL; !cmd runs a shell comman
 The user interface starts the daemon that inhabits the directory on demand.
 `agentctl list`, `agentctl status`, `agentctl queue`, and `agentctl stop` inspect and manage it;
 `agentctl queue delete ID` drops a prompt still waiting in a directory's queue.
-`agentctl do` with no prompt and `agentctl shell` both continue the
-directory's newest session.
+`agentctl continue` and `agentctl shell` both continue the directory's newest
+session.
 A symbolic link to `agentctl` under another name can suggest a provider or
 model for new sessions.
 
