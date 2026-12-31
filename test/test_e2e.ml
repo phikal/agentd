@@ -48,6 +48,9 @@ let agentd_do ?stdin_path ?closed_stdout t args extra =
 let agentd_shell ?stdin_path ?closed_stdout t args extra =
   agentctl ?stdin_path ?closed_stdout t ("shell" :: args) extra
 
+let agent_continue ?stdin_path ?closed_stdout t args extra =
+  agentctl ?stdin_path ?closed_stdout t ("continue" :: args) extra
+
 let stop_daemons t =
   ignore (agentctl t [ "stop"; t.proj ] []);
   ()
@@ -114,10 +117,11 @@ let test_e2e_model_alias () =
       check (option string) "explicit selection wins" (Some "other")
         (run [ "--model"; "other"; "override" ]);
       let resumed =
-        run_proc ~prog:do_link ~args:[ "do"; "--json" ] ~env:(env_of t []) ~cwd:t.proj ()
+        run_proc ~prog:do_link ~args:[ "continue"; "--json"; "resume" ] ~env:(env_of t [])
+          ~cwd:t.proj ()
       in
-      check int "promptless do exits successfully" 0 (exit_code resumed);
-      check (option string) "promptless do keeps the session model" (Some "other")
+      check int "continue exits successfully" 0 (exit_code resumed);
+      check (option string) "continue keeps the session model" (Some "other")
         (Jsonu.get_string "model" (List.hd (json_lines resumed.stdout))))
 
 let test_e2e_oneshot () =
@@ -971,12 +975,14 @@ let test_e2e_no_compact () =
       check int "no-compact run does not compact" 0 (seeds first.stdout);
       check (option string) "no-compact run answers from the first turn"
         (Some "first answer") (Jsonu.get_string "text" (result_fields first.stdout));
-      let resumed = agentd_do t [ "--json" ] [] in
+      let resumed = agent_continue t [ "--provider"; "mock"; "--json"; "again" ] [] in
       check int "resumed run exit 0" 0 (exit_code resumed);
       check int "a run without the flag compacts" 1 (seeds resumed.stdout);
       check (option string) "the answer follows the compaction"
         (Some "second answer") (Jsonu.get_string "text" (result_fields resumed.stdout));
-      let off = agentd_do t [ "--json"; "--no-compact" ] [] in
+      let off =
+        agent_continue t [ "--provider"; "mock"; "--json"; "--no-compact"; "on" ] []
+      in
       check int "resumed no-compact run exit 0" 0 (exit_code off);
       check int "no-compact still holds for a resumed session" 0 (seeds off.stdout);
       check (option string) "no-compact run keeps the next turn"
@@ -1011,7 +1017,7 @@ let test_e2e_no_compact () =
           check bool "daemon registers" true (wait_for_file socket 10.));
       let first = agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] [] in
       check int "run on a no-compact daemon exit 0" 0 (exit_code first);
-      let resumed = agentd_do t [ "--json" ] [] in
+      let resumed = agent_continue t [ "--provider"; "mock"; "--json"; "again" ] [] in
       check int "resumed run on a no-compact daemon exit 0" 0 (exit_code resumed);
       check int "the no-compact daemon does not compact" 0 (seeds resumed.stdout);
       check (option string) "the daemon serves both turns"
@@ -1061,8 +1067,8 @@ let test_e2e_resume () =
       let records = json_lines first.stdout in
       let result_record = List.find (fun j -> Jsonu.get_string "type" j = Some "result") records in
       let sid = Option.get (Jsonu.get_string "session_id" result_record) in
-      (* A promptless 'agentctl do' continues the directory's newest session. *)
-      let second = agentd_do t [ "--json" ] [] in
+      (* 'agentctl continue' continues the directory's session without naming it. *)
+      let second = agent_continue t [ "--provider"; "mock"; "--json"; "two" ] [] in
       check int "second exit 0" 0 (exit_code second);
       let second_records = json_lines second.stdout in
       let second_result =
@@ -1079,21 +1085,21 @@ let test_e2e_resume () =
       check int "--resume is rejected" 2 (exit_code rejected);
       let rejected_short = agentd_do t [ "--provider"; "mock"; "-r"; sid; "three" ] [] in
       check int "-r is rejected" 2 (exit_code rejected_short);
-      let continued = agentd_do t [ "--json" ] [] in
-      check int "promptless do exit 0" 0 (exit_code continued);
+      (* 'agentctl continue' continues the directory's newest session with a prompt. *)
+      let continued = agent_continue t [ "--provider"; "mock"; "--json"; "three" ] [] in
+      check int "continue exit 0" 0 (exit_code continued);
       let continued_session =
         List.find_opt (fun j -> Jsonu.get_string "type" j = Some "session")
           (json_lines continued.stdout)
       in
-      check (option string) "promptless do keeps the session" (Some sid)
+      check (option string) "continue keeps the session" (Some sid)
         (Option.bind continued_session (fun j -> Jsonu.get_string "id" j));
-      check bool "promptless do records a continuation" true
+      check bool "continue sends the prompt" true
         (List.exists
            (fun j ->
-             Jsonu.get_string "kind" j = Some "user"
-             && Jsonu.get_string "origin" j = Some "continuation")
+             Jsonu.get_string "kind" j = Some "user" && Jsonu.get_string "text" j = Some "three")
            (json_lines continued.stdout));
-      (* Session file holds the original prompt, its continuations, and the answers. *)
+      (* Session file holds all the prompts and answers. *)
       with_env_var "XDG_STATE_HOME" t.state (fun () ->
           let loaded = Option.get (Session.by_id ~cwd:t.proj sid) in
           let user_texts =
@@ -1101,14 +1107,7 @@ let test_e2e_resume () =
               (function Types.User { text; origin = None } -> Some text | _ -> None)
               loaded.items
           in
-          check (list string) "the original prompt" [ "one" ] user_texts;
-          let continuations =
-            List.filter_map
-              (function Types.User { text; origin = Some Types.Continuation } -> Some text | _ -> None)
-              loaded.items
-          in
-          check (list string) "continuations are recorded" [ "Continue."; "Continue." ]
-            continuations))
+          check (list string) "all user prompts" [ "one"; "two"; "three" ] user_texts))
 
 let test_e2e_parent_daemon () =
   with_integration
@@ -1251,7 +1250,11 @@ let test_e2e_subagent () =
           check bool "the temporary child daemon is stopped" true
             (Registry.find_by_root (Paths.canonical sub) = None));
       (* A path outside the daemon root is refused instead of spawning elsewhere. *)
-      let second = agentd_do t [ "--json" ] env in
+      let second =
+        agent_continue t
+          [ "--provider"; "mock"; "--model"; "mock"; "--json"; "again" ]
+          env
+      in
       check int "second parent prompt exits 0" 0 (exit_code second);
       let second_outputs =
         json_lines second.stdout
@@ -1444,7 +1447,7 @@ let test_e2e_interrupt_group () =
               (List.exists (fun j -> Jsonu.get_string "kind" j = Some "assistant") records);
             check bool "a session record precedes the interrupted run" true
               (List.exists (fun j -> Jsonu.get_string "type" j = Some "session") records);
-            let follow = agentd_do t [] [] in
+            let follow = agent_continue t [ "--provider"; "mock"; "second" ] [] in
             check int "follow-up exit 0" 0 (exit_code follow);
             (* A fresh daemon would reset the mock script cursor and replay turn one instead. *)
             check string "same daemon answered follow-up" "second answer\n" follow.stdout))
@@ -2176,10 +2179,10 @@ let test_e2e_max_turns () =
       check bool "the tool call ran before the stop" true
         (List.exists (fun j -> Jsonu.get_string "kind" j = Some "tool_result") records))
 
-(* A promptless 'agentctl do' resumes the newest session with its recorded selection. *)
-let test_e2e_promptless_do () =
+(* agentctl continue resumes the newest session with its recorded selection. *)
+let test_e2e_continue () =
   with_integration
-    ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\ntext continued answer\nend-turn\n" "promptless-do"
+    ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\ntext continued answer\nend-turn\n" "continue"
     (fun t ->
       let first = agentd_do t [ "--provider"; "mock"; "-m"; "fast-model"; "--json"; "hi" ] [] in
       check int "first run exit 0" 0 (exit_code first);
@@ -2189,25 +2192,26 @@ let test_e2e_promptless_do () =
       check (option string) "model recorded" (Some "fast-model")
         (Jsonu.get_string "model" first_session);
       let session_id = Option.get (Jsonu.get_string "id" first_session) in
-      let empty_input = Filename.concat t.root "empty-input" in
-      write_file empty_input "";
-      let second = agentd_do ~stdin_path:empty_input t [ "--json" ] [] in
-      check int "promptless do exit 0" 0 (exit_code second);
+      let second = agent_continue t [ "--json"; "again" ] [] in
+      check int "continue exit 0" 0 (exit_code second);
       let second_session =
         List.find (fun j -> Jsonu.get_string "type" j = Some "session") (json_lines second.stdout)
       in
-      check (option string) "promptless do uses the same session" (Some session_id)
+      check (option string) "continue uses the same session" (Some session_id)
         (Jsonu.get_string "id" second_session);
       check (option string) "the resumed selection is kept" (Some "fast-model")
         (Jsonu.get_string "model" second_session);
       let second_result =
         List.find (fun j -> Jsonu.get_string "type" j = Some "result") (json_lines second.stdout)
       in
-      check (option string) "the continuation answered" (Some "continued answer")
+      check (option string) "the follow-up answered" (Some "continued answer")
         (Jsonu.get_string "text" second_result);
-      (* With no prompt or stdin, continue the newest session instead of rejecting the call. *)
-      let continued = agentd_do ~stdin_path:empty_input t [ "--json" ] [] in
-      check int "promptless continuation exit 0" 0 (exit_code continued);
+      (* With no prompt or stdin, continue the newest session instead of rejecting the call.
+         Empty redirected input takes the same path. *)
+      let empty_input = Filename.concat t.root "empty-input" in
+      write_file empty_input "";
+      let continued = agent_continue ~stdin_path:empty_input t [ "--json" ] [] in
+      check int "promptless continue exit 0" 0 (exit_code continued);
       let continued_records = json_lines continued.stdout in
       let continued_session =
         List.find_opt (fun j -> Jsonu.get_string "type" j = Some "session") continued_records
@@ -2326,7 +2330,7 @@ let test_e2e_in_process_shell_pid () =
       check string "the daemon exits with the shell" "" listed.stdout)
 
 (* 'agentctl shell' continues the directory's newest session: the conversation of an earlier
-   run, or of an earlier shell, carries over. *)
+   run, or of an earlier shell, carries over without 'agentctl continue'. *)
 let test_e2e_shell_resumes () =
   let script =
     "text first answer\nend-turn\ntext second answer\nend-turn\ntext third answer\nend-turn\n"
@@ -2977,7 +2981,7 @@ let tests =
     test_case "actionable errors" `Quick test_e2e_actionable_errors;
     test_case "error outcome" `Quick test_e2e_error_outcome;
     test_case "max_turns" `Quick test_e2e_max_turns;
-    test_case "promptless do" `Quick test_e2e_promptless_do;
+    test_case "continue" `Quick test_e2e_continue;
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "repl rlwrap" `Quick test_e2e_repl_rlwrap;
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
