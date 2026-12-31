@@ -306,7 +306,8 @@ timeout; default
 Maximum running background tasks; default
 .Cm 32 .
 .It Ev AGENTD_HTTP_MAX_RETRIES
-Retries for transient HTTP failures; default
+Retries for transient HTTP failures, including dropped connections and model
+discovery; default
 .Cm 4 .
 .It Ev AGENTD_HTTP_RETRY_BASE
 Base delay for exponential backoff; default

@@ -2344,6 +2344,106 @@ let test_discovery_cancellation () =
       check int "cancelled discovery creates no session" 0 (List.length (Session.list ~cwd:dir));
       Eio.Net.close listener)
 
+let test_http_error_classification () =
+  let wrapped code = Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (code, "read", ""))) in
+  let check_exn name ~retryable ~sub exn =
+    let err = Http_client.error_of_exn exn in
+    check bool (name ^ " is retryable") retryable err.Wire.retryable;
+    check bool (name ^ " message names " ^ sub) true
+      (contains_substring ~sub err.Wire.message)
+  in
+  check_exn "raw EAGAIN" ~retryable:true ~sub:"EAGAIN"
+    (Unix.Unix_error (Unix.EAGAIN, "read", ""));
+  check_exn "wrapped EAGAIN" ~retryable:true ~sub:"EAGAIN" (wrapped Unix.EAGAIN);
+  check_exn "wrapped ECONNRESET" ~retryable:true ~sub:"reset" (wrapped Unix.ECONNRESET);
+  check_exn "wrapped EPIPE" ~retryable:true ~sub:"broken pipe" (wrapped Unix.EPIPE);
+  check_exn "connection refused" ~retryable:true ~sub:"connection refused"
+    (Eio.Net.err
+       (Eio.Net.Connection_failure
+          (Eio.Net.Refused (Eio_unix.Unix_error (Unix.ECONNREFUSED, "connect", "")))));
+  check_exn "connection reset" ~retryable:true ~sub:"broken pipe"
+    (Eio.Net.err
+       (Eio.Net.Connection_reset (Eio_unix.Unix_error (Unix.EPIPE, "write", ""))));
+  check_exn "temporary address lookup" ~retryable:true ~sub:"address lookup failed"
+    (Eio.Net.err (Eio.Net.Address_lookup_failed Eio.Net.Getaddrinfo_error.AGAIN));
+  check_exn "permanent address lookup" ~retryable:false ~sub:"address lookup failed"
+    (Eio.Net.err (Eio.Net.Address_lookup_failed Eio.Net.Getaddrinfo_error.NONAME));
+  check_exn "closed by peer" ~retryable:true ~sub:"connection closed by peer"
+    (Failure "connection closed by peer");
+  check_exn "configuration failure" ~retryable:false ~sub:"no host"
+    (Failure "HTTPS URL has no host");
+  check_exn "timeout" ~retryable:true ~sub:"timed out" Eio.Time.Timeout;
+  check_exn "unexpected eof" ~retryable:true ~sub:"closed" End_of_file
+
+let test_http_network_errors () =
+  Eio_main.run @@ fun (env : Eio_unix.Stdenv.base) ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let loopback = Eio_unix.Net.Ipaddr.of_unix Unix.inet_addr_loopback in
+  let listen () =
+    let listener = Eio.Net.listen ~sw ~backlog:1 net (`Tcp (loopback, 0)) in
+    let port =
+      match Eio.Net.listening_addr listener with
+      | `Tcp (_, port) -> port
+      | `Unix _ -> failwith "expected a TCP listener"
+    in
+    (listener, port)
+  in
+  let post ~port =
+    let url = Printf.sprintf "http://127.0.0.1:%d/" port in
+    Eio.Time.with_timeout_exn clock 2.0 (fun () ->
+        Http_client.post_stream ~env ~cancel:(Cancel.create ()) ~url ~headers:[] ~body:"{}"
+          ~timeout_s:2.0 ~on_line:(fun _ -> ()))
+  in
+  let listener, port = listen () in
+  Eio.Net.close listener;
+  (match post ~port with
+  | Error err ->
+      check bool "a refused connection is retryable" true err.Wire.retryable;
+      check bool "a refused connection is described" true
+        (contains_substring ~sub:"connection refused" err.Wire.message)
+  | Ok _ -> fail "a closed port must not succeed");
+  let listener, port = listen () in
+  Eio.Fiber.fork ~sw (fun () ->
+      let client, _ = Eio.Net.accept ~sw listener in
+      let request = Eio.Buf_read.of_flow client ~max_size:65536 in
+      let rec read_head () =
+        match Eio.Buf_read.line request with
+        | "" -> ()
+        | _ -> read_head ()
+        | exception End_of_file -> ()
+      in
+      read_head ();
+      Eio.Net.close client);
+  (match post ~port with
+  | Error err ->
+      check bool "a dropped connection is retryable" true err.Wire.retryable;
+      check bool "a dropped connection is described" true
+        (contains_substring ~sub:"connection" err.Wire.message)
+  | Ok _ -> fail "a dropped connection must not succeed");
+  Eio.Net.close listener;
+  let listener, port = listen () in
+  Eio.Fiber.fork ~sw (fun () ->
+      let client, _ = Eio.Net.accept ~sw listener in
+      let request = Eio.Buf_read.of_flow client ~max_size:65536 in
+      let rec read_head () =
+        match Eio.Buf_read.line request with
+        | "" -> ()
+        | _ -> read_head ()
+        | exception End_of_file -> ()
+      in
+      read_head ();
+      Eio.Flow.copy_string
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\nConnection: close\r\n\r\ndata: partial\n"
+        client;
+      Eio.Net.close client);
+  (match post ~port with
+  | Error err ->
+      check bool "a truncated stream is retryable" true err.Wire.retryable
+  | Ok _ -> fail "a truncated stream must not succeed");
+  Eio.Net.close listener
+
 let test_ids () =
   let id = Ids.uuid () in
   check int "uuid length" 36 (String.length id);
@@ -2394,6 +2494,8 @@ let tests =
     test_case "model inference" `Quick test_model_inference;
     test_case "offline preflight resolution" `Quick test_resolve_cheap;
     test_case "cooperative cancellation" `Quick test_cancel;
+    test_case "HTTP transport error classification" `Quick test_http_error_classification;
+    test_case "HTTP network errors" `Quick test_http_network_errors;
     test_case "HTTP cancellation" `Quick test_http_cancellation;
     test_case "discovery cancellation" `Quick test_discovery_cancellation;
   ]

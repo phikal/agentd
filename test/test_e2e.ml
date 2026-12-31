@@ -1691,7 +1691,8 @@ let http_response fd status content_type body =
        status reason content_type (String.length body) body)
 
 let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh key works")
-    ?(chunk_model = served_model) ?(metadata = false) ?(fail_completions = 0) ?request_log () =
+    ?(chunk_model = served_model) ?(metadata = false) ?(fail_completions = 0)
+    ?(drop_completions = 0) ?(fail_models = 0) ?(drop_models = 0) ?request_log () =
   let server = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
   Unix.listen server 8;
@@ -1703,8 +1704,15 @@ let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh ke
   let pid = Unix.fork () in
   if pid = 0 then begin
     let completions = ref 0 in
+    let models = ref 0 in
     let rec serve () =
       let client, _ = Unix.accept server in
+      let dropped = ref false in
+      let reset_connection () =
+        dropped := true;
+        (try Unix.setsockopt_optint client Unix.SO_LINGER (Some 0) with Unix.Unix_error _ -> ());
+        Unix.close client
+      in
       (try
          let head = read_http_head client in
          Option.iter
@@ -1731,11 +1739,18 @@ let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh ke
          else
            match path with
            | "/v1/models" ->
-               http_response client 200 "application/json"
-                 "{\"data\":[{\"id\":\"test-model\"}]}"
+               incr models;
+               if !models <= drop_models then reset_connection ()
+               else if !models <= drop_models + fail_models then
+                 http_response client 500 "application/json"
+                   "{\"error\":{\"message\":\"transient model failure\"}}"
+               else
+                 http_response client 200 "application/json"
+                   "{\"data\":[{\"id\":\"test-model\"}]}"
            | "/v1/chat/completions" ->
                incr completions;
-               if !completions <= fail_completions then
+               if !completions <= drop_completions then reset_connection ()
+               else if !completions <= drop_completions + fail_completions then
                  http_response client 500 "application/json"
                    "{\"error\":{\"message\":\"transient failure\"}}"
                else
@@ -1760,7 +1775,7 @@ let spawn_auth_server ?(served_model = "test-model") ?(response_text = "fresh ke
                  ("data: " ^ event ^ "\n\n" ^ metadata_event ^ "data: [DONE]\n\n")
            | _ -> http_response client 404 "text/plain" "not found"
        with _ -> ());
-      Unix.close client;
+      if not !dropped then Unix.close client;
       serve ()
     in
     (try serve () with _ -> Unix._exit 0)
@@ -1870,6 +1885,83 @@ let test_e2e_retry_notice () =
             (List.exists
                (fun j -> Jsonu.get_string "type" j = Some "retry")
                (json_lines json.stdout))))
+
+(* Network outages: a dropped catalog or completion connection is retried, exhausted retries
+   fail with a transport error instead of an exception, and the daemon keeps serving after the
+   provider becomes unreachable. *)
+let unused_port () =
+  let socket = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  let port =
+    match Unix.getsockname socket with
+    | Unix.ADDR_INET (_, port) -> port
+    | Unix.ADDR_UNIX _ -> failwith "expected an inet listener"
+  in
+  Unix.close socket;
+  port
+
+let test_e2e_network_outage () =
+  let common port =
+    [
+      ("AGENTD_PROVIDERS_AUTHTEST_BASE_URL", Printf.sprintf "http://127.0.0.1:%d/v1" port);
+      ("AGENTD_PROVIDERS_AUTHTEST_API_KEY_ENV", "AUTHTEST_API_KEY");
+      ("AGENTD_PROVIDERS_AUTHTEST_DEFAULT_MODEL", "test-model");
+      ("AGENTD_HTTP_RETRY_BASE", "10ms");
+      ("AGENTD_HTTP_MAX_RETRIES", "2");
+      ("AUTHTEST_API_KEY", "current");
+    ]
+  in
+  let server = spawn_auth_server ~drop_models:1 () in
+  Fun.protect
+    ~finally:(fun () -> stop_auth_server server)
+    (fun () ->
+      let _, port, _ = server in
+      with_integration "outage-models" (fun t ->
+          let result = agentd_do t [ "--provider"; "authtest"; "hello" ] (common port) in
+          check int "the run recovers from a dropped catalog request" 0 (exit_code result);
+          check bool "the answer arrives after the catalog retry" true
+            (contains_substring ~sub:"fresh key works" result.stdout)));
+  let server = spawn_auth_server ~drop_completions:1 () in
+  Fun.protect
+    ~finally:(fun () -> stop_auth_server server)
+    (fun () ->
+      let _, port, _ = server in
+      with_integration "outage-completion" (fun t ->
+          let result = agentd_do t [ "--provider"; "authtest"; "hello" ] (common port) in
+          check int "the run recovers from a dropped completion connection" 0
+            (exit_code result);
+          check bool "the answer arrives after the completion retry" true
+            (contains_substring ~sub:"fresh key works" result.stdout);
+          check int "the completion retry is announced once" 1
+            (count_substring ~sub:"retrying (attempt 1/" result.stderr);
+          check bool "the retry notice names the connection failure" true
+            (contains_substring ~sub:"connection" result.stderr)));
+  let server = spawn_auth_server ~drop_completions:100 () in
+  Fun.protect
+    ~finally:(fun () -> stop_auth_server server)
+    (fun () ->
+      let _, port, _ = server in
+      with_integration "outage-exhausted" (fun t ->
+          let result = agentd_do t [ "--provider"; "authtest"; "hello" ] (common port) in
+          check int "an unreachable completion endpoint fails the run" 1 (exit_code result);
+          check int "each completion retry is announced" 2
+            (count_substring ~sub:"retrying (attempt " result.stderr);
+          check bool "the error names the connection failure" true
+            (contains_substring ~sub:"connection" result.stderr);
+          check bool "no raw Eio exception leaks" false
+            (contains_substring ~sub:"Eio.Io" result.stderr)));
+  let port = unused_port () in
+  with_integration ~script_text:"text back online\nend-turn\n" "outage-preflight" (fun t ->
+      let result = agentd_do t [ "--provider"; "authtest"; "hello" ] (common port) in
+      check int "an unreachable provider fails the run" 1 (exit_code result);
+      check bool "the error names the connection failure" true
+        (contains_substring ~sub:"connection refused" result.stderr);
+      check bool "no raw Eio exception leaks" false
+        (contains_substring ~sub:"Eio.Io" result.stderr);
+      let next = agentd_do t [ "--provider"; "mock"; "hello" ] [] in
+      check int "the daemon keeps serving after an outage" 0 (exit_code next);
+      check bool "the next prompt succeeds" true
+        (contains_substring ~sub:"back online" next.stdout))
 
 let test_e2e_openrouter_auto () =
   let server =
@@ -2916,6 +3008,7 @@ let tests =
     test_case "newer daemon" `Quick test_e2e_newer_daemon;
     test_case "current credentials replace stale daemon keys" `Quick test_e2e_current_credentials;
     test_case "retry notice" `Quick test_e2e_retry_notice;
+    test_case "network outage" `Quick test_e2e_network_outage;
     test_case "OpenRouter auto alias" `Quick test_e2e_openrouter_auto;
     test_case "OpenRouter attribution" `Quick test_e2e_openrouter_attribution;
     test_case "interrupt" `Slow test_e2e_interrupt;

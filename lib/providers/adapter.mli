@@ -52,9 +52,11 @@ val models_url : Config.provider_def -> string
 (* Authorization header for OpenAI-shaped wire APIs. *)
 val bearer_header : cfg:Config.t -> Config.provider_def -> (string * string) list
 
-(* Fetch a provider's [GET /models] catalog and return its model ids. *)
+(* Fetch a provider's [GET /models] catalog and return its model ids, retrying transient
+   transport failures. *)
 val fetch_model_ids :
   env:Eio_unix.Stdenv.base ->
+  cfg:Config.t ->
   cancel:Cancel.t ->
   Config.provider_def ->
   headers:(string * string) list ->

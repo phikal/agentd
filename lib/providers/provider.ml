@@ -43,9 +43,7 @@ let stream ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.provid
     | Ok () -> ()
     | Error err ->
         if err.retryable && (not !emitted_content) && n < max_attempts then begin
-          let delay_ms =
-            min 30000 (base_ms * int_of_float (2.0 ** float_of_int (n - 1)))
-          in
+          let delay_ms = Wire.retry_delay_ms ~base_ms ~attempt:n in
           on_event
             (Llm.Retry
                {

@@ -31,24 +31,58 @@ let bearer_header ~(cfg : Config.t) (def : Config.provider_def) =
   | Some key -> [ ("authorization", "Bearer " ^ key) ]
   | None -> []
 
-(* Fetch a provider's [GET /models] catalog and return its model ids. *)
-let fetch_model_ids ~(env : Eio_unix.Stdenv.base) ~(cancel : Cancel.t)
+(* Fetch a provider's [GET /models] catalog and return its model ids. Transient transport
+   failures are retried with the same policy as provider streams. *)
+let fetch_model_ids ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(cancel : Cancel.t)
     (def : Config.provider_def) ~headers =
-  match Http_client.get_json ~env ~cancel ~url:(models_url def) ~headers ~timeout_s:5.0 with
-  | Error e -> Error e
-  | Ok (status, body) ->
-      if status < 200 || status >= 300 then
-        Error (Printf.sprintf "model discovery failed: HTTP %d" status)
-      else
-        match Jsonu.parse_opt body with
-        | None -> Error "model discovery returned invalid JSON"
-        | Some json -> (
-            match Jsonu.get_list "data" json with
-            | None -> Error "model discovery returned no models"
-            | Some entries -> (
-                match List.filter_map (fun entry -> Jsonu.get_string "id" entry) entries with
-                | [] -> Error "model discovery returned no models"
-                | ids -> Ok ids))
+  let max_attempts = 1 + max 0 (Config.int cfg "http.max_retries") in
+  let base_ms = max 1 (Config.duration_ms cfg "http.retry_base") in
+  let clock = Eio.Stdenv.clock env in
+  let attempt_once () =
+    match
+      Http_client.get_json ~env ~cancel ~url:(models_url def) ~headers ~timeout_s:5.0
+    with
+    | Error err -> Error err
+    | Ok (status, body) ->
+        if status < 200 || status >= 300 then
+          Error
+            (Wire.error
+               ~message:(Printf.sprintf "model discovery failed: HTTP %d" status)
+               ~http_status:(Some status) ~retryable:(Wire.is_retryable_status status))
+        else
+          match Jsonu.parse_opt body with
+          | None ->
+              Error
+                (Wire.error ~message:"model discovery returned invalid JSON"
+                   ~http_status:None ~retryable:false)
+          | Some json -> (
+              match Jsonu.get_list "data" json with
+              | None ->
+                  Error
+                    (Wire.error ~message:"model discovery returned no models"
+                       ~http_status:None ~retryable:false)
+              | Some entries -> (
+                  match List.filter_map (fun entry -> Jsonu.get_string "id" entry) entries with
+                  | [] ->
+                      Error
+                        (Wire.error ~message:"model discovery returned no models"
+                           ~http_status:None ~retryable:false)
+                  | ids -> Ok ids))
+  in
+  let rec attempt n =
+    match attempt_once () with
+    | Error err when err.Wire.retryable && n < max_attempts ->
+        let delay_ms = Wire.retry_delay_ms ~base_ms ~attempt:n in
+        ignore
+          (Eio.Fiber.first
+             (fun () -> Eio.Time.sleep clock (float_of_int delay_ms /. 1000.))
+             (fun () -> Cancel.await cancel));
+        Cancel.check cancel;
+        attempt (n + 1)
+    | Error err -> Error err.Wire.message
+    | Ok ids -> Ok ids
+  in
+  attempt 1
 
 (* The explicit model selection: the requested model, else the provider's default; blank and
    [auto] mean no explicit selection. *)

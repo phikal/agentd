@@ -10,6 +10,10 @@ let error ~message ~http_status ~retryable = { message; http_status; retryable }
 let is_retryable_status status =
   status = 408 || status = 409 || status = 425 || status = 429 || status >= 500
 
+let retry_delay_ms ~base_ms ~attempt =
+  let exponent = max 0 (attempt - 1) in
+  min 30000 (base_ms * int_of_float (2.0 ** float_of_int exponent))
+
 let error_message_of_body status body =
   let detail =
     match Jsonu.parse_opt body with

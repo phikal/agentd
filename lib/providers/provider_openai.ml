@@ -9,7 +9,7 @@ let discovery_headers ~(cfg : Config.t) (def : Config.provider_def) =
   Adapter.bearer_header ~cfg def
 
 let list_models ~env ~cfg ~def ~cancel =
-  Adapter.fetch_model_ids ~env ~cancel def
+  Adapter.fetch_model_ids ~env ~cfg ~cancel def
     ~headers:(discovery_headers ~cfg def @ def.Config.headers)
 
 let family_score _tokens = 0
@@ -333,7 +333,7 @@ let stream_once ~(env : Eio_unix.Stdenv.base) ~(cfg : Config.t) ~(def : Config.p
               | Some [] -> ()))
   in
   match Http_client.post_stream ~env ~cancel ~url ~headers ~body ~timeout_s ~on_line:process_line with
-  | Error message -> Error (Wire.error ~message ~http_status:None ~retryable:true)
+  | Error err -> Error err
   | Ok (status, body) ->
       if status < 200 || status >= 300 then
         Error
