@@ -3,9 +3,10 @@
 """A localhost IRC server whose channels are agentd sessions.
 
 Any IRC client can connect to 127.0.0.1:6667 and join a channel.  The server
-runs ``agentctl do --json`` for each channel, resuming its saved session on
-subsequent messages.  Provider and model selection are left to agentctl do, so
-its environment variables, provider configuration, and config.sh work unchanged.
+runs ``agentctl do --json`` for the first message in each channel's workspace
+and ``agentctl continue --json`` for subsequent messages.  Provider and model
+selection are left to agentctl, so its environment variables, provider
+configuration, and config.sh work unchanged.
 """
 
 import argparse
@@ -126,7 +127,7 @@ class Config:
 
 
 class State:
-    """Persistent conversation-to-session mappings, including their workspaces."""
+    """Persistent conversation-to-workspace mappings."""
 
     def __init__(self, path):
         self.path = path
@@ -148,9 +149,9 @@ class State:
             value = self.conversations.get(key) or {}
             return dict(value) if isinstance(value, dict) else {}
 
-    def put(self, key, session_id, directory):
+    def put(self, key, directory):
         with self.lock:
-            self.conversations[key] = {"session": session_id, "directory": directory}
+            self.conversations[key] = {"directory": directory}
             self.save()
 
     def save(self):
@@ -555,32 +556,29 @@ class IrcServer(socketserver.ThreadingTCPServer):
             sender, text, directory = item
             target = channel or sender
             saved = self.state.get(key)
-            session_id = saved.get("session")
+            resume = bool(saved.get("directory"))
             prompt = build_prompt(channel, sender, directory, text)
             self.bot_action(target, "thinking with agentd")
-            ok, response, new_session, error = self.run_agent(prompt, session_id, directory)
-            if not ok and session_id and "no session matching" in (error or ""):
-                log(f"session {session_id} no longer exists; starting a new conversation")
-                ok, response, new_session, error = self.run_agent(prompt, None, directory)
+            ok, response, error = self.run_agent(prompt, directory, resume)
+            if not ok and resume and "no session to continue" in (error or ""):
+                log(f"no session to continue for {key}; starting a new conversation")
+                ok, response, error = self.run_agent(prompt, directory, False)
             if not ok:
                 log(f"agent run failed for {key}: {error or 'unknown error'}")
                 self.bot_message(target, "I could not complete that request; see the local log.")
                 continue
-            if new_session:
-                try:
-                    self.state.put(key, new_session, directory)
-                except OSError as err:
-                    log(f"could not save session mapping: {err}")
+            try:
+                self.state.put(key, directory)
+            except OSError as err:
+                log(f"could not save workspace mapping: {err}")
             for line in (response or "").splitlines() or [""]:
                 if safe_text(line):
                     self.bot_message(target, line)
 
-    def run_agent(self, prompt, session_id, directory):
-        # Do not add provider/model flags: agentctl do applies its normal selection
-        # and inference rules, including config.sh and resumed-session settings.
-        cmd = [self.cfg.agentctl, "do", "--json"]
-        if session_id:
-            cmd.append("--resume=" + session_id)
+    def run_agent(self, prompt, directory, resume):
+        # Do not add provider/model flags: agentctl applies its normal selection
+        # and inference rules, including config.sh and continued-session settings.
+        cmd = [self.cfg.agentctl, "continue" if resume else "do", "--json"]
         if self.cfg.verbose:
             log("running: " + " ".join(shlex.quote(part) for part in cmd))
         try:
@@ -592,7 +590,7 @@ class IrcServer(socketserver.ThreadingTCPServer):
                 cwd=directory,
             )
         except OSError as err:
-            return False, "", session_id, str(err)
+            return False, "", str(err)
         with self.process_lock:
             self.processes.add(proc)
         try:
@@ -602,31 +600,27 @@ class IrcServer(socketserver.ThreadingTCPServer):
         except subprocess.TimeoutExpired:
             proc.kill()
             stdout, stderr = proc.communicate()
-            return False, "", session_id, f"agent run timed out after {self.cfg.timeout} seconds"
+            return False, "", f"agent run timed out after {self.cfg.timeout} seconds"
         except OSError as err:
             proc.kill()
             proc.communicate()
-            return False, "", session_id, str(err)
+            return False, "", str(err)
         finally:
             with self.process_lock:
                 self.processes.discard(proc)
-        session_id = None
         result = {}
         for line in stdout.decode("utf-8", "replace").splitlines():
             try:
                 record = json.loads(line)
             except ValueError:
                 continue
-            if record.get("type") == "session":
-                session_id = record.get("id") or session_id
-            elif record.get("type") == "result":
+            if record.get("type") == "result":
                 result = record
         stderr_text = stderr.decode("utf-8", "replace").strip()
         outcome = result.get("outcome") or ("complete" if proc.returncode == 0 else "error")
         error = result.get("error") or (stderr_text if proc.returncode else "")
         ok = proc.returncode == 0 and outcome == "complete"
-        new_session = result.get("session_id") or session_id
-        return ok, result.get("text") or "", new_session, error
+        return ok, result.get("text") or "", error
 
     def stop(self):
         self.stopping.set()

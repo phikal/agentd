@@ -82,6 +82,18 @@ class TestClient:
         self.sock.close()
 
 
+def session_ids(env, directory):
+    result = subprocess.run(
+        [AGENTCTL, "sessions", "--json", directory],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=30,
+    )
+    return [json.loads(line).get("id") for line in result.stdout.splitlines() if line.strip()]
+
+
 def start_server(env):
     proc = subprocess.Popen(
         [sys.executable, SERVER, "--port", "0", "--verbose"],
@@ -120,7 +132,7 @@ def main():
         os.makedirs(path, exist_ok=True)
     mock_script = os.path.join(temp, "mock.txt")
     with open(mock_script, "w", encoding="utf-8") as handle:
-        # Each new session starts at the first scripted turn; resuming advances it.
+        # Each new session starts at the first scripted turn; continuing advances it.
         for answer in ("first answer", "second answer"):
             handle.write(f"text {answer}\nend-turn\n")
     # No IRC-specific provider variable is needed: agentctl do reads this just like
@@ -159,13 +171,19 @@ def main():
         check(private is not None, "a new private session starts at the first scripted turn")
         alice.send("PRIVMSG #room :follow up")
         resumed = alice.until(" PRIVMSG #room :second answer")
-        check(resumed is not None, "a resumed session advances to the second scripted turn")
+        check(resumed is not None, "a continued session advances to the second scripted turn")
         with open(env["AGENTD_IRC_STATE_FILE"], encoding="utf-8") as handle:
             saved = json.load(handle)["conversations"]
         channel_key = "channel:#room"
         private_key = "private:alice"
-        check(channel_key in saved and private_key in saved, "channel and private sessions are separate")
-        check(saved[channel_key]["session"] != saved[private_key]["session"], "conversations use different sessions")
+        check(channel_key in saved and private_key in saved, "channel and private workspaces are recorded")
+        channel_dir = saved[channel_key]["directory"]
+        private_dir = saved[private_key]["directory"]
+        check(channel_dir != private_dir, "conversations use different workspace directories")
+        check(
+            session_ids(env, channel_dir) != session_ids(env, private_dir),
+            "conversations use different sessions",
+        )
         # A different sender is not allowed to start another agent run.
         mallory = TestClient(port, "mallory")
         mallory.send("PRIVMSG agentd :not allowed")

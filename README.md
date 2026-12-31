@@ -1,9 +1,9 @@
 # IRC front end
 
 This branch contains one localhost IRC server for agentd. Any IRC client can connect;
-each channel you join is a separate agentd session and workspace. The server answers
-messages through `agentctl do --json` and resumes the channel's session on follow-up
-messages. Private messages to the server nickname use separate per-sender sessions.
+each channel you join is a separate agentd workspace and conversation. The server answers the
+first message in a channel with `agentctl do --json` and continues the channel's workspace
+session with `agentctl continue --json` on follow-up messages. Private messages to the server nickname use separate per-sender sessions.
 
 The only program to install is `agentd-ircd`; there is no separate bot to start. An example
 session in irssi is on the [IRC example](https://phikal.github.io/agentd/examples/irc.html).
@@ -37,7 +37,7 @@ listen address is always loopback.
 Provider credentials and selection use agentd's normal configuration. In particular,
 `AGENTD_PROVIDER`, `AGENTD_MODEL`, provider credential variables, and
 `$XDG_CONFIG_HOME/agentd/config.sh` (or `~/.config/agentd/config.sh`) are inherited by
-each `agentctl do` run. No IRC-specific provider or model setting is needed.
+each `agentctl` run. No IRC-specific provider or model setting is needed.
 
 ## Configuration
 
@@ -48,9 +48,9 @@ The optional IRC settings use the `AGENTD_IRC_` prefix:
 | `AGENTD_IRC_NICK` | `agentd` | Responding IRC nickname. |
 | `AGENTD_IRC_ALLOW` | `*` | Comma-separated sender nick patterns; `*` accepts everyone. |
 | `AGENTD_IRC_DIR` | `~/agentd-irc` | Root for per-channel workspaces. |
-| `AGENTD_IRC_AGENTCTL` | `agentctl` | Client executable to run (`agentctl do`). |
+| `AGENTD_IRC_AGENTCTL` | `agentctl` | Client executable to run (`agentctl do` or `continue`). |
 | `AGENTD_IRC_TIMEOUT` | `120` | Seconds allowed for one agent run. |
-| `AGENTD_IRC_STATE_FILE` | `$XDG_STATE_HOME/agentd/irc/sessions.json` | Channel-to-session mappings. |
+| `AGENTD_IRC_STATE_FILE` | `$XDG_STATE_HOME/agentd/irc/sessions.json` | Channel-to-workspace mappings. |
 
 Use `--verbose` for agentctl diagnostics.
 
@@ -77,5 +77,5 @@ The test finds the `agentctl` binary in a build tree above this checkout
 (for example `etc/irc/` inside a checkout of `master` after `make examples`), or on `PATH`.
 
 The end-to-end test uses an isolated XDG environment and the scripted mock provider.
-It checks channel and private-message routing, separate sessions, resume behavior,
-sender filtering, automatic channel sessions, and basic IRC client commands.
+It checks channel and private-message routing, separate workspace sessions, continuation
+behavior, sender filtering, automatic channel sessions, and basic IRC client commands.
