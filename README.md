@@ -1,13 +1,13 @@
 # Emacs front end
 
-`agentd.el` is an Emacs client for agentd, built on the same `agentctl do --json` and
-`agentctl --json` records as the terminal (`examples/tui`) and web (`examples/web`) front
-ends. It keeps one conversation per project: a plain transcript styled like `agentctl shell` with
+`agentd.el` is an Emacs client for agentd, built on the same `agentctl do --json`,
+`agentctl continue --json`, and `agentctl --json` records as the terminal (`examples/tui`) and
+web (`examples/web`) front ends. It keeps one conversation per project: a plain transcript styled like `agentctl shell` with
 highlighted tool calls and foldable tool output, a tabulated prompt queue, and provider, model,
 and effort selection. Further transcripts can be opened for other close-by buffers, and each
 behaves like the project's own. Nothing in the core is Emacs-aware; each prompt is one
-`agentctl do` process, and `agentctl` supplies provider and model lists and daemon
-administration.
+`agentctl` process (`do` for the first prompt, `continue` afterwards), and `agentctl` supplies
+provider and model lists and daemon administration.
 
 It is a single file that requires only Emacs 28.1 or newer, `compat`, and `project`.
 If `pandoc` or `cmark` is on `exec-path`, model prose is converted from Markdown
@@ -84,7 +84,7 @@ any `special-mode` buffer.
 While a run is in flight, submitted prompts are appended to the conversation's pending list and
 shown directly above the transcript buffer's input prompt as `queued:` notice lines, as well as
 in the tabulated queue buffer; they start in that order as the current run finishes, each
-resuming the conversation's session so the whole transcript is one agentd session. The queue
+continuing the directory's session so the whole transcript is one agentd conversation. The queue
 buffer's ID column names each entry, and `k` deletes the entry at point without submitting it.
 
 ## Tests

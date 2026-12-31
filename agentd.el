@@ -822,15 +822,15 @@ before closing the input."
        (error "%s" (error-message-string err))))))
 
 (defun agentd--run-arguments (conversation prompt)
-  "Build `agentctl do' arguments for PROMPT in CONVERSATION."
+  "Build `agentctl' arguments for PROMPT in CONVERSATION.
+The first prompt of a conversation runs `do' to start a session; once a
+session is known, later prompts run `continue' in the same directory."
   (let ((session (agentd--conversation-session conversation))
         (provider (agentd--conversation-selected-provider conversation))
         (model (agentd--conversation-selected-model conversation))
         (effort (agentd--conversation-selected-effort conversation)))
     (append
-     (list "do" "--json")
-     (and session (not (string-empty-p session))
-          (list "--resume" session))
+     (list (if (and session (not (string-empty-p session))) "continue" "do") "--json")
      (and provider (not (string-empty-p provider))
           (list "--provider" provider))
      (and model (not (string-empty-p model))
@@ -1256,7 +1256,7 @@ exits unsuccessfully."
   "Choose the provider used for CONVERSATION's next prompt.
 PROVIDERS, when given, is the provider id list already fetched from agentctl;
 otherwise `agentd--providers' is used.  An empty choice means automatic
-selection by agentd from configuration and the resumed session."
+selection by agentd from configuration and the continued session."
   (let* ((providers (or providers
                         (agentd--providers
                          (agentd--conversation-root conversation))))
@@ -1445,16 +1445,14 @@ Return a list (KIND DATA)."
                       (equal (agentd--conversation-root (nth 2 entry)) root)))
                entries)
               (car entries))))
-    (if (= (length entries) 1)
-        (cdr (car entries))
+    (if (length= entries 1)
+        (cdar entries)
       (let* ((label (completing-read
                      "Open transcript (new or close by): "
                      (mapcar #'car entries) nil t nil nil
-                     (and default (car default))))
-             (entry (cl-find label entries :key #'car :test #'equal)))
-        (if entry
-            (cdr entry)
-          (list 'new root))))))
+                     (and default (car default)))))
+        (or (cdr (assoc label entries))
+            (list 'new root))))))
 
 ;;;###autoload
 (defun agentd-transcript (&optional directory)
