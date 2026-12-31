@@ -781,12 +781,14 @@ let handle_shell_escape ~env ~cwd ~cfg ~(state : repl_state) (escape : Repl.shel
             state.pending_context @ [ { Repl.command = escape.command; output; status } ]
         end
 
-let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credentials =
+let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credentials ~resume =
   let cfg = Config.load () in
   let style = Style.for_interactive cfg in
   let state =
     {
-      resume = false;
+      (* An existing session for the directory is continued, like 'agentctl continue'; the
+         shell only starts a new one when the directory has none. *)
+      resume;
       selection;
       credentials;
       pending_context = [];
@@ -794,7 +796,7 @@ let repl ~model_hint ~env ~conn ~daemon ~cwd ~(opts : opts) ~selection ~credenti
   in
   match
     resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox:(sandbox_of_opts opts)
-      ~no_compact:(no_compact_of_opts opts) ~resume:false ~credentials
+      ~no_compact:(no_compact_of_opts opts) ~resume ~credentials
   with
   | Error message ->
       prerr_plain_line (error_prefix ^ message);
@@ -1270,7 +1272,8 @@ let in_process_root ~cwd ~new_daemon =
    auto-spawning disabled so no separate daemon process can appear behind its back. On exit the
    daemon is stopped and awaited before the process returns, so a normal exit releases the
    socket and registry entry, while a killed shell takes the daemon with it. *)
-let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint ~credentials =
+let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint ~credentials
+    ~resume =
   let root = in_process_root ~cwd ~new_daemon:opts.new_daemon in
   (* The in-process daemon must be the daemon serving [cwd]; without --new that is the closest
      daemon, which may be rooted at an ancestor of [root] and would otherwise be shadowed.
@@ -1312,7 +1315,7 @@ let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint
               match
                 Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:false ~env ~cwd
                   (fun conn daemon ->
-                    repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
+                    repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~resume)
               with
               | Ok code -> code
               | Error e ->
@@ -1326,11 +1329,14 @@ let shell_main opts =
   let cfg = Config.load () in
   let cwd = Paths.canonical (Sys.getcwd ()) in
   let cfg = with_daemon_selection ~env ~cwd ~new_daemon:opts.new_daemon cfg in
+  (* The shell continues the directory's newest session when there is one, so a conversation
+     picks up where the previous run, or the previous shell, stopped. *)
+  let resume = Session.newest ~cwd <> None in
   let selection, model_hint =
-    selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:false
+    selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:resume
   in
   match
-    Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume:false
+    Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume
       ~inherited_session_id:None
   with
   | Error e ->
@@ -1339,11 +1345,11 @@ let shell_main opts =
   | Ok local_resolved ->
       let credentials = credentials_of_resolution ~cfg local_resolved in
       if opts.in_process then
-        shell_with_in_process_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials
+        shell_with_in_process_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials ~resume
       else
         (match
            Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn daemon ->
-               repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials)
+               repl ~model_hint ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~resume)
          with
         | Ok code -> code
         | Error e ->

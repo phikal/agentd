@@ -2191,6 +2191,58 @@ let test_e2e_in_process_shell_pid () =
       let listed = agentctl t [ "list"; "--json" ] [] in
       check string "the daemon exits with the shell" "" listed.stdout)
 
+(* 'agentctl shell' continues the directory's newest session: the conversation of an earlier
+   run, or of an earlier shell, carries over without 'agentctl continue'. *)
+let test_e2e_shell_resumes () =
+  let script =
+    "text first answer\nend-turn\ntext second answer\nend-turn\ntext third answer\nend-turn\n"
+  in
+  with_integration ~script_text:script "shell-resumes" (fun t ->
+      let first = agentd_do t [ "--provider"; "mock"; "-m"; "fast-model"; "--json"; "one" ] [] in
+      check int "first run exit 0" 0 (exit_code first);
+      let session_id =
+        List.find_map
+          (fun j ->
+            if Jsonu.get_string "type" j = Some "session" then Jsonu.get_string "id" j
+            else None)
+          (json_lines first.stdout)
+      in
+      let input = Filename.concat t.root "shell-input.txt" in
+      write_file input "two\n";
+      let shell = agentd_shell ~stdin_path:input t [ "--provider"; "mock" ] [] in
+      check int "shell exit 0" 0 (exit_code shell);
+      check string "the shell answers its prompt" "second answer\n" shell.stdout;
+      (* A second shell in the same directory continues the same conversation. *)
+      write_file input "three\n";
+      let again = agentd_shell ~stdin_path:input t [ "--provider"; "mock" ] [] in
+      check int "second shell exit 0" 0 (exit_code again);
+      check string "the second shell answers its prompt" "third answer\n" again.stdout;
+      with_env_var "XDG_STATE_HOME" t.state (fun () ->
+          match Session.newest ~cwd:t.proj with
+          | None -> fail "expected a session file"
+          | Some session ->
+              check (option string) "both shells continued the first session" session_id
+                (Some session.Session.header.id);
+              check (option string) "the resumed selection is kept" (Some "fast-model")
+                session.Session.last_selection.Selection.model;
+              let user_texts =
+                List.filter_map
+                  (function Types.User { text; _ } -> Some text | _ -> None)
+                  session.Session.items
+              in
+              check (list string) "the prompts share one conversation" [ "one"; "two"; "three" ]
+                user_texts);
+      let rec session_files path =
+        if not (Sys.file_exists path) then []
+        else if Sys.is_directory path then
+          Array.to_list (Sys.readdir path)
+          |> List.concat_map (fun name -> session_files (Filename.concat path name))
+        else if Filename.check_suffix path ".jsonl" then [ path ]
+        else []
+      in
+      check int "the directory keeps one session" 1
+        (List.length (session_files (Filename.concat t.state "agentd"))))
+
 (* 'repl' is accepted as an alias for 'shell'. *)
 let test_e2e_repl_alias () =
   with_integration ~script_text:"text alias answer\nend-turn\n" "repl-alias" (fun t ->
@@ -2866,6 +2918,7 @@ let tests =
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "repl rlwrap" `Quick test_e2e_repl_rlwrap;
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
+    test_case "shell resumes" `Quick test_e2e_shell_resumes;
     test_case "in-process shell" `Quick test_e2e_in_process_shell;
     test_case "in-process shell pid" `Quick test_e2e_in_process_shell_pid;
     test_case "repl alias" `Quick test_e2e_repl_alias;

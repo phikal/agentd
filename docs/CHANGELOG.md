@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- `agentctl shell` now continues the directory's newest session, as
+  `agentctl continue` does, instead of always starting a new conversation, so
+  an interactive session picks up the context of the previous run or shell.
+  The directory's recorded selection is kept unless the shell's options
+  override it, and a new session is started only when the directory has none.
+
 - `--resume`/`-r` and the `resume_id` request parameter are gone: sessions are no
   longer addressable by id from the command line, and a directory's conversation
   is its newest session. `agentctl continue` continues that session, `agentctl do`

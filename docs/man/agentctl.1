@@ -330,6 +330,9 @@ Run the interactive read-eval-print loop described under
 .Cm repl
 is accepted as an alias for
 .Cm shell .
+The shell continues the directory's newest session, as
+.Cm agentctl continue
+does, and starts a new one only when the directory has none.
 The provider, model, and reasoning effort selection is fixed by the options with
 which
 .Cm agentctl shell
@@ -479,7 +482,9 @@ Terminal control sequences in an input line, such as the bytes an arrow key
 produces, are removed before the line becomes a prompt.
 Ctrl-D ends the session.
 .Pp
-An ordinary nonempty line is sent as a prompt in the current session.
+An ordinary nonempty line is sent as a prompt in the current session, which is
+the directory's newest session when the shell starts, or a new one when the
+directory has none.
 Lines beginning with
 .Sq \&!
 run the rest of the line in a shell configured by
@@ -540,6 +545,8 @@ A prompt submitted while another run is active for that directory waits in the
 queue and reports its position on standard error.
 Unless
 .Cm agentctl continue
+or
+.Cm agentctl shell
 is used, a queued prompt inherits the session of the nearest predecessor that
 produced one, so overlapping prompts share a conversation.
 Cancelling a queued run removes it from the queue without executing it.
