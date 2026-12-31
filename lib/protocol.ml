@@ -23,6 +23,7 @@
                                                streams events, then a result
      attach          cwd, run_id, after?        streams events after [after], then the result
      runs            cwd?                       run summaries for the directory or daemon
+     queue_delete    cwd?, run_id               run: the deleted run summary
      tool            tool, args                 output (daemon-to-daemon tool forwarding)
      stop            -                          stopping (graceful)
      kill | shutdown -                          stopping (forceful)
@@ -51,9 +52,16 @@
    finishes it as interrupted, or requests cancellation of an executing run; without one it
    cancels every active run.
 
+   [queue_delete] removes a run that is still waiting in its directory queue before it starts,
+   finishing it as interrupted, and answers with its summary in [run]. An id that names no
+   run, or a run that is already running or finished, is an error. Queue entries are identified
+   by the non-monotonic run id, not by their shifting queue position, so a delayed deletion
+   cannot remove a different prompt.
+
    [runs] summaries carry run_id, cwd, session_id, provider, model, prompt, started,
    last_seq, state (queued, running, or finished), active, and queue_position when queued.
    Finished runs are pruned once a daemon keeps more than sixteen; live runs are never pruned.
+   A deleted queued run is dropped from the registry and no longer appears in [runs].
 
    Protocol generation: a daemon outlives the binary that spawned it, so a client that has just
    been rebuilt can meet a daemon that has never heard of the methods it needs and answers
@@ -81,7 +89,7 @@ type conn = {
 
 (* Wire protocol generation reported by [status] and checked by every client before it sends a
    request. Daemons built before the field existed report nothing, which reads as 0. *)
-let version = 12
+let version = 13
 
 let with_connection (flow : [> Eio.Flow.two_way_ty ] Eio.Resource.t) (f : conn -> 'a) : 'a =
   let reader = Eio.Buf_read.of_flow ~max_size:(32 * 1024 * 1024) flow in

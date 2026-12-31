@@ -985,6 +985,40 @@ let handle_selection (st : state) conn ~id =
   Protocol.send conn
     (Protocol.result ~id [ Jsonu.field "selection" (Selection.to_json selection) ])
 
+(* Finish a run that was removed from its directory queue before it could start. The job is
+   dropped so the worker cannot run it later, and the waiting client sees an interrupted
+   result. *)
+let finish_queued (st : state) (run : Runs.run) =
+  Hashtbl.remove st.jobs run.Runs.id;
+  let result =
+    Agent.empty_result ~provider:"" ~model:"" ~effort:None ~outcome:`Interrupted ()
+  in
+  Runs.finish run (result_fields result)
+
+(* Delete a queued run at the request of 'agentctl queue delete'. The lookup and dequeue are
+   atomic, so a run that starts while the client is deleting it is refused instead of being
+   cancelled after it has begun. *)
+let handle_queue_delete (st : state) conn ~id ~params =
+  let cwd =
+    match Jsonu.get_string "cwd" params with
+    | Some cwd -> Paths.canonical cwd
+    | None -> st.daemon.root
+  in
+  match Registry.owner_of cwd with
+  | Some owner when owner.id <> st.daemon.id ->
+      forward_request st conn ~id ~method_name:"queue_delete" ~params ~target_socket:owner.socket
+  | _ -> (
+      let run_id = Option.value (Jsonu.get_string "run_id" params) ~default:"" in
+      match Runs.delete_queued st.runs ~id:run_id with
+      | Runs.Missing -> Protocol.send conn (Protocol.error ~id ("no such run: " ^ run_id))
+      | Runs.Not_queued -> Protocol.send conn (Protocol.error ~id "run is not queued")
+      | Runs.Deleted run ->
+          finish_queued st run;
+          let summary = Runs.summary st.runs run in
+          Runs.forget st.runs ~id:run_id;
+          Protocol.send conn
+            (Protocol.result ~id [ Jsonu.field "run" (run_summary_json summary) ]))
+
 (* Cancellation is explicit: closing a client connection only detaches it, so the run stays
    available for re-attachment. A run that is still waiting in its directory queue is removed
    and finished at once instead of occupying its turn later. *)
@@ -993,13 +1027,7 @@ let cancel_run (st : state) run_id =
   | None -> ()
   | Some run -> (
       match Runs.take_queued st.runs ~id:run_id with
-      | Some queued ->
-          Hashtbl.remove st.jobs run_id;
-          let result =
-            Agent.empty_result ~provider:"" ~model:"" ~effort:None
-              ~outcome:`Interrupted ()
-          in
-          Runs.finish queued (result_fields result)
+      | Some queued -> finish_queued st queued
       | None -> Runs.cancel run)
 
 let handle_cancel (st : state) params =
@@ -1026,6 +1054,7 @@ let dispatch (st : state) conn ~id ~method_name ~params =
       else handle_prompt st conn ~id ~params
   | "attach" -> handle_attach st conn ~id ~params
   | "runs" -> handle_runs st conn ~id ~params
+  | "queue_delete" -> handle_queue_delete st conn ~id ~params
   | "tool" -> handle_tool st conn ~id ~params
   | "selection" -> handle_selection st conn ~id
   | "agents" -> handle_agents st conn ~id

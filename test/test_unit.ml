@@ -1813,7 +1813,37 @@ let test_runs () =
   ignore (Runs.take_queued inheritance ~id:"cancelled");
   Runs.finish cancelled [ Jsonu.field "outcome" (`String "interrupted") ];
   check (option string) "a cancelled predecessor does not break inheritance" (Some "session-a")
-    (Runs.inherited_session_id successor)
+    (Runs.inherited_session_id successor);
+  (* Deleting a queued run addresses it by run id and refuses anything that is not waiting. *)
+  let deletion = Runs.create_registry ~keep:4 in
+  let head = Runs.create deletion ~id:"head" ~cwd:"/delete" in
+  let tail = Runs.create deletion ~id:"tail" ~cwd:"/delete" in
+  ignore (Runs.enqueue deletion head);
+  ignore (Runs.enqueue deletion tail);
+  (match Runs.delete_queued deletion ~id:"head" with
+  | Runs.Deleted run -> check string "deleted queued run" "head" run.Runs.id
+  | Runs.Missing | Runs.Not_queued -> fail "expected the queued run to be deleted");
+  check bool "the deleted run left the queue" true (Runs.take_queued deletion ~id:"head" = None);
+  check bool "an unknown id is missing" true
+    (match Runs.delete_queued deletion ~id:"nope" with
+    | Runs.Missing -> true
+    | Runs.Deleted _ | Runs.Not_queued -> false);
+  check bool "deleting again reports the run is no longer queued" true
+    (match Runs.delete_queued deletion ~id:"head" with
+    | Runs.Not_queued -> true
+    | Runs.Deleted _ | Runs.Missing -> false);
+  (match Runs.next deletion ~cwd:"/delete" with
+  | `Run next -> check string "the run behind it starts" "tail" next.Runs.id
+  | `Idle -> fail "expected a run");
+  check bool "a running run is not deleted" true
+    (match Runs.delete_queued deletion ~id:"tail" with
+    | Runs.Not_queued -> true
+    | Runs.Deleted _ | Runs.Missing -> false);
+  Runs.finish tail [ Jsonu.field "outcome" (`String "complete") ];
+  Runs.forget deletion ~id:"tail";
+  check bool "a forgotten run leaves the listing" true
+    (List.for_all (fun (summary : Runs.summary) -> summary.Runs.id <> "tail")
+       (Runs.list deletion ()))
 
 let test_git_author_env () =
   with_isolated_xdg (fun ~dir:_ ~config:_ ~state:_ ->

@@ -165,23 +165,49 @@ let next registry ~cwd : [ `Run of run | `Idle ] =
       in
       pop ())
 
+let take_queued_locked registry ~id =
+  let queues =
+    Hashtbl.fold
+      (fun cwd ids acc -> if List.mem id ids then (cwd, ids) :: acc else acc)
+      registry.queues []
+  in
+  match queues with
+  | [] -> None
+  | (cwd, ids) :: _ ->
+      let remaining = List.filter (fun existing -> existing <> id) ids in
+      if remaining = [] then Hashtbl.remove registry.queues cwd
+      else Hashtbl.replace registry.queues cwd remaining;
+      Eio.Condition.broadcast registry.cond;
+      Hashtbl.find_opt registry.runs id
+
 (* Remove a still-waiting run from its queue. Returns [Some run] when it was queued and is now
    free to be finished as cancelled; [None] means it is already running or finished. *)
 let take_queued registry ~id =
   Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
-      let queues =
-        Hashtbl.fold
-          (fun cwd ids acc -> if List.mem id ids then (cwd, ids) :: acc else acc)
-          registry.queues []
-      in
-      match queues with
-      | [] -> None
-      | (cwd, ids) :: _ ->
-          let remaining = List.filter (fun existing -> existing <> id) ids in
-          if remaining = [] then Hashtbl.remove registry.queues cwd
-          else Hashtbl.replace registry.queues cwd remaining;
-          Eio.Condition.broadcast registry.cond;
-          Hashtbl.find_opt registry.runs id)
+      take_queued_locked registry ~id)
+
+type deletion = Deleted of run | Missing | Not_queued
+
+(* Delete a waiting run by its non-monotonic run id. Looking the run up and removing it from
+   its queue happen under the registry lock, so a run that starts between a client's listing
+   and its deletion is refused here instead of being cancelled after it has begun. Queue
+   positions shift as runs start or leave, which is why callers address entries by run id. *)
+let delete_queued registry ~id =
+  Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
+      match Hashtbl.find_opt registry.runs id with
+      | None -> Missing
+      | Some _ -> (
+          match take_queued_locked registry ~id with
+          | Some run -> Deleted run
+          | None -> Not_queued))
+
+(* Drop a run's registry entry so a deleted queued run no longer appears in run listings. The
+   run object itself stays valid for a client that is still following it to receive its
+   interrupted result. *)
+let forget registry ~id =
+  Eio.Mutex.use_rw ~protect:false registry.mutex (fun () ->
+      Hashtbl.remove registry.runs id;
+      registry.order <- List.filter (fun existing -> existing <> id) registry.order)
 
 let append (run : run) event =
   let seq =
