@@ -4,7 +4,7 @@
 
 Runs the script with the real `agentctl` binary and the scripted mock
 provider, and checks that it rescans for changes, keeps one session, stops
-when its daemon is gone, and resumes after a correction.
+when its daemon is gone, and continues after a correction.
 
 Usage: python3 test_todo.py   (after building agentd with `make`, or with
 agentctl on PATH)

@@ -3,8 +3,8 @@
 """agentd-todo: process TODO notes under the current directory and watch for changes.
 
 Scans TODO files and TODO comments, submits new or changed notes to
-`agentctl do --json` as one prompt, resumes the same session for later batches,
-and waits for file changes while idle.  Nothing in agentd itself is
+`agentctl do --json` as one prompt, continues the same directory session for
+later batches, and waits for file changes while idle.  Nothing in agentd itself is
 TODO-aware: this script only decides what to ask and when.
 
 Usage: agentd-todo [OPTIONS]
@@ -14,7 +14,7 @@ Options:
   -m, --model ID        select the model
   -e, --effort LEVEL    select reasoning effort
       --new             start a sub-agent rooted at the current directory
-      --json            write agentctl do's JSONL record stream unchanged
+      --json            write agentctl's JSONL record stream unchanged
   -v, --verbose         show provider, model, and usage statistics on stderr
   -h, --help            show this help
 """
@@ -308,7 +308,7 @@ def gutter_lines(output):
 def emit(record, state, json_mode, line):
     kind = record.get("kind")
     if json_mode:
-        # Records are the interface agentctl do documents, so pass them through unchanged.
+        # Records are the interface agentctl documents, so pass them through unchanged.
         sys.stdout.write(line if line.endswith("\n") else line + "\n")
         sys.stdout.flush()
         return
@@ -333,14 +333,10 @@ def emit(record, state, json_mode, line):
 
 
 def run_prompt(prompt, state, extra, json_mode):
-    """Run one agentctl do prompt and return its exit code."""
+    """Run one agentctl prompt and return its exit code."""
     global CHILD, INTERRUPTED
     INTERRUPTED = False
-    command = [AGENTCTL, "do"]
-    if state["session"]:
-        command.append("--resume=" + state["session"])
-    # The record stream is how the script learns the session id to resume.
-    command.append("--json")
+    command = [AGENTCTL, "continue" if state["started"] else "do", "--json"]
     command.extend(extra)
     command.append(prompt)
     state["outcome"] = None
@@ -369,9 +365,9 @@ def run_prompt(prompt, state, extra, json_mode):
                 sys.stdout.flush()
                 continue
             if record.get("type") == "session":
-                session_id = record.get("id")
-                if session_id:
-                    state["session"] = session_id
+                # The leading session record means later batches continue this directory's
+                # newest session instead of starting a fresh one.
+                state["started"] = True
             elif record.get("type") == "result":
                 state["outcome"] = record.get("outcome")
                 state["error"] = record.get("error")
@@ -497,7 +493,7 @@ def main(argv):
     signal.signal(signal.SIGINT, handle_sigint)
     watcher = Watcher(cwd)
     WATCHER = watcher
-    state = {"session": None, "outcome": None, "error": None}
+    state = {"started": False, "outcome": None, "error": None}
     seen = set()
     announced = False
     started = False

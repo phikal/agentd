@@ -1,9 +1,9 @@
 # TODO worker
 
-`agentd-todo` is a small unattended front end for agentd, built on `agentctl do --json`. It scans
-TODO files and TODO comments under the current directory, sends new or changed notes to the
-agent in one prompt, resumes the same session for later batches, and waits for file changes
-while idle. Nothing in the core is TODO-aware: the script decides what to ask and when, and
+`agentd-todo` is a small unattended front end for agentd, built on `agentctl do --json` and
+`agentctl continue --json`. It scans TODO files and TODO comments under the current directory,
+sends new or changed notes to the agent in one prompt, continues the directory's session for
+later batches, and waits for file changes while idle. Nothing in the core is TODO-aware: the script decides what to ask and when, and
 every batch is an ordinary `agentctl do` run. An example session is on the
 [TODO example](https://phikal.github.io/agentd/examples/todo.html).
 
@@ -43,10 +43,11 @@ confirmation.
 
 ## Session, daemon, and interruption
 
-The script takes the session id from the leading `type=session` record of `agentctl do --json` and
-passes `--resume=ID` for every later batch, so the whole session is one conversation unless
-`--new` asks for a sub-agent. `--json` passes the record stream through unchanged; without it
-the script renders the same line-oriented annotations `agentctl do` prints.
+The first batch runs `agentctl do --json`; once its leading `type=session` record shows a
+session exists, every later batch runs `agentctl continue --json` in the same directory, so the
+whole run is one conversation unless `--new` asks for a sub-agent. `--json` passes the record
+stream through unchanged; without it the script renders the same line-oriented annotations
+`agentctl` prints.
 
 The first batch lets `agentctl do` start the daemon inhabiting the directory; later batches
 never start a replacement. If that daemon has exited in the meantime — its idle timeout, say — the
@@ -54,8 +55,8 @@ script reports `agentd-todo: no agentd running for DIR` and exits nonzero, and `
 still shows no daemon.
 
 Ctrl-C while idle exits 0. Ctrl-C during a run cancels the run in the daemon and prompts on
-standard input for a correction: a line is resubmitted in the same session, an empty line
-retries the batch prompt, and end-of-file or a second Ctrl-C exits 130.
+standard input for a correction: a line is resubmitted as a `continue` prompt in the same
+session, an empty line retries the batch prompt, and end-of-file or a second Ctrl-C exits 130.
 
 ## Example session
 
@@ -91,8 +92,8 @@ python3 test_todo.py
 
 The test finds the `agentctl` binary in a build tree above this checkout (for
 example `etc/todo/` inside a checkout of `master` after `make examples`), or on `PATH`. It drives
-the real `agentctl do` with the scripted mock provider and checks rescans after a file change,
-that unchanged notes are not retried, that a vanished daemon is reported without starting a
-replacement, that an interrupted batch takes a correction in the same session, and the JSON
-record stream. The script uses `inotifywait` when it is installed and polls otherwise; the test
+the real `agentctl` client with the scripted mock provider and checks rescans after a file
+change, that unchanged notes are not retried, that a vanished daemon is reported without
+starting a replacement, that an interrupted batch takes a correction in the same session, and
+the JSON record stream. The script uses `inotifywait` when it is installed and polls otherwise; the test
 passes either way.
