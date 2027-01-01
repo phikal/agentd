@@ -108,19 +108,13 @@ invalidate the buffers' cached root keys."
              (incf agentd--roots-version)
              (puthash root (cons nil nil) agentd--states)))))
 
-(defun agentd--make-lighter (status root)
-  "Return the mode-line lighter for STATUS in ROOT."
-  (when status
-    (propertize (concat " agentd:" status)
-                'help-echo (format "agentd: %s in %s" status root))))
-
 (defun agentd--set-activity (root activity)
   "Show ROOT's daemon ACTIVITY in its cached mode-line lighter.
 ACTIVITY is `running' or `queued' while a run is in flight, `idle'
 while the daemon is up without one, and nil when no daemon is known.
 Redraw the mode lines when the lighter changed."
-  (let* ((state (agentd--state root t))
-         (lighter (agentd--make-lighter activity root)))
+  (let ((state (agentd--state root t))
+        (lighter (and activity (concat " agentd:" activity))))
     (unless (equal lighter (cdr state))
       (setcdr state lighter)
       (force-mode-line-update t))))
