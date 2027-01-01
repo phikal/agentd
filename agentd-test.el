@@ -429,6 +429,62 @@ BODY can refer to `root' and `process'."
         (kill-buffer other)
         (delete-directory parent t)))))
 
+(ert-deftest agentd-refresh-daemons-reports-other-clients ()
+  (let ((root (agentd--canonical temporary-file-directory))
+        (agentd--states (make-hash-table :test #'equal))
+        (agentd--roots-version 0)
+        (agentd-mode t)
+        (activity "running")
+        (calls 0)
+        (buffer (generate-new-buffer " *agentd-test-buffer*")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (setq default-directory root)
+          (cl-letf (((symbol-function 'call-process)
+                     (lambda (&rest _)
+                       (setq calls (1+ calls))
+                       (insert (if activity
+                                   (format (concat "{\"daemon\":{\"root\":\"%s\"},"
+                                                   "\"activity\":\"%s\"}\n")
+                                           root activity)
+                                 (format "{\"daemon\":{\"root\":\"%s\"}}\n"
+                                         root)))
+                       0)))
+            (should (equal " agentd:running" (agentd--lighter)))
+            (should (= 1 calls))
+            ;; The daemon is asked while Emacs is idle, so a run another
+            ;; client finishes clears the lighter.
+            (setq activity "queued")
+            (agentd--refresh-daemons)
+            (should (= 2 calls))
+            (should (equal " agentd:queued" (agentd--lighter)))
+            (setq activity nil)
+            (agentd--refresh-daemons)
+            (should (= 3 calls))
+            (should (null (agentd--lighter)))))
+      (kill-buffer buffer))))
+
+(ert-deftest agentd-refresh-daemons-keeps-this-clients-prompt-status ()
+  (let ((root (agentd--canonical temporary-file-directory))
+        (agentd--states (make-hash-table :test #'equal))
+        (agentd--roots-version 0)
+        (agentd-mode t)
+        (process (make-pipe-process :name "agentd-test-process" :noquery t))
+        (buffer (generate-new-buffer " *agentd-test-buffer*")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (setq default-directory root)
+          (process-put process 'agentd-root root)
+          (agentd--track process)
+          (agentd--set-activity root "queued")
+          (cl-letf (((symbol-function 'call-process)
+                     (lambda (&rest _)
+                       (error "refresh asked a busy root"))))
+            (agentd--refresh-daemons))
+          (should (equal " agentd:queued" (agentd--lighter))))
+      (delete-process process)
+      (kill-buffer buffer))))
+
 (ert-deftest agentd-lighter-updates-from-records-without-asking-the-daemon ()
   (agentd-test--with-process
     (let ((sub (expand-file-name "sub/" root))

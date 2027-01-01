@@ -418,6 +418,19 @@ Return nil when no daemon answers; nothing is recorded then."
     (agentd--set-activity (car status) (cdr status))
     (car status)))
 
+(defun agentd--refresh-daemons ()
+  "Update the activity of every known root without a prompt in flight.
+`agentd-mode' runs this from an idle timer, so runs other clients start
+and finish show up in the mode lines.  A root with a prompt of this
+client in flight keeps the status its records reported."
+  (let (roots)
+    (maphash (lambda (root state)
+               (when (null (car state))
+                 (push root roots)))
+             agentd--states)
+    (dolist (root roots)
+      (agentd--set-activity root (cdr (agentd--daemon-status root))))))
+
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
   (when (bound-and-true-p agentd-mode)
@@ -425,22 +438,31 @@ Return nil when no daemon answers; nothing is recorded then."
                 (state (agentd--state root)))
       (cdr state))))
 
+(defvar agentd--timer nil
+  "Idle timer refreshing the daemons while `agentd-mode' is on.")
+
 ;;;###autoload
 (define-minor-mode agentd-mode
   "Global minor mode showing agentd activity in the mode line.
 In buffers whose project has a prompt in flight, the mode-line lighter
 shows its status, `running' or `queued'.  The lighter is looked up in a
 cache that this client updates from its prompts' records and, while
-Emacs is idle, from the daemons of the roots it knows, so prompts
-submitted by other clients show up as well.
+Emacs is idle, from the daemons of the roots without a prompt in flight,
+so prompts submitted by other clients show up as well.
 
 The mode also governs file locking: while it is on, buffers visiting the
 files the agent edits are made read-only (see `agentd-lock-file-buffers'),
 and turning the mode off releases the locks this client holds."
   :global t
   :lighter (:eval (agentd--lighter))
+  (when agentd--timer
+    (cancel-timer agentd--timer)
+    (setq agentd--timer nil))
   (unless agentd-mode
     (agentd--unlock-buffers))
+  (when agentd-mode
+    (setq agentd--timer
+          (run-with-idle-timer 1 t #'agentd--refresh-daemons)))
   (force-mode-line-update t))
 
 ;;;; Commands
