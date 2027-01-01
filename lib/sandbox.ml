@@ -133,7 +133,8 @@ module Bwrap : MECHANISM = struct
         else [ "--bind"; root; root; "--bind"; cwd; cwd ]
       in
       let args =
-        ([ program ] @ network_args @ [ "--dev"; "/dev"; "--proc"; "/proc" ])
+        (program :: network_args)
+        @ [ "--dev"; "/dev"; "--proc"; "/proc" ]
         @ read_only_args
         @ session_args
         @ writable_args
@@ -212,6 +213,10 @@ end = struct
           "  (subpath \"/dev/fd\")";
         ]
       in
+      let rules =
+        rule "(allow file-read*" (subpaths read_only)
+        @ rule "(allow file-write*" (subpaths writable @ dev_writes)
+      in
       let lines =
         [
           "(version 1)";
@@ -220,9 +225,7 @@ end = struct
           "(deny file-write*)";
         ]
         @ network_line
-        @ [ "(allow file-read-metadata)" ]
-        @ rule "(allow file-read*" (subpaths read_only)
-        @ rule "(allow file-write*" (subpaths writable @ dev_writes)
+        @ ("(allow file-read-metadata)" :: rules)
       in
       String.concat "\n" lines ^ "\n"
 
