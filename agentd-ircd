@@ -4,8 +4,8 @@
 
 Any IRC client can connect to 127.0.0.1:6667 and join a channel.  The server
 runs ``agentctl do --json`` for the first message in each channel's workspace
-and ``agentctl continue --json`` for subsequent messages.  Provider and model
-selection are left to agentctl, so its environment variables, provider
+and ``agentctl do --continue --json`` for subsequent messages.  Provider and
+model selection are left to agentctl, so its environment variables, provider
 configuration, and config.sh work unchanged.
 """
 
@@ -578,7 +578,9 @@ class IrcServer(socketserver.ThreadingTCPServer):
     def run_agent(self, prompt, directory, resume):
         # Do not add provider/model flags: agentctl applies its normal selection
         # and inference rules, including config.sh and continued-session settings.
-        cmd = [self.cfg.agentctl, "continue" if resume else "do", "--json"]
+        cmd = [self.cfg.agentctl, "do", "--json"]
+        if resume:
+            cmd.append("--continue")
         if self.cfg.verbose:
             log("running: " + " ".join(shlex.quote(part) for part in cmd))
         try:

@@ -3,7 +3,7 @@
 This branch contains one localhost IRC server for agentd. Any IRC client can connect;
 each channel you join is a separate agentd workspace and conversation. The server answers the
 first message in a channel with `agentctl do --json` and continues the channel's workspace
-session with `agentctl continue --json` on follow-up messages. Private messages to the server nickname use separate per-sender sessions.
+session with `agentctl do --continue --json` on follow-up messages. Private messages to the server nickname use separate per-sender sessions.
 
 The only program to install is `agentd-ircd`; there is no separate bot to start. An example
 session in irssi is on the [IRC example](https://phikal.github.io/agentd/examples/irc.html).
@@ -48,7 +48,7 @@ The optional IRC settings use the `AGENTD_IRC_` prefix:
 | `AGENTD_IRC_NICK` | `agentd` | Responding IRC nickname. |
 | `AGENTD_IRC_ALLOW` | `*` | Comma-separated sender nick patterns; `*` accepts everyone. |
 | `AGENTD_IRC_DIR` | `~/agentd-irc` | Root for per-channel workspaces. |
-| `AGENTD_IRC_AGENTCTL` | `agentctl` | Client executable to run (`agentctl do` or `continue`). |
+| `AGENTD_IRC_AGENTCTL` | `agentctl` | Client executable to run (`agentctl do`, with `--continue` for follow-up messages). |
 | `AGENTD_IRC_TIMEOUT` | `120` | Seconds allowed for one agent run. |
 | `AGENTD_IRC_STATE_FILE` | `$XDG_STATE_HOME/agentd/irc/sessions.json` | Channel-to-workspace mappings. |
 
