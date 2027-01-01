@@ -452,23 +452,15 @@ the region contains only whitespace."
                              (file-relative-name file root)
                            (expand-file-name file))
                        (format "buffer %s" (buffer-name))))
-             (start-line (save-restriction
-                           (widen)
-                           (line-number-at-pos start)))
-             (end-line (save-restriction
-                         (widen)
-                         (line-number-at-pos
-                          (if (> end start) (1- end) start))))
+             (start-line (line-number-at-pos start t))
+             (end-line (line-number-at-pos
+                        (if (> end start) (1- end) start) t))
              (range (if (= start-line end-line)
                         (format "line %d" start-line)
                       (format "lines %d-%d" start-line end-line)))
              (attributes
-              (string-join
-               (delq nil
-                     (list range
-                           (and major-mode (symbol-name major-mode))
-                           (and (buffer-modified-p) "unsaved changes")))
-               ", ")))
+              (format "%s, major mode: %s, %sunsaved changes"
+                      range major-mode (if (buffer-modified-p) "" "no "))))
         (format "Region from %s (%s), provided as context:\n\n%s"
                 source attributes text)))))
 

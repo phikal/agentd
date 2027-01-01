@@ -293,15 +293,23 @@ BODY can refer to `root' and `process'."
                           (point-min) (point-max) root)))
             (should (string-match-p
                      (regexp-quote
-                      "Region from notes.txt (lines 1-3, text-mode, unsaved changes), provided as context:")
+                      "Region from notes.txt (lines 1-3, major mode: text-mode, unsaved changes), provided as context:")
                      context))
             (should (string-suffix-p "first\nsecond\nthird\n" context)))
           (save-excursion
             (goto-char (point-min))
             (should (string-match-p
-                     (regexp-quote "Region from notes.txt (line 1, text-mode")
+                     (regexp-quote "Region from notes.txt (line 1, major mode: text-mode")
                      (agentd--region-context
-                      (point-min) (line-end-position) root)))))
+                      (point-min) (line-end-position) root))))
+          (save-restriction
+            (goto-char (point-min))
+            (forward-line 1)
+            (narrow-to-region (point) (line-end-position))
+            (should (string-match-p
+                     (regexp-quote
+                      "Region from notes.txt (line 2, major mode: text-mode, unsaved changes)")
+                     (agentd--region-context (point-min) (point-max) root)))))
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (when (file-exists-p file) (delete-file file)))))
 
@@ -315,10 +323,12 @@ BODY can refer to `root' and `process'."
   (with-temp-buffer
     (rename-buffer "scratch notes")
     (insert "(+ 1 2)")
+    (set-buffer-modified-p nil)
     (let ((context (agentd--region-context
                     (point-min) (point-max) temporary-file-directory)))
       (should (string-match-p
-               (regexp-quote "Region from buffer scratch notes (line 1, fundamental-mode")
+               (regexp-quote
+                "Region from buffer scratch notes (line 1, major mode: fundamental-mode, no unsaved changes)")
                context))
       (should (string-suffix-p "(+ 1 2)" context)))))
 
