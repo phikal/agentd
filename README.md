@@ -69,7 +69,7 @@ help echo names the directory the status belongs to and, while a buffer is locke
 read-only.
 
 Prompts submitted by this client are tracked through their processes. When a buffer has none in
-flight, the lighter asks the daemon for its runs in flight by running `agentctl status --json'
+flight, the lighter asks the daemon for its activity by running `agentctl status --json`
 synchronously, so prompts submitted from the terminal or another client show up as well.
 
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a

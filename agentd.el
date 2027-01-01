@@ -392,10 +392,10 @@ was added."
         root))))
 
 (defun agentd--daemon-status (directory)
-  "Return the root and status of the daemon inhabiting DIRECTORY, or nil.
+  "Return the root and activity of the daemon inhabiting DIRECTORY, or nil.
 Run `agentctl status --json' synchronously in DIRECTORY.  The value is
-a cons of the daemon's canonical root and `running' or `queued' for the
-runs it has in flight, or nil when no daemon answers or none is in
+a cons of the daemon's canonical root and its activity, `running' or
+`queued', or nil when no daemon answers or none of its runs is in
 flight."
   (with-temp-buffer
     (when (condition-case nil
@@ -407,15 +407,10 @@ flight."
       (let* ((response (json-parse-buffer
                         :object-type 'alist :array-type 'list
                         :null-object nil :false-object nil))
-             (runs (alist-get 'runs response))
-             (root (alist-get 'root (alist-get 'daemon response))))
-        (when (and runs root)
-          (cons (agentd--canonical root)
-                (if (cl-some (lambda (run)
-                               (equal "running" (alist-get 'state run)))
-                             runs)
-                    "running"
-                  "queued")))))))
+             (activity (alist-get 'activity response)))
+        (when activity
+          (cons (agentd--canonical (alist-get 'root (alist-get 'daemon response)))
+                activity))))))
 
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."

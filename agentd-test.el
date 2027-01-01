@@ -451,12 +451,11 @@ BODY can refer to `root' and `process'."
           (cl-letf (((symbol-function 'call-process)
                      (lambda (&rest _)
                        (insert (format (concat "{\"daemon\":{\"root\":\"%s\"},"
-                                              "\"runs\":[{\"state\":\"queued\"},"
-                                              "{\"state\":\"running\"}]}\n")
+                                              "\"activity\":\"running\"}\n")
                                        root))
                        0)))
             (should (equal " agentd:running" (agentd--lighter))))
-          ;; No run in flight: no lighter, and a failed query is ignored.
+          ;; No activity in flight: no lighter, and a failed query is ignored.
           (cl-letf (((symbol-function 'call-process)
                      (lambda (&rest _)
                        (insert (format "{\"daemon\":{\"root\":\"%s\"},\"runs\":[]}\n"
