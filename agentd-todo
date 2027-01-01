@@ -3,8 +3,8 @@
 """agentd-todo: process TODO notes under the current directory and watch for changes.
 
 Scans TODO files and TODO comments, submits new or changed notes to
-`agentctl do --json` as one prompt, continues the same directory session for
-later batches, and waits for file changes while idle.  Nothing in agentd itself is
+`agentctl do --json` as one prompt, continues the same directory session with
+`--continue` for later batches, and waits for file changes while idle.  Nothing in agentd itself is
 TODO-aware: this script only decides what to ask and when.
 
 Usage: agentd-todo [OPTIONS]
@@ -336,7 +336,9 @@ def run_prompt(prompt, state, extra, json_mode):
     """Run one agentctl prompt and return its exit code."""
     global CHILD, INTERRUPTED
     INTERRUPTED = False
-    command = [AGENTCTL, "continue" if state["started"] else "do", "--json"]
+    command = [AGENTCTL, "do", "--json"]
+    if state["started"]:
+        command.append("--continue")
     command.extend(extra)
     command.append(prompt)
     state["outcome"] = None

@@ -1,7 +1,8 @@
 # TODO worker
 
-`agentd-todo` is a small unattended front end for agentd, built on `agentctl do --json` and
-`agentctl continue --json`. It scans TODO files and TODO comments under the current directory,
+`agentd-todo` is a small unattended front end for agentd, built on `agentctl do --json`
+(with `--continue` for follow-up batches). It scans TODO files and TODO comments under the
+current directory,
 sends new or changed notes to the agent in one prompt, continues the directory's session for
 later batches, and waits for file changes while idle. Nothing in the core is TODO-aware: the script decides what to ask and when, and
 every batch is an ordinary `agentctl do` run. An example session is on the
@@ -44,7 +45,7 @@ confirmation.
 ## Session, daemon, and interruption
 
 The first batch runs `agentctl do --json`; once its leading `type=session` record shows a
-session exists, every later batch runs `agentctl continue --json` in the same directory, so the
+session exists, every later batch runs `agentctl do --continue --json` in the same directory, so the
 whole run is one conversation unless `--new` asks for a sub-agent. `--json` passes the record
 stream through unchanged; without it the script renders the same line-oriented annotations
 `agentctl` prints.
@@ -55,7 +56,7 @@ script reports `agentd-todo: no agentd running for DIR` and exits nonzero, and `
 still shows no daemon.
 
 Ctrl-C while idle exits 0. Ctrl-C during a run cancels the run in the daemon and prompts on
-standard input for a correction: a line is resubmitted as a `continue` prompt in the same
+standard input for a correction: a line is resubmitted as a follow-up prompt in the same
 session, an empty line retries the batch prompt, and end-of-file or a second Ctrl-C exits 130.
 
 ## Example session
