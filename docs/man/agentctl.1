@@ -1,4 +1,4 @@
-.Dd December 25, 2026
+.Dd January 1, 2027
 .Dt AGENTCTL 1
 .Os
 .Sh NAME
@@ -12,17 +12,7 @@
 .Op Fl -new
 .Op Fl -no-sandbox
 .Op Fl -no-compact
-.Op Fl p , Fl -provider Ar name
-.Op Fl m , Fl -model Ar id
-.Op Fl e , Fl -effort Ar level
-.Op Ar prompt ...
-.Nm
-.Cm continue
-.Op Fl -json
-.Op Fl v , Fl -verbose
-.Op Fl -new
-.Op Fl -no-sandbox
-.Op Fl -no-compact
+.Op Fl c , Fl -continue
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
 .Op Fl e , Fl -effort Ar level
@@ -79,10 +69,10 @@ directory, starting one when no daemon inhabits the directory, and inspects
 and administers running daemons and their recorded state.
 .Pp
 .Cm agentctl do
-runs one prompt to completion and exits.
-.Cm agentctl continue
-continues the most recent session for the current directory, with an optional
-follow-up prompt.
+runs one prompt to completion and exits; with
+.Fl c
+it continues the most recent session for the current directory instead of
+starting a new one.
 .Cm agentctl shell
 .Pq alias Cm repl
 runs an interactive read-eval-print loop.
@@ -134,9 +124,7 @@ Diagnostics go to standard error.
 .Bl -tag -width Ds
 .It Fl -json
 With
-.Cm do
-and
-.Cm continue ,
+.Cm do ,
 write a JSONL stream of conversation and result records instead of plain
 text.
 With
@@ -150,15 +138,12 @@ and
 write one JSON object per line instead of the human-readable listing.
 .It Fl v , Fl -verbose
 With
-.Cm do ,
-.Cm continue ,
+.Cm do
 and
 .Cm shell ,
 show the provider and model on separate lines on standard error.
 With
-.Cm do
-and
-.Cm continue ,
+.Cm do ,
 also show usage statistics on standard error, the served model when the
 provider reports one different from the requested model, and file contents
 returned by
@@ -172,8 +157,7 @@ tool calls.
 Other subcommands do not accept this option.
 .It Fl -new
 With
-.Cm do ,
-.Cm continue ,
+.Cm do
 and
 .Cm shell ,
 start a sub-agent in the current directory instead of using the closest
@@ -192,8 +176,7 @@ When a daemon already inhabits the directory the shell would root it in,
 reports that daemon and exits instead of starting a second one.
 .It Fl -no-sandbox
 With
-.Cm do ,
-.Cm continue ,
+.Cm do
 and
 .Cm shell ,
 run commands and background tasks of the prompts this client submits without
@@ -204,8 +187,7 @@ were
 The daemon's configuration is unchanged, so its other prompts stay confined.
 .It Fl -no-compact
 With
-.Cm do ,
-.Cm continue ,
+.Cm do
 and
 .Cm shell ,
 disable automatic compaction for the prompts this client submits, as if
@@ -213,17 +195,23 @@ disable automatic compaction for the prompts this client submits, as if
 were
 .Cm 0 .
 The daemon's configuration is unchanged, so its other prompts still compact.
-.It Fl p , Fl -provider Ar name
+.It Fl c , Fl -continue
 With
 .Cm do ,
-.Cm continue ,
+continue the directory's newest session instead of starting a new one with the
+prompt.
+Without a prompt,
+.Cm do
+already continues the newest session when one exists.
+.It Fl p , Fl -provider Ar name
+With
+.Cm do
 and
 .Cm shell ,
 select the provider for this prompt.
 .It Fl m , Fl -model Ar id
 With
-.Cm do ,
-.Cm continue ,
+.Cm do
 and
 .Cm shell ,
 select the model for this prompt, overriding
@@ -235,8 +223,7 @@ infer one from the provider's
 listing.
 .It Fl e , Fl -effort Ar level
 With
-.Cm do ,
-.Cm continue ,
+.Cm do
 and
 .Cm shell ,
 select reasoning effort for this prompt.
@@ -258,13 +245,16 @@ Run one prompt to completion and exit.
 Positional arguments form the prompt.
 Piped or redirected input is appended after positional prompt arguments as
 context; when there are no arguments, that input becomes the prompt.
+A prompt starts a new session unless
+.Fl c
+is given.
 With neither a positional prompt nor standard input,
 .Nm
 continues the most recent session for the current directory, if one exists.
 Sessions belong to their directory and are never named by id on the command
 line.
 Use
-.Cm agentctl continue
+.Cm agentctl do Fl c
 to continue the directory's newest session with a follow-up prompt, and
 .Cm agentctl shell
 for an interactive conversation.
@@ -303,9 +293,6 @@ and
 .Cm served_model
 when the provider reports a model different from the one requested.
 Errors and warnings go to standard error in both modes.
-.It Cm continue Op Ar prompt ...
-Run a prompt in the most recent session for the current directory.
-The prompt is optional; without one, the session continues where it stopped.
 .It Cm shell , Cm repl
 Run the interactive read-eval-print loop described under
 .Sx PROMPTS AND SHELL ESCAPES .
@@ -313,7 +300,7 @@ Run the interactive read-eval-print loop described under
 is accepted as an alias for
 .Cm shell .
 The shell continues the directory's newest session, as
-.Cm agentctl continue
+.Cm agentctl do Fl c
 does, and starts a new one only when the directory has none.
 The provider, model, and reasoning effort selection is fixed by the options with
 which
@@ -520,8 +507,7 @@ and otherwise color is used only when standard output is a terminal.
 One-shot and structured output never contain these escape sequences.
 .Sh QUEUEING AND INTERRUPTION
 A prompt submitted through
-.Cm agentctl do ,
-.Cm agentctl continue ,
+.Cm agentctl do
 or
 .Cm agentctl shell
 runs in the daemon.
@@ -535,7 +521,7 @@ A prompt submitted while another is active for that directory is scheduled as
 a run behind it, waits in the queue, and reports its position on standard
 error.
 Unless
-.Cm agentctl continue
+.Cm agentctl do Fl c
 or
 .Cm agentctl shell
 is used, a queued prompt inherits the session of the nearest predecessor that
@@ -837,8 +823,8 @@ git diff | agentctl do "review these changes"
 .Pp
 Continue the newest session, then update its recorded selection explicitly:
 .Bd -literal -offset indent
-agentctl continue "then update the changelog"
-agentctl continue --provider mock --model mock "use another model"
+agentctl do --continue "then update the changelog"
+agentctl do --continue --provider mock --model mock "use another model"
 .Ed
 .Pp
 Start an interactive session:
@@ -897,9 +883,10 @@ The
 and
 .Pa examples/todo
 branches of the source repository drive
-.Cm agentctl do Fl -json
-and
-.Cm agentctl continue ;
+.Cm agentctl do Fl -json ,
+with
+.Fl -continue
+for follow-up prompts;
 .Cm make examples
 checks them out as git worktrees under
 .Pa etc/ .

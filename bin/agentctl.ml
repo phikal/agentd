@@ -3,10 +3,9 @@
 open Agentd_lib
 open Cmdliner
 
-(* Agentctl is the single user interface: it runs prompts one-shot ('do'), continues the
-   newest session ('continue'), starts the interactive REPL ('shell'), and administers daemons,
-   and runs. Invoking it through a symlink under another name suggests a provider or
-   model for a new session. *)
+(* Agentctl is the single user interface: it runs prompts one-shot ('do'), starts the
+   interactive REPL ('shell'), and administers daemons and runs. Invoking it through a symlink
+   under another name suggests a provider or model for a new session. *)
 
 (* Diagnostic prefixes follow the executable that the user invoked. *)
 let program_name =
@@ -31,7 +30,7 @@ type opts = {
   in_process : bool;
   no_sandbox : bool;
   no_compact : bool;
-  resume : bool;
+  continue_session : bool;
   provider : string option;
   model : string option;
   effort : string option;
@@ -413,7 +412,7 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted (result : Jsonu.
     if verbose then begin
       print_stats result;
       (match Jsonu.get_string "session_id" result with
-      | Some _ -> prerr_plain_line "continue with: agentctl continue"
+      | Some _ -> prerr_plain_line "continue with: agentctl do --continue"
       | None -> ())
     end;
     if was_interrupted && exit_code = 0 then 130 else exit_code
@@ -819,8 +818,8 @@ let repl ~model_hint ~env ~cwd ~(opts : opts) ~selection ~credentials ~resume =
   let style = Style.for_interactive cfg in
   let state =
     {
-      (* An existing session for the directory is continued, like 'agentctl continue'; the
-         shell only starts a new one when the directory has none. *)
+      (* An existing session for the directory is continued, as 'agentctl do --continue'
+         would; the shell only starts a new one when the directory has none. *)
       resume;
       selection;
       credentials;
@@ -1272,8 +1271,9 @@ let selection_from_opts ~env ~cwd ~cfg ~(opts : opts) ~resuming =
   let model_hint = if opts.model = None then hint else None in
   (Selection.normalize { provider; model; effort = opts.effort }, model_hint)
 
-(* Run prompts in the daemon. [opts.resume] continues the directory's newest session;
-   'agentctl do' with no prompt continues it too, while a prompt starts a new session. *)
+(* Run prompts in the daemon. [opts.continue_session] continues the directory's newest
+   session; 'agentctl do' with no prompt continues it too, while a prompt without it starts a
+   new session. *)
 let do_main opts rest =
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
@@ -1285,7 +1285,9 @@ let do_main opts rest =
     if Unix.isatty Unix.stdin then "" else read_all_stdin ()
   in
   let has_prompt = String.trim args_text <> "" || String.trim stdin_text <> "" in
-  let resume = opts.resume || ((not has_prompt) && Session.newest ~cwd <> None) in
+  let resume =
+    opts.continue_session || ((not has_prompt) && Session.newest ~cwd <> None)
+  in
   if (not has_prompt) && not resume then begin
     prerr_endline
       (Printf.sprintf
@@ -1485,7 +1487,6 @@ let tree_stop_command ~(opts : opts) ~action rest =
 let subcommands =
   [
     ("do", "run one prompt to completion and exit");
-    ("continue", "resume the most recent session for this directory");
     ("shell", "run the interactive line-oriented read-eval-print loop ('repl' is an alias)");
     ("list", "list running daemons");
     ("status", "show the daemon inhabiting a directory");
@@ -1504,8 +1505,9 @@ let canonical_command name =
   match List.assoc_opt name command_aliases with Some name -> name | None -> name
 
 let allowed_options = function
-  | "do" | "continue" ->
-      [ "json"; "verbose"; "new"; "no-sandbox"; "no-compact"; "provider"; "model"; "effort" ]
+  | "do" ->
+      [ "json"; "verbose"; "new"; "no-sandbox"; "no-compact"; "continue"; "provider"; "model";
+        "effort" ]
   | "shell" ->
       [ "verbose"; "new"; "in-process"; "no-sandbox"; "no-compact"; "provider"; "model";
         "effort" ]
@@ -1523,6 +1525,7 @@ let supplied_options (opts : opts) =
       ("--in-process", opts.in_process);
       ("--no-sandbox", opts.no_sandbox);
       ("--no-compact", opts.no_compact);
+      ("--continue", opts.continue_session);
       ("--provider", opts.provider <> None);
       ("--model", opts.model <> None);
       ("--effort", opts.effort <> None);
@@ -1548,8 +1551,8 @@ let validate_options ~command ~(opts : opts) =
       Error 2
 
 let json_doc =
-  "Write JSON output: with 'do' and 'continue', a JSONL stream of conversation and result \
-   records; with the inspection subcommands, one JSON object per line."
+  "Write JSON output: with 'do', a JSONL stream of conversation and result records; with the \
+   inspection subcommands, one JSON object per line."
 
 let verbose_doc =
   "Show the provider and model on separate lines, along with other diagnostics, on standard error."
@@ -1569,6 +1572,10 @@ let no_compact_doc =
   "Disable automatic compaction for the prompts this client submits, without changing \
    the configuration of the daemon serving other clients."
 
+let continue_doc =
+  "With 'do', continue the directory's newest session instead of starting a new one with the \
+   prompt."
+
 let provider_doc = "Select the provider for this prompt."
 
 let model_doc =
@@ -1583,6 +1590,7 @@ let new_term = Arg.(value & flag & info [ "new" ] ~doc:new_doc)
 let in_process_term = Arg.(value & flag & info [ "in-process" ] ~doc:in_process_doc)
 let no_sandbox_term = Arg.(value & flag & info [ "no-sandbox" ] ~doc:no_sandbox_doc)
 let no_compact_term = Arg.(value & flag & info [ "no-compact" ] ~doc:no_compact_doc)
+let continue_term = Arg.(value & flag & info [ "c"; "continue" ] ~doc:continue_doc)
 
 let provider_term =
   Arg.(
@@ -1654,7 +1662,6 @@ let print_command_help command =
   let synopsis =
     match command with
     | "do" -> "agentctl do [OPTIONS] [PROMPT...]"
-    | "continue" -> "agentctl continue [OPTIONS] [PROMPT...]"
     | "shell" -> "agentctl shell [OPTIONS]"
     | "status" | "stop" | "kill" ->
         Printf.sprintf "agentctl %s [OPTIONS] [DIR]" command
@@ -1674,6 +1681,7 @@ let print_command_help command =
       ("in-process", "--in-process", in_process_doc);
       ("no-sandbox", "--no-sandbox", no_sandbox_doc);
       ("no-compact", "--no-compact", no_compact_doc);
+      ("continue", "-c, --continue", continue_doc);
       ("provider", "-p, --provider=NAME", provider_doc);
       ("model", "-m, --model=ID", model_doc);
       ("effort", "-e, --effort=LEVEL", effort_doc);
@@ -1723,7 +1731,6 @@ let run (opts : opts) =
         | Ok () -> (
             match subcommand with
             | "do" -> do_main opts rest
-            | "continue" -> do_main { opts with resume = true } rest
             | "shell" when rest = [] -> shell_main opts
             | "shell" ->
                 prerr_endline "agentctl: shell takes no arguments";
@@ -1783,8 +1790,8 @@ let reexec_under_rlwrap () =
         let argv = Array.of_list ((rlwrap :: history) @ (self :: extra)) in
         (try Unix.execve rlwrap argv env with Unix.Unix_error _ -> ())
 
-let make_opts json verbose new_daemon in_process no_sandbox no_compact provider model effort
-    prompt_args =
+let make_opts json verbose new_daemon in_process no_sandbox no_compact continue_session provider
+    model effort prompt_args =
   {
     json;
     verbose;
@@ -1792,7 +1799,7 @@ let make_opts json verbose new_daemon in_process no_sandbox no_compact provider 
     in_process;
     no_sandbox;
     no_compact;
-    resume = false;
+    continue_session;
     provider;
     model;
     effort;
@@ -1801,11 +1808,11 @@ let make_opts json verbose new_daemon in_process no_sandbox no_compact provider 
 
 let prompt_args_term =
   let doc =
-    "A subcommand (do, continue, shell, list, status, queue, providers, models, stop, kill, \
-     or version; 'repl' is an alias for 'shell') followed by its \
-     arguments. 'do' and 'continue' take the prompt text as their arguments (or on standard \
-     input); with no subcommand, agentctl shows the manual. Use 'agentctl --help' for the \
-     manual and 'agentctl SUBCOMMAND --help' for a subcommand's short help."
+    "A subcommand (do, shell, list, status, queue, providers, models, stop, kill, or version; \
+     'repl' is an alias for 'shell') followed by its arguments. 'do' takes the prompt text as \
+     its arguments (or on standard input); with no subcommand, agentctl shows the manual. Use \
+     'agentctl --help' for the manual and 'agentctl SUBCOMMAND --help' for a subcommand's \
+     short help."
   in
   Arg.(value & pos_all string [] & info [] ~docv:"COMMAND" ~doc)
 
@@ -1817,8 +1824,9 @@ let cmd =
         [
           `S Manpage.s_description;
           `P
-            "Runs prompts (one-shot with 'do', continuing the newest session with 'continue', \
-             and interactively with 'shell') and administers the closest agentd daemon. \
+            "Runs prompts (one-shot with 'do', continuing the directory's newest session with \
+             '--continue', and interactively with 'shell') and administers the closest agentd \
+             daemon. \
              'agentctl list' and 'agentctl status [DIR]' inspect daemons, and \
              'agentctl queue [DIR]' lists a directory's runs so a waiting one can be \
              deleted with 'agentctl queue delete ID'. \
@@ -1831,8 +1839,8 @@ let cmd =
   let opts_term =
     Term.(
       const make_opts $ json_term $ verbose_term $ new_term $ in_process_term
-      $ no_sandbox_term $ no_compact_term $ provider_term $ model_term $ effort_term
-      $ prompt_args_term)
+      $ no_sandbox_term $ no_compact_term $ continue_term $ provider_term $ model_term
+      $ effort_term $ prompt_args_term)
   in
   let protect f = try f () with Sys_error message when message = "Broken pipe" -> 0 in
   let term = Term.(const (fun opts -> protect (fun () -> run opts)) $ opts_term) in

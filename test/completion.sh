@@ -43,6 +43,7 @@ check()
 }
 
 check --new _agentctl_completion agentctl do --n
+check --continue _agentctl_completion agentctl do --c
 check --provider _agentd_daemon_completion agentd --p
 check mock _agentd_daemon_completion agentd --provider m
 check --effort=medium _agentd_daemon_completion agentd --effort=m

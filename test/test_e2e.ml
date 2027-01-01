@@ -48,8 +48,9 @@ let agentd_do ?stdin_path ?closed_stdout t args extra =
 let agentd_shell ?stdin_path ?closed_stdout t args extra =
   agentctl ?stdin_path ?closed_stdout t ("shell" :: args) extra
 
+(* Run 'agentctl do --continue', continuing the directory's newest session. *)
 let agent_continue ?stdin_path ?closed_stdout t args extra =
-  agentctl ?stdin_path ?closed_stdout t ("continue" :: args) extra
+  agentctl ?stdin_path ?closed_stdout t ("do" :: "--continue" :: args) extra
 
 let stop_daemons t =
   ignore (agentctl t [ "stop"; t.proj ] []);
@@ -117,11 +118,11 @@ let test_e2e_model_alias () =
       check (option string) "explicit selection wins" (Some "other")
         (run [ "--model"; "other"; "override" ]);
       let resumed =
-        run_proc ~prog:do_link ~args:[ "continue"; "--json"; "resume" ] ~env:(env_of t [])
-          ~cwd:t.proj ()
+        run_proc ~prog:do_link ~args:[ "do"; "--continue"; "--json"; "resume" ]
+          ~env:(env_of t []) ~cwd:t.proj ()
       in
-      check int "continue exits successfully" 0 (exit_code resumed);
-      check (option string) "continue keeps the session model" (Some "other")
+      check int "--continue exits successfully" 0 (exit_code resumed);
+      check (option string) "--continue keeps the session model" (Some "other")
         (Jsonu.get_string "model" (List.hd (json_lines resumed.stdout))))
 
 let test_e2e_oneshot () =
@@ -1071,7 +1072,7 @@ let test_e2e_resume () =
       let records = json_lines first.stdout in
       let result_record = List.find (fun j -> Jsonu.get_string "type" j = Some "result") records in
       let sid = Option.get (Jsonu.get_string "session_id" result_record) in
-      (* 'agentctl continue' continues the directory's session without naming it. *)
+      (* 'agentctl do --continue' continues the directory's session without naming it. *)
       let second = agent_continue t [ "--provider"; "mock"; "--json"; "two" ] [] in
       check int "second exit 0" 0 (exit_code second);
       let second_records = json_lines second.stdout in
@@ -1089,16 +1090,16 @@ let test_e2e_resume () =
       check int "--resume is rejected" 2 (exit_code rejected);
       let rejected_short = agentd_do t [ "--provider"; "mock"; "-r"; sid; "three" ] [] in
       check int "-r is rejected" 2 (exit_code rejected_short);
-      (* 'agentctl continue' continues the directory's newest session with a prompt. *)
+      (* 'agentctl do --continue' continues the directory's newest session with a prompt. *)
       let continued = agent_continue t [ "--provider"; "mock"; "--json"; "three" ] [] in
-      check int "continue exit 0" 0 (exit_code continued);
+      check int "--continue exit 0" 0 (exit_code continued);
       let continued_session =
         List.find_opt (fun j -> Jsonu.get_string "type" j = Some "session")
           (json_lines continued.stdout)
       in
-      check (option string) "continue keeps the session" (Some sid)
+      check (option string) "--continue keeps the session" (Some sid)
         (Option.bind continued_session (fun j -> Jsonu.get_string "id" j));
-      check bool "continue sends the prompt" true
+      check bool "--continue sends the prompt" true
         (List.exists
            (fun j ->
              Jsonu.get_string "kind" j = Some "user" && Jsonu.get_string "text" j = Some "three")
@@ -2135,6 +2136,10 @@ let test_e2e_actionable_errors () =
       check bool "the missing prompt names a way forward" true
         (contains_substring ~sub:"no prompt provided" no_prompt.stderr
         && contains_substring ~sub:"agentctl shell" no_prompt.stderr);
+      let no_session = agentd_do t [ "--provider"; "mock"; "--continue"; "hi" ] [] in
+      check int "--continue without a session exits 1" 1 (exit_code no_session);
+      check bool "the missing session is named" true
+        (contains_substring ~sub:"no session to continue" no_session.stderr);
       let no_provider = agentd_do t [ "hi" ] [] in
       check int "a missing provider exits 1" 1 (exit_code no_provider);
       check bool "the missing provider names the variables" true
@@ -2183,11 +2188,11 @@ let test_e2e_max_turns () =
       check bool "the tool call ran before the stop" true
         (List.exists (fun j -> Jsonu.get_string "kind" j = Some "tool_result") records))
 
-(* agentctl continue resumes the newest session with its recorded selection. *)
+(* agentctl do --continue resumes the newest session with its recorded selection. *)
 let test_e2e_continue () =
   with_integration
-    ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\ntext continued answer\nend-turn\n" "continue"
-    (fun t ->
+    ~script_text:"text first answer\nend-turn\ntext continued answer\nend-turn\ntext continued answer\nend-turn\n"
+    "do-continue" (fun t ->
       let first = agentd_do t [ "--provider"; "mock"; "-m"; "fast-model"; "--json"; "hi" ] [] in
       check int "first run exit 0" 0 (exit_code first);
       let first_session =
@@ -2197,11 +2202,11 @@ let test_e2e_continue () =
         (Jsonu.get_string "model" first_session);
       let session_id = Option.get (Jsonu.get_string "id" first_session) in
       let second = agent_continue t [ "--json"; "again" ] [] in
-      check int "continue exit 0" 0 (exit_code second);
+      check int "--continue exit 0" 0 (exit_code second);
       let second_session =
         List.find (fun j -> Jsonu.get_string "type" j = Some "session") (json_lines second.stdout)
       in
-      check (option string) "continue uses the same session" (Some session_id)
+      check (option string) "--continue uses the same session" (Some session_id)
         (Jsonu.get_string "id" second_session);
       check (option string) "the resumed selection is kept" (Some "fast-model")
         (Jsonu.get_string "model" second_session);
@@ -2215,7 +2220,7 @@ let test_e2e_continue () =
       let empty_input = Filename.concat t.root "empty-input" in
       write_file empty_input "";
       let continued = agent_continue ~stdin_path:empty_input t [ "--json" ] [] in
-      check int "promptless continue exit 0" 0 (exit_code continued);
+      check int "promptless --continue exit 0" 0 (exit_code continued);
       let continued_records = json_lines continued.stdout in
       let continued_session =
         List.find_opt (fun j -> Jsonu.get_string "type" j = Some "session") continued_records
@@ -2334,7 +2339,7 @@ let test_e2e_in_process_shell_pid () =
       check string "the daemon exits with the shell" "" listed.stdout)
 
 (* 'agentctl shell' continues the directory's newest session: the conversation of an earlier
-   run, or of an earlier shell, carries over without 'agentctl continue'. *)
+   run, or of an earlier shell, carries over without 'agentctl do --continue'. *)
 let test_e2e_shell_resumes () =
   let script =
     "text first answer\nend-turn\ntext second answer\nend-turn\ntext third answer\nend-turn\n"
@@ -2895,6 +2900,8 @@ let test_e2e_cli_usage () =
         (contains_substring ~sub:"agentctl do - " do_help.stdout);
       check bool "agentctl do help lists its options" true
         (contains_substring ~sub:"--json" do_help.stdout);
+      check bool "agentctl do help lists --continue" true
+        (contains_substring ~sub:"--continue" do_help.stdout);
       let list_help = agentctl t [ "list"; "--help" ] [] in
       check int "list --help exits 0" 0 (exit_code list_help);
       check bool "list --help names the subcommand" true
@@ -2912,6 +2919,10 @@ let test_e2e_cli_usage () =
       check int "the removed sessions command exits 2" 2 (exit_code removed_sessions);
       check bool "the removed sessions command is unknown" true
         (contains_substring ~sub:"unknown command: sessions" removed_sessions.stderr);
+      let removed_continue = agentctl t [ "continue" ] [] in
+      check int "the removed continue command exits 2" 2 (exit_code removed_continue);
+      check bool "the removed continue command is unknown" true
+        (contains_substring ~sub:"unknown command: continue" removed_continue.stderr);
       (* Options that do not apply to a subcommand are rejected instead of ignored. *)
       let rejected = agentctl t [ "list"; "--verbose" ] [] in
       check int "unsupported option exits 2" 2 (exit_code rejected);
@@ -2927,6 +2938,11 @@ let test_e2e_cli_usage () =
       check int "--json is rejected for shell" 2 (exit_code shell_json);
       check bool "the rejected option is named" true
         (contains_substring ~sub:"--json is not valid with 'agentctl shell'" shell_json.stderr);
+      let shell_continue = agentctl t [ "shell"; "--continue" ] [] in
+      check int "--continue is rejected for shell" 2 (exit_code shell_continue);
+      check bool "the rejected --continue is named" true
+        (contains_substring ~sub:"--continue is not valid with 'agentctl shell'"
+           shell_continue.stderr);
       let list_no_sandbox = agentctl t [ "list"; "--no-sandbox" ] [] in
       check int "--no-sandbox is rejected for list" 2 (exit_code list_no_sandbox);
       check bool "the rejected --no-sandbox is named" true
@@ -3083,7 +3099,7 @@ let tests =
     test_case "actionable errors" `Quick test_e2e_actionable_errors;
     test_case "error outcome" `Quick test_e2e_error_outcome;
     test_case "max_turns" `Quick test_e2e_max_turns;
-    test_case "continue" `Quick test_e2e_continue;
+    test_case "do continue" `Quick test_e2e_continue;
     test_case "repl shell escapes" `Quick test_e2e_repl_shell_escapes;
     test_case "repl rlwrap" `Quick test_e2e_repl_rlwrap;
     test_case "repl piped input" `Quick test_e2e_repl_piped_input;
