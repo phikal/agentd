@@ -11,14 +11,14 @@ the first message starts a session and every later message continues it. A dry r
 flowchart LR
   client["mail client"] -->|SMTP| mailbox
   mailbox -->|IMAP| mail["agentd-mail"]
-  mail -->|"agentctl do/continue --json"| agentd
+  mail -->|"agentctl do [--continue] --json"| agentd
   agentd --> provider
   mail -->|SMTP| reply["threaded reply<br>Re: subject, In-Reply-To, References"]
 ```
 
 The script is Python 3 with the standard library only (`imaplib`, `smtplib`, `email`); agentd
 itself and its dependencies are unchanged. Nothing in the core is email-aware: this is the
-`agentctl do --json` and `agentctl continue --json` extension point described in
+`agentctl do --json` extension point (with `--continue` for follow-up messages) described in
 [docs/philosophy.md](https://github.com/phikal/agentd/blob/master/docs/philosophy.md) and
 documented in
 [docs/man/agentctl.1](https://github.com/phikal/agentd/blob/master/docs/man/agentctl.1).
@@ -103,7 +103,7 @@ All settings are environment variables with the `AGENTD_MAIL_` prefix; see
 | `AGENTD_MAIL_ALLOW` | `*` | Comma-separated sender patterns (`bob@example.com`, `*@example.com`). |
 | `AGENTD_MAIL_POLL_SECONDS` | `30` | Delay between polls. |
 | `AGENTD_MAIL_MAX_ATTEMPTS` | `3` | Tries per message before giving up. |
-| `AGENTD_MAIL_AGENTCTL` | `agentctl` | Client binary to run (`agentctl do` or `continue`). |
+| `AGENTD_MAIL_AGENTCTL` | `agentctl` | Client binary to run (`agentctl do`, with `--continue` for later messages). |
 | `AGENTD_MAIL_PROVIDER`, `AGENTD_MAIL_MODEL`, `AGENTD_MAIL_PRESET` | - | Passed to `agentctl do` for every run. |
 | `AGENTD_MAIL_STATE_FILE` | `$XDG_STATE_HOME/agentd/mail/threads.json` | Answered message ids and retry state. |
 
@@ -122,8 +122,8 @@ prints replies instead of sending them, and `--verbose` logs each step to stderr
 3. The prompt is the incoming `From`, `Subject`, and `Date` headers plus the decoded text body
    (the first `text/plain` part, or `text/html` with tags stripped), followed by one line saying
    the final answer is mailed back verbatim.
-4. `agentctl do --json` runs in `AGENTD_MAIL_DIR` for the first message, and `agentctl continue
-   --json` runs there for every later message, with the prompt on stdin. The poller reads the
+4. `agentctl do --json` runs in `AGENTD_MAIL_DIR` for the first message, and `agentctl do
+   --continue --json` runs there for every later message, with the prompt on stdin. The poller reads the
    JSONL stream and takes `result.text` as the answer. Provider errors or a nonzero exit leave
    the message unseen for another attempt, up to `AGENTD_MAIL_MAX_ATTEMPTS`.
 5. A thread is identified by the first id in `References`, else `In-Reply-To`, else the message's
@@ -159,7 +159,7 @@ Treat the mailbox as a remote control for the directory in `AGENTD_MAIL_DIR`:
 - Deliveries are at-least-once: if the process dies after the agent answered but before the
   reply was sent, the message is retried and the thread advances one more turn.
 - Compaction, sessions, and background tasks work as usual through `agentctl`; the poller's
-  session is the directory's session in `AGENTD_MAIL_DIR`, so `agentctl continue` or
+  session is the directory's session in `AGENTD_MAIL_DIR`, so `agentctl do --continue` or
   `agentctl shell` there picks up the mailbox conversation.
 - Polling (`AGENTD_MAIL_POLL_SECONDS`) is used instead of IMAP IDLE so the script stays small
   and works with every server.

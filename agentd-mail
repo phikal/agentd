@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Answer email with an agentd agent.
 
-Polls an IMAP mailbox, hands each new message to `agentctl do --json` or
-`agentctl continue --json` in AGENTD_MAIL_DIR, and mails the agent's final
-answer back over SMTP. Replies carry In-Reply-To and References headers built
+Polls an IMAP mailbox, hands each new message to `agentctl do --json`
+(with `--continue` for later messages) in AGENTD_MAIL_DIR, and mails the
+agent's final answer back over SMTP. Replies carry In-Reply-To and References headers built
 from the incoming message, so an ordinary mail client threads them. The
 mailbox directory is one agentd conversation: the first message starts a
 session and every later message continues it.
@@ -329,8 +329,10 @@ def run_prompt(cfg, cmd, prompt, verbose):
     return ok, result.get("text") or "", error
 
 
-def agent_command(cfg, subcommand):
-    cmd = [cfg.agentctl, subcommand, "--json"]
+def agent_command(cfg, resume):
+    cmd = [cfg.agentctl, "do", "--json"]
+    if resume:
+        cmd.append("--continue")
     if cfg.provider:
         cmd += ["--provider", cfg.provider]
     if cfg.model:
@@ -339,11 +341,10 @@ def agent_command(cfg, subcommand):
 
 
 def run_agent(cfg, prompt, state, verbose):
-    subcommand = "continue" if state.started else "do"
-    ok, text, error = run_prompt(cfg, agent_command(cfg, subcommand), prompt, verbose)
+    ok, text, error = run_prompt(cfg, agent_command(cfg, state.started), prompt, verbose)
     if not ok and state.started and "no session to continue" in (error or ""):
         log(f"no session to continue in {cfg.directory}; starting a new one")
-        ok, text, error = run_prompt(cfg, agent_command(cfg, "do"), prompt, verbose)
+        ok, text, error = run_prompt(cfg, agent_command(cfg, False), prompt, verbose)
     return ok, text, error
 
 
