@@ -338,7 +338,9 @@ BODY can refer to `root' and `process'."
                   (agentd--record process '((type . "queued") (ahead . 1)))))
               (should (equal " agentd:queued" (agentd--lighter)))
               (setq agentd--locked t)
-              (should (equal " agentd:queued:locked" (agentd--lighter))))
+              (should (equal " agentd:queued:locked" (agentd--lighter)))
+              (should (eq 'warning
+                          (get-text-property 0 'face (agentd--lighter)))))
             (with-temp-buffer
               (setq default-directory "/agentd-test-elsewhere/")
               (should (null (agentd--lighter)))))
@@ -349,6 +351,33 @@ BODY can refer to `root' and `process'."
           (with-current-buffer buffer
             (setq default-directory root)
             (should (null (agentd--lighter))))
+        (kill-buffer buffer)))))
+
+(ert-deftest agentd-lighter-returns-the-stored-string ()
+  (agentd-test--with-process
+    (let ((agentd-mode t)
+          (buffer (generate-new-buffer " *agentd-test-buffer*")))
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq default-directory root)
+            ;; The lighter is built when the status changes, so drawing it
+            ;; returns that very string and never rebuilds it.
+            (let ((lighter (agentd--lighter)))
+              (should (eq lighter (agentd--root-state-lighter
+                                   (agentd--state root))))
+              (should (string-match-p
+                       (regexp-quote (format "agentd: running in %s" root))
+                       (get-text-property 0 'help-echo lighter))))
+            ;; Marking the process queued without refreshing the state leaves
+            ;; the stored strings alone; the lighter only looks them up.
+            (process-put process 'agentd-queued t)
+            (should (equal " agentd:running" (agentd--lighter)))
+            (agentd--refresh-root (agentd--state root))
+            (should (equal " agentd:queued" (agentd--lighter)))
+            (setq agentd--locked t)
+            (should (eq (agentd--lighter)
+                        (agentd--root-state-locked-lighter
+                         (agentd--state root)))))
         (kill-buffer buffer)))))
 
 (ert-deftest agentd-lighter-matches-project-subdirectories ()

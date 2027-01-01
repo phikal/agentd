@@ -81,14 +81,21 @@ Otherwise prefer the current project's root, then DIRECTORY itself."
 
 (cl-defstruct (agentd--root-state (:constructor agentd--make-root-state))
   "What this client remembers about one canonical root.
-SESSION is non-nil once a session is known to exist for the root, so a
-later prompt continues it with `--continue'.  PROCESSES are the live
-prompt processes rooted there and STATUS is the mode-line status derived
-from them: `running' while one of them runs, `queued' while all of them
-wait in the daemon's queue, or nil while none is live."
+ROOT is the canonical directory name the state belongs to.  SESSION is
+non-nil once a session is known to exist for the root, so a later prompt
+continues it with `--continue'.  PROCESSES are the live prompt processes
+rooted there and STATUS the mode-line status derived from them:
+`running' while one of them runs, `queued' while all of them wait in the
+daemon's queue, or nil while none is live.  LIGHTER and LOCKED-LIGHTER
+are the ready-made mode-line strings for STATUS, for an unlocked and for
+a read-only locked buffer; they are built whenever the status changes so
+that drawing the mode line only has to pick one out of this struct."
+  root
   (session nil)
   (processes nil)
-  (status nil))
+  (status nil)
+  lighter
+  locked-lighter)
 
 (defvar agentd--states (make-hash-table :test #'equal)
   "Map canonical roots to their `agentd--root-state'.")
@@ -108,18 +115,35 @@ invalidate the buffers' cached root keys."
       (and create
            (progn
              (setq agentd--roots-version (1+ agentd--roots-version))
-             (puthash root (agentd--make-root-state) agentd--states)))))
+             (puthash root (agentd--make-root-state :root root)
+                      agentd--states)))))
 
 (defun agentd--refresh-root (state)
-  "Recompute the mode-line STATUS of STATE from its live processes."
-  (let ((processes (agentd--root-state-processes state)))
+  "Recompute STATE's status and mode-line strings from its live processes."
+  (let* ((root (agentd--root-state-root state))
+         (status (let ((processes (agentd--root-state-processes state)))
+                   (cond
+                    ((null processes) nil)
+                    ((cl-some (lambda (process)
+                                (not (process-get process 'agentd-queued)))
+                              processes)
+                     "running")
+                    (t "queued")))))
     (setf (agentd--root-state-status state)
-          (cond
-           ((null processes) nil)
-           ((cl-some (lambda (process) (not (process-get process 'agentd-queued)))
-                     processes)
-            "running")
-           (t "queued"))))
+          status
+          (agentd--root-state-lighter state)
+          (and status
+               (propertize (concat " agentd:" status)
+                           'help-echo
+                           (format "agentd: %s in %s" status root)))
+          (agentd--root-state-locked-lighter state)
+          (and status
+               (propertize
+                (concat " agentd:" status ":locked")
+                'face 'warning
+                'help-echo
+                (format "agentd: %s in %s; this buffer is read-only while the agent edits it"
+                        status root)))))
   (force-mode-line-update t))
 
 (defun agentd--track-process (process)
@@ -396,20 +420,11 @@ was added."
   "Return the mode-line lighter for `agentd-mode'."
   (when (bound-and-true-p agentd-mode)
     (let* ((root (agentd--buffer-root))
-           (state (and root (agentd--state root)))
-           (status (and state (agentd--root-state-status state)))
-           (locked agentd--locked))
-      (when (or status locked)
-        (propertize
-         (concat " agentd:"
-                 (string-join (delq nil (list status (and locked "locked")))
-                              ":"))
-         'face (and locked 'warning)
-         'help-echo
-         (concat (if status (format "agentd: %s in %s" status root) "agentd")
-                 (if locked
-                     "; this buffer is read-only while the agent edits it"
-                   "")))))))
+           (state (and root (agentd--state root))))
+      (and state
+           (if agentd--locked
+               (agentd--root-state-locked-lighter state)
+             (agentd--root-state-lighter state))))))
 
 ;;;###autoload
 (define-minor-mode agentd-mode
