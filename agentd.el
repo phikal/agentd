@@ -149,7 +149,7 @@ changed."
 ;;;; File locking
 
 (defface agentd-locked
-  '((t :inherit highlight))
+  '((t :inherit shadow))
   "Face used over the whole of a buffer locked read-only by agentd.")
 
 (defvar-local agentd--lock-overlay nil
