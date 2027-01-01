@@ -83,15 +83,10 @@ Otherwise prefer the current project's root, then DIRECTORY itself."
 
 ;;;; Root states
 
-(cl-defstruct (agentd--state (:constructor agentd--make-state) (:copier nil))
-  "What this client knows about one agentd root."
-  processes lighter)
-
 (defvar agentd--states (make-hash-table :test #'equal)
-  "Map canonical roots to their `agentd--state'.
-The mode-line lighter of a root is cached there together with the
-prompts, so drawing the mode line only looks up a buffer's root and
-returns the stored string.")
+  "Map canonical roots to their live processes and mode-line lighter.
+Each value is a cons cell whose car is the list of live prompt
+processes rooted there and whose cdr is the lighter cached for them.")
 
 (defvar agentd--roots-version 0
   "Incremented whenever a root is added to `agentd--states'.
@@ -102,13 +97,14 @@ Buffers use it to notice that their cached lookup key is stale.")
 
 (defun agentd--state (root &optional create)
   "Return the state of ROOT, or nil.
-With CREATE non-nil, add ROOT when it is missing and invalidate the
-buffers' cached root keys."
+The state is a cons of ROOT's live prompt processes and its mode-line
+lighter.  With CREATE non-nil, add ROOT when it is missing and
+invalidate the buffers' cached root keys."
   (or (gethash root agentd--states)
       (and create
            (progn
              (incf agentd--roots-version)
-             (puthash root (agentd--make-state) agentd--states)))))
+             (puthash root (cons nil nil) agentd--states)))))
 
 (defun agentd--make-lighter (status root)
   "Return the mode-line lighter for STATUS in ROOT."
@@ -123,15 +119,15 @@ while the daemon is idle.  Redraw the mode lines when the lighter
 changed."
   (let* ((state (agentd--state root t))
          (lighter (agentd--make-lighter activity root)))
-    (unless (equal lighter (agentd--state-lighter state))
-      (setf (agentd--state-lighter state) lighter)
+    (unless (equal lighter (cdr state))
+      (setcdr state lighter)
       (force-mode-line-update t))))
 
 (defun agentd--track (process)
   "Record PROCESS as a live prompt process of its root."
   (let* ((root (process-get process 'agentd-root))
          (state (agentd--state root t)))
-    (push process (agentd--state-processes state))
+    (push process (car state))
     ;; The daemon has not reported the run yet, so show it optimistically
     ;; until its queued or session record arrives.
     (agentd--set-activity root "running")))
@@ -141,9 +137,8 @@ changed."
   (let* ((root (process-get process 'agentd-root))
          (state (agentd--state root)))
     (when state
-      (setf (agentd--state-processes state)
-            (remq process (agentd--state-processes state)))
-      (unless (agentd--state-processes state)
+      (setcar state (remq process (car state)))
+      (unless (car state)
         (agentd--set-activity root nil)))))
 
 ;;;; File locking
@@ -205,7 +200,7 @@ is locked while the mode is off."
 The buffers stay on their prompts' lock lists, so their external changes
 are still loaded when the prompts finish."
   (maphash (lambda (_root state)
-             (dolist (process (agentd--state-processes state))
+             (dolist (process (car state))
                (dolist (lock (process-get process 'agentd-locks))
                  (agentd--unlock-buffer (car lock) (cdr lock)))))
            agentd--states))
@@ -440,7 +435,7 @@ Return nil when no daemon answers; nothing is recorded then."
   (when (bound-and-true-p agentd-mode)
     (when-let* ((root (agentd--buffer-root))
                 (state (agentd--state root)))
-      (agentd--state-lighter state))))
+      (cdr state))))
 
 ;;;###autoload
 (define-minor-mode agentd-mode

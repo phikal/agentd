@@ -131,10 +131,10 @@ BODY can refer to `root' and `process'."
                  (push (apply #'format format args) messages))))
       (let ((started (agentd--start-run root "prompt")))
         (should (process-live-p started))
-        (should (memq started (agentd--state-processes (agentd--state root))))
+        (should (memq started (car (agentd--state root))))
         (agentd-test--wait started)
         (should (not (process-live-p started)))
-        (should (null (agentd--state-processes (agentd--state root))))
+        (should (null (car (agentd--state root))))
         (should (member "agentd: diag" messages))))))
 
 (ert-deftest agentd-lock-file-makes-buffer-read-only-and-restores-it ()
@@ -409,7 +409,7 @@ BODY can refer to `root' and `process'."
                 ;; The lighter is the string stored for the root: drawing it
                 ;; again neither asks the daemon nor builds it anew.
                 (let ((lighter (agentd--lighter)))
-                  (should (eq lighter (agentd--state-lighter (agentd--state root))))
+                  (should (eq lighter (cdr (agentd--state root))))
                   (should (string-match-p
                            (regexp-quote (format "agentd: running in %s" root))
                            (get-text-property 0 'help-echo lighter))))
