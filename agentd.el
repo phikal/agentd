@@ -120,9 +120,9 @@ while the agent edits them."
 (defvar agentd--history nil
   "Prompt history for `agentctl do', newest first.")
 
-(defun agentd--buffer-name (root suffix)
-  "Return the buffer name for ROOT with SUFFIX."
-  (format "*agentd%s: %s*" suffix (abbreviate-file-name root)))
+(defun agentd--buffer-name (root)
+  "Return the shell buffer name for ROOT."
+  (format "*agentd shell: %s*" (abbreviate-file-name root)))
 
 (defun agentd--conversation (&optional root create)
   "Return the conversation for ROOT, or for `default-directory'.
@@ -135,34 +135,17 @@ With CREATE non-nil, create the conversation when it does not exist yet."
 
 (defun agentd--conversation-status (conversation)
   "Return the status string for CONVERSATION."
-  (when conversation
-    (cond
-     ((agentd--conversation-queued conversation) "queued")
-     ((process-live-p (agentd--conversation-process conversation)) "running")
-     ((agentd--conversation-pending conversation) "queued")
-     (t "idle"))))
-
-(defun agentd--directory-root (directory)
-  "Return the root of the agentd conversation containing DIRECTORY, or nil."
-  (let ((directory (agentd--canonical directory))
-        best best-length)
-    (maphash (lambda (root _conversation)
-               (when (and (string-prefix-p root directory)
-                          (or (null best) (> (length root) best-length)))
-                 (setq best root
-                       best-length (length root))))
-             agentd--conversations)
-    best))
+  (cond
+   ((agentd--conversation-queued conversation) "queued")
+   ((process-live-p (agentd--conversation-process conversation)) "running")
+   ((agentd--conversation-pending conversation) "queued")
+   (t "idle")))
 
 
 ;;;; File locking
 
 (defvar-local agentd--locked nil
   "Non-nil while this buffer is temporarily locked read-only by agentd.")
-
-(defun agentd--find-lock (conversation buffer)
-  "Return CONVERSATION's lock record for BUFFER, or nil."
-  (assoc buffer (agentd--conversation-locks conversation)))
 
 (defun agentd--lock-file (conversation path)
   "Temporarily lock the buffer visiting PATH for CONVERSATION.
@@ -172,7 +155,7 @@ user edits is left unlocked so the user can keep editing it."
   (let* ((file (expand-file-name path (agentd--conversation-root conversation)))
          (buffer (find-buffer-visiting file)))
     (when (and agentd-lock-file-buffers buffer
-               (not (agentd--find-lock conversation buffer))
+               (not (assoc buffer (agentd--conversation-locks conversation)))
                (not (buffer-local-value 'agentd--locked buffer)))
       (if (buffer-modified-p buffer)
           (message "agentd: %s has unsaved changes; leaving it unlocked"
@@ -206,25 +189,6 @@ user edits is left unlocked so the user can keep editing it."
 
 ;;;; Processes and records
 
-(defun agentd--read-json (line)
-  "Parse JSONL LINE as an alist."
-  (json-parse-string line
-                     :object-type 'alist
-                     :array-type 'list
-                     :null-object nil
-                     :false-object nil))
-
-(defun agentd--tool-arguments (json)
-  "Parse tool call arguments JSON into a hash table, or nil if it is not an object."
-  (condition-case nil
-      (let ((arguments (json-parse-string json
-                                          :object-type 'hash-table
-                                          :array-type 'list
-                                          :null-object nil
-                                          :false-object nil)))
-        (and (hash-table-p arguments) arguments))
-    (json-parse-error nil)))
-
 (defun agentd--record (conversation record)
   "Process one agentd JSON RECORD for CONVERSATION.
 Track the session and the result for the mode line, note when the daemon
@@ -238,13 +202,13 @@ them."
        (setf (agentd--conversation-queued conversation) nil)
        (force-mode-line-update t)))
     ("result"
-     (let ((outcome (or (alist-get 'outcome record) "error"))
-           (error-text (alist-get 'error record))
-           (session-id (alist-get 'session_id record)))
+     (let ((session-id (alist-get 'session_id record)))
        (when (and session-id (not (string-empty-p session-id)))
          (setf (agentd--conversation-session conversation) session-id))
-       (setf (agentd--conversation-outcome conversation) outcome
-             (agentd--conversation-error conversation) error-text
+       (setf (agentd--conversation-outcome conversation)
+             (or (alist-get 'outcome record) "error")
+             (agentd--conversation-error conversation)
+             (alist-get 'error record)
              (agentd--conversation-queued conversation) nil)
        (force-mode-line-update t)))
     ("queued"
@@ -256,24 +220,20 @@ them."
     (_
      (pcase (alist-get 'kind record)
        ("tool_call"
-        (let* ((name (or (alist-get 'tool_name record) "tool"))
-               (arguments-json (or (alist-get 'arguments record) ""))
-               (arguments (agentd--tool-arguments arguments-json)))
-          (when (and agentd-lock-file-buffers
-                     (member name '("write" "edit"))
-                     arguments)
-            (let ((path (gethash "path" arguments)))
-              (when (and (stringp path) (not (string-empty-p path)))
-                (agentd--lock-file conversation path))))))
+        (when (member (alist-get 'tool_name record) '("write" "edit"))
+          (let* ((arguments
+                  (condition-case nil
+                      (json-parse-string (or (alist-get 'arguments record) "")
+                                         :object-type 'hash-table
+                                         :array-type 'list
+                                         :null-object nil
+                                         :false-object nil)
+                    (json-parse-error nil)))
+                 (path (and (hash-table-p arguments)
+                            (gethash "path" arguments))))
+            (when (and (stringp path) (not (string-empty-p path)))
+              (agentd--lock-file conversation path)))))
        (_ nil)))))
-
-(defun agentd--record-line (conversation line)
-  "Process the JSONL LINE for CONVERSATION."
-  (unless (string-empty-p (string-trim line))
-    (condition-case err
-        (agentd--record conversation (agentd--read-json line))
-      (error
-       (message "agentd: protocol error: %s" (error-message-string err))))))
 
 (defun agentd--process-filter (process text)
   "Consume JSONL TEXT from PROCESS and process its records.
@@ -285,18 +245,22 @@ An incomplete final line stays in PROCESS until more output arrives."
          (partial (car (last lines))))
     (process-put process 'agentd-partial partial)
     (dolist (line (butlast lines))
-      (agentd--record-line conversation line))))
-
-(defun agentd--stderr-filter (process text)
-  "Accumulate TEXT from PROCESS's standard error on its conversation."
-  (let ((conversation (process-get process 'agentd-conversation)))
-    (setf (agentd--conversation-stderr conversation)
-          (concat (agentd--conversation-stderr conversation) text))))
+      (unless (string-empty-p (string-trim line))
+        (condition-case err
+            (agentd--record
+             conversation
+             (json-parse-string line
+                                :object-type 'alist
+                                :array-type 'list
+                                :null-object nil
+                                :false-object nil))
+          (error
+           (message "agentd: protocol error: %s"
+                    (error-message-string err))))))))
 
 (defun agentd--process-sentinel (process _event)
   "Finish PROCESS and update its conversation."
-  (let ((conversation (process-get process 'agentd-conversation))
-        (stderr-buffer (process-get process 'agentd-stderr-buffer)))
+  (let ((conversation (process-get process 'agentd-conversation)))
     (when (and conversation
                (eq process (agentd--conversation-process conversation))
                (memq (process-status process) '(exit signal failed closed)))
@@ -308,8 +272,6 @@ An incomplete final line stays in PROCESS until more output arrives."
               (agentd--conversation-queued conversation) nil
               (agentd--conversation-outcome conversation) nil
               (agentd--conversation-error conversation) nil)
-        (when (buffer-live-p stderr-buffer)
-          (kill-buffer stderr-buffer))
         (agentd--release-file-locks conversation)
         (force-mode-line-update t)
         (message "agentd: %s"
@@ -328,7 +290,16 @@ When CONTEXT is non-nil, write it to standard input as prompt context
 before closing the input."
   (let* ((root (agentd--conversation-root conversation))
          (default-directory root)
-         (stderr-buffer (generate-new-buffer " *agentd-stderr*"))
+         ;; Diagnostics go to their own pipe process so they stay out of the
+         ;; JSONL stream and accumulate on the conversation.
+         (stderr (make-pipe-process
+                  :name (format "agentd-stderr:%s" root)
+                  :coding 'utf-8
+                  :noquery t
+                  :filter (lambda (_process text)
+                            (setf (agentd--conversation-stderr conversation)
+                                  (concat (agentd--conversation-stderr conversation)
+                                          text)))))
          process)
     (condition-case err
         (progn
@@ -341,12 +312,11 @@ before closing the input."
                  :connection-type 'pipe
                  :coding 'utf-8
                  :noquery t
-                 :stderr stderr-buffer
+                 :stderr stderr
                  :filter #'agentd--process-filter
                  :sentinel #'agentd--process-sentinel))
           (process-put process 'agentd-conversation conversation)
           (process-put process 'agentd-partial "")
-          (process-put process 'agentd-stderr-buffer stderr-buffer)
           (set-process-query-on-exit-flag process nil)
           ;; `agentctl do' reads piped standard input as prompt context.  Send
           ;; it, then close our end so it sees EOF instead of waiting for more
@@ -354,17 +324,9 @@ before closing the input."
           (when context
             (process-send-string process context))
           (process-send-eof process)
-          ;; Emacs creates a separate pipe process for `:stderr' whose buffer
-          ;; is `stderr-buffer'.  Attach a filter that accumulates diagnostics
-          ;; on the conversation; the buffer becomes process-free once the
-          ;; command exits and the sentinel cleans it up.
-          (let ((stderr-process (get-buffer-process stderr-buffer)))
-            (when stderr-process
-              (process-put stderr-process 'agentd-conversation conversation)
-              (set-process-filter stderr-process #'agentd--stderr-filter)))
           process)
       (error
-       (when (buffer-live-p stderr-buffer) (kill-buffer stderr-buffer))
+       (delete-process stderr)
        (when (process-live-p process) (delete-process process))
        (error "%s" (error-message-string err))))))
 
@@ -442,8 +404,14 @@ When CONTEXT is non-nil, send it to the model alongside the prompt."
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
   (when agentd-mode
-    (let* ((root (agentd--directory-root default-directory))
-           (conversation (and root (agentd--conversation root))))
+    (let ((directory (agentd--canonical default-directory))
+          root conversation)
+      (maphash (lambda (candidate candidate-conversation)
+                 (when (and (string-prefix-p candidate directory)
+                            (or (null root) (> (length candidate) (length root))))
+                   (setq root candidate
+                         conversation candidate-conversation)))
+               agentd--conversations)
       (when conversation
         (let* ((status (agentd--conversation-status conversation))
                (locked agentd--locked)
@@ -516,14 +484,10 @@ file or buffer, line range, major mode, and whether it has unsaved
 changes.  Without a prefix argument use the current project's root, else
 `default-directory'.  With a prefix argument, prompt for a project."
   (interactive
-   (let* ((source (current-buffer))
-          (region (and (use-region-p)
-                       (cons (region-beginning) (region-end))))
-          (directory (agentd--default-root nil current-prefix-arg))
-          (context (and region
-                        (with-current-buffer source
-                          (agentd--region-context
-                           (car region) (cdr region) directory))))
+   (let* ((directory (agentd--default-root nil current-prefix-arg))
+          (context (and (use-region-p)
+                        (agentd--region-context
+                         (region-beginning) (region-end) directory)))
           (prompt (read-from-minibuffer
                    "Agentd prompt (C-q C-j for newline): "
                    nil nil nil 'agentd--history)))
@@ -541,7 +505,7 @@ project's root, else `default-directory'.  With a prefix argument, prompt
 for a project."
   (interactive (list (agentd--default-root nil current-prefix-arg)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
-         (buffer (get-buffer-create (agentd--buffer-name root " shell"))))
+         (buffer (get-buffer-create (agentd--buffer-name root))))
     (unless (comint-check-proc buffer)
       (with-current-buffer buffer
         (unless (derived-mode-p 'comint-mode)

@@ -164,7 +164,7 @@ BODY can refer to `root' and `conversation'."
             (with-current-buffer buffer
               (should buffer-read-only)
               (should agentd--locked))
-            (should (agentd--find-lock conversation buffer))
+            (should (assoc buffer (agentd--conversation-locks conversation)))
             (agentd--release-file-locks conversation)
             (with-current-buffer buffer
               (should-not buffer-read-only)
@@ -190,7 +190,7 @@ BODY can refer to `root' and `conversation'."
               (should-not agentd--locked)
               (should (buffer-modified-p))
               (should (equal "unsaved draft\n" (buffer-string))))
-            (should-not (agentd--find-lock conversation buffer))
+            (should-not (assoc buffer (agentd--conversation-locks conversation)))
             (should (null (agentd--conversation-locks conversation))))
         (when (buffer-live-p buffer)
           (with-current-buffer buffer (set-buffer-modified-p nil))
@@ -279,7 +279,7 @@ BODY can refer to `root' and `conversation'."
 
 (ert-deftest agentd-shell-starts-a-comint-buffer-for-the-root ()
   (let* ((root (agentd--canonical temporary-file-directory))
-         (name (agentd--buffer-name root " shell"))
+         (name (agentd--buffer-name root))
          (created nil)
          (displayed nil))
     (unwind-protect
@@ -309,7 +309,7 @@ BODY can refer to `root' and `conversation'."
 
 (ert-deftest agentd-shell-switches-to-a-live-buffer ()
   (let* ((root (agentd--canonical temporary-file-directory))
-         (buffer (get-buffer-create (agentd--buffer-name root " shell")))
+         (buffer (get-buffer-create (agentd--buffer-name root)))
          (displayed nil))
     (unwind-protect
         (progn
