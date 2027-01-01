@@ -90,23 +90,16 @@ Otherwise prefer the current project's root, then DIRECTORY itself."
 Each value is a cons cell whose car is the list of live prompt
 processes rooted there and whose cdr is the lighter cached for them.")
 
-(defvar agentd--roots-version 0
-  "Incremented whenever a root is added to `agentd--states'.
-Buffers use it to notice that their cached lookup key is stale.")
-
 (defvar agentd--history nil
   "Prompt history for `agentctl do', newest first.")
 
 (defun agentd--state (root &optional create)
   "Return the state of ROOT, or nil.
 The state is a cons of ROOT's live prompt processes and its mode-line
-lighter.  With CREATE non-nil, add ROOT when it is missing and
-invalidate the buffers' cached root keys."
+lighter.  With CREATE non-nil, add ROOT when it is missing."
   (or (gethash root agentd--states)
       (and create
-           (progn
-             (incf agentd--roots-version)
-             (puthash root (cons nil nil) agentd--states)))))
+           (puthash root (cons nil nil) agentd--states))))
 
 (defun agentd--set-activity (root activity)
   "Show ROOT's daemon ACTIVITY in its cached mode-line lighter.
@@ -359,39 +352,31 @@ daemon queues them behind the run in progress."
 
 ;;;; Mode line indication
 
-(defvar-local agentd--root-cache nil
-  "Cached lookup key for this buffer's mode-line status.
-A list of the `default-directory' it was resolved for, the value of
-`agentd--roots-version' then, the root key itself, and the time the
-lookup was last attempted.  A nil root is retried after
-`agentd--rediscover-interval' seconds.")
+(defvar-local agentd--failed-lookup nil
+  "Cons of the directory last searched for a daemon and the time.
+Recorded only while such a search fails, so that a directory without a
+daemon is not asked on every redraw of its mode line.")
 
 (defvar agentd--rediscover-interval 5
-  "Seconds to wait before retrying a root lookup that found no daemon.")
+  "Seconds to wait before asking a directory without a daemon again.")
 
 (defun agentd--buffer-root ()
   "Return the `agentd--states' key for the current buffer, or nil.
-The key is the closest root containing `default-directory', cached
-buffer-locally.  When no known root contains the directory, the daemon
-inhabiting it is asked for its root and activity, so that prompts
-other clients start show up as well.  A failed lookup is retried after
+The key is the closest known root containing `default-directory'.
+When no known root contains the directory, the daemon inhabiting it is
+asked for its root and activity, so that prompts other clients start
+show up as well.  A directory without a daemon is asked again after
 `agentd--rediscover-interval' seconds so a later daemon is noticed."
-  (let ((cache agentd--root-cache)
-        (now (float-time)))
-    (if (and cache
-             (equal (nth 0 cache) default-directory)
-             (= (nth 1 cache) agentd--roots-version)
-             (or (nth 2 cache)
-                 (and (nth 3 cache)
-                      (< (- now (nth 3 cache))
-                         agentd--rediscover-interval))))
-        (nth 2 cache)
-      (let* ((directory (agentd--canonical default-directory))
-             (root (or (agentd--closest-root directory)
-                       (agentd--discover-root directory))))
-        (setq agentd--root-cache
-              (list default-directory agentd--roots-version root now))
-        root))))
+  (let* ((directory (agentd--canonical default-directory))
+         (checked agentd--failed-lookup))
+    (or (agentd--closest-root directory)
+        (when (or (not (equal (car checked) directory))
+                  (<= agentd--rediscover-interval
+                      (- (float-time) (cdr checked))))
+          (let ((root (agentd--discover-root directory)))
+            (setq agentd--failed-lookup
+                  (and (null root) (cons directory (float-time))))
+            root)))))
 
 (defun agentd--closest-root (directory)
   "Return the longest known root containing DIRECTORY, or nil."
@@ -443,25 +428,17 @@ client in flight keeps the status its records reported."
              agentd--states)
     (dolist (root roots)
       (agentd--set-activity root (cdr (agentd--daemon-status root)))))
-  ;; Retry buffers whose lookup found no daemon: one may have been started
-  ;; since, and a cached nil root would otherwise hide it forever.
+  ;; A daemon started since a buffer's last search is only noticed when
+  ;; that buffer's mode line is redrawn.
   (dolist (buffer (buffer-list))
-    (when (buffer-live-p buffer)
-      (with-current-buffer buffer
-        (when (and agentd--root-cache
-                   (equal (nth 0 agentd--root-cache) default-directory)
-                   (null (nth 2 agentd--root-cache))
-                   ;; Look up the root again so the buffer's cache is
-                   ;; updated and the daemon recorded.
-                   (agentd--buffer-root))
-          (force-mode-line-update t))))))
+    (with-current-buffer buffer
+      (when agentd--failed-lookup
+        (force-mode-line-update t)))))
 
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
-  (when (bound-and-true-p agentd-mode)
-    (when-let* ((root (agentd--buffer-root))
-                (state (agentd--state root)))
-      (cdr state))))
+  (when-let* ((root (agentd--buffer-root)))
+    (cdr (agentd--state root))))
 
 (defvar agentd--timer nil
   "Idle timer refreshing the daemons while `agentd-mode' is on.")
@@ -472,10 +449,10 @@ client in flight keeps the status its records reported."
 In buffers whose project has a daemon, the mode-line lighter shows its
 activity: `running' or `queued' while a prompt is in flight and `idle'
 otherwise.  Nothing is shown in buffers whose project has no daemon.
-The lighter is looked up in a cache that this client updates from its
-prompts' records and, while Emacs is idle, from the daemons of the roots
-without a prompt in flight, so prompts submitted by other clients show
-up as well.
+The activity of a root is taken from this client's prompts' records
+and, while Emacs is idle, from the daemons of the roots without a
+prompt in flight, so prompts submitted by other clients show up as
+well.
 
 The mode also governs file locking: while it is on, buffers visiting the
 files the agent edits are made read-only (see `agentd-lock-file-buffers'),
@@ -485,11 +462,10 @@ and turning the mode off releases the locks this client holds."
   (when agentd--timer
     (cancel-timer agentd--timer)
     (setq agentd--timer nil))
-  (unless agentd-mode
+  (if agentd-mode
+      (setq agentd--timer
+            (run-with-idle-timer 1 t #'agentd--refresh-daemons))
     (agentd--unlock-buffers))
-  (when agentd-mode
-    (setq agentd--timer
-          (run-with-idle-timer 1 t #'agentd--refresh-daemons)))
   (force-mode-line-update t))
 
 ;;;; Shell
