@@ -294,7 +294,7 @@ before closing the input."
          ;; Diagnostics go to their own pipe process so they stay out of the
          ;; JSONL stream and accumulate for the final message.
          (stderr (make-pipe-process
-                  :name (format "agentd-stderr:%s" root)
+                  :name (format " agentd-stderr:%s" root)
                   :coding 'utf-8
                   :noquery t
                   :filter (lambda (pipe text)
@@ -308,7 +308,7 @@ before closing the input."
         (progn
           (setq process
                 (make-process
-                 :name (format "agentd:%s" root)
+                 :name (format " agentd:%s" root)
                  :buffer nil
                  :command command
                  :connection-type 'pipe
