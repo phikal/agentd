@@ -158,13 +158,12 @@ off, or while `agentd-lock-file-buffers' is nil."
 
 (defun agentd--lock-file (process path)
   "Temporarily lock for PROCESS the buffer visiting PATH.
-PATH is relative to the root of PROCESS unless absolute.  The buffer's
-contents are never changed: it is made read-only and highlighted with
-`agentd-locked'.  A buffer with unsaved user edits is left unlocked so
-the user can keep editing it.  Locking is part of `agentd-mode': nothing
-is locked while the mode is off."
-  (let* ((file (expand-file-name path (process-get process 'agentd-root)))
-         (buffer (find-buffer-visiting file)))
+PATH is the absolute name of the file the agent is about to write or
+edit.  The buffer's contents are never changed: it is made read-only
+and highlighted with `agentd-locked'.  A buffer with unsaved user edits
+is left unlocked so the user can keep editing it.  Locking is part of
+`agentd-mode': nothing is locked while the mode is off."
+  (let ((buffer (find-buffer-visiting path)))
     (when (and (agentd--locking-enabled-p) buffer
                (not (buffer-local-value 'agentd--lock-overlay buffer)))
       (if (buffer-modified-p buffer)
@@ -241,20 +240,9 @@ sentinel, and lock visited file buffers before the agent edits them."
          (message "agentd: queued (%d %s ahead)" ahead
                   (if (= ahead 1) "run" "runs"))
          (agentd--set-activity root "queued")))
-      ((guard (equal (alist-get 'kind record) "tool_call"))
-       (when (member (alist-get 'tool_name record) '("write" "edit"))
-         (let* ((arguments
-                 (condition-case nil
-                     (json-parse-string (or (alist-get 'arguments record) "")
-                                        :object-type 'hash-table
-                                        :array-type 'list
-                                        :null-object nil
-                                        :false-object nil)
-                   (json-parse-error nil)))
-                (path (and (hash-table-p arguments)
-                           (gethash "path" arguments))))
-           (when (and (stringp path) (not (string-empty-p path)))
-             (agentd--lock-file process path))))))))
+      ("file_edit"
+       (when-let* ((path (alist-get 'path record)))
+         (agentd--lock-file process path))))))
 
 (defun agentd--process-filter (process text)
   "Consume JSONL TEXT from PROCESS and process its records.

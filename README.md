@@ -71,8 +71,9 @@ records of this client's own prompts and, while Emacs is idle, from `agentctl st
 for the roots the client knows, so prompts other clients start and finish show up as well. A
 buffer whose directory has no known root yet asks its daemon once.
 
-`agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
-`write` or `edit` tool call targets that file, highlighting the whole buffer with the
+`agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while the
+`agentctl do --json` stream reports a `type=file_edit` record for that file, which it emits
+before a `write` or `edit` tool call changes the file, highlighting the whole buffer with the
 `agentd-locked` face, and loads clean external changes into it once the prompt finishes,
 preserving its position where the text still matches. A buffer with unsaved user edits is left
 unlocked so the user can keep editing it.

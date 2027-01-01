@@ -145,9 +145,8 @@ BODY can refer to `root' and `process'."
       (unwind-protect
           (progn
             (agentd--record process
-                            (list (cons 'kind "tool_call")
-                                  (cons 'tool_name "write")
-                                  (cons 'arguments "{\"path\":\"notes.txt\"}")))
+                            (list (cons 'type "file_edit")
+                                  (cons 'path file)))
             (with-current-buffer buffer
               (should buffer-read-only)
               (should (overlayp agentd--lock-overlay))
@@ -177,9 +176,8 @@ BODY can refer to `root' and `process'."
               (forward-line 1)
               (forward-char 1))
             (agentd--record process
-                            (list (cons 'kind "tool_call")
-                                  (cons 'tool_name "write")
-                                  (cons 'arguments "{\"path\":\"notes.txt\"}")))
+                            (list (cons 'type "file_edit")
+                                  (cons 'path file)))
             (with-current-buffer buffer
               (should (= (point-min) (overlay-start agentd--lock-overlay)))
               (should (= (point-max) (overlay-end agentd--lock-overlay))))
@@ -206,9 +204,8 @@ BODY can refer to `root' and `process'."
             (with-current-buffer buffer
               (insert "unsaved draft\n"))
             (agentd--record process
-                            (list (cons 'kind "tool_call")
-                                  (cons 'tool_name "write")
-                                  (cons 'arguments "{\"path\":\"notes.txt\"}")))
+                            (list (cons 'type "file_edit")
+                                  (cons 'path file)))
             (with-current-buffer buffer
               (should-not buffer-read-only)
               (should-not agentd--lock-overlay)
@@ -228,9 +225,8 @@ BODY can refer to `root' and `process'."
       (unwind-protect
           (progn
             (agentd--record process
-                            (list (cons 'kind "tool_call")
-                                  (cons 'tool_name "write")
-                                  (cons 'arguments "{\"path\":\"notes.txt\"}")))
+                            (list (cons 'type "file_edit")
+                                  (cons 'path file)))
             (with-current-buffer buffer
               (should-not buffer-read-only)
               (should-not agentd--lock-overlay))
@@ -247,9 +243,8 @@ BODY can refer to `root' and `process'."
           (progn
             (agentd-mode 1)
             (agentd--record process
-                            (list (cons 'kind "tool_call")
-                                  (cons 'tool_name "write")
-                                  (cons 'arguments "{\"path\":\"notes.txt\"}")))
+                            (list (cons 'type "file_edit")
+                                  (cons 'path file)))
             (with-current-buffer buffer
               (should buffer-read-only))
             (agentd-mode -1)
