@@ -13,5 +13,5 @@
 
 (rule
  (alias runtest)
- (deps completion.sh (glob_files ../completions/agentd*))
+ (deps completion.sh (glob_files ../completions/agent*))
  (action (run bash %{dep:completion.sh})))
