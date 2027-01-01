@@ -6,9 +6,11 @@
 # docs/man/ from master, and renders the manual pages into a staging directory at deploy time,
 # so the site cannot drift from the manual pages and no generated HTML is committed.
 #
-# It also sets the repository's Pages source to GitHub Actions: the legacy branch builder would
-# otherwise publish README.md through Jekyll and overwrite a deployed site whenever it runs.
-# The site then appears at https://phikal.github.io/agentd/.
+# The repository's Pages source must be GitHub Actions: the legacy branch builder would publish
+# README.md through Jekyll and overwrite the deployed site whenever it runs. GITHUB_TOKEN
+# cannot change that setting (the Pages API requires administration:write), so the workflow
+# checks it and fails early; set Settings -> Pages -> Build and deployment -> Source to
+# "GitHub Actions" once by hand. The site then appears at https://phikal.github.io/agentd/.
 
 name: pages
 
@@ -33,17 +35,22 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # The legacy branch builder would serve README.md through Jekyll and can overwrite the
-      # built site on every rerun, so make GitHub Actions the only Pages source first.
-      - name: Set the Pages source to GitHub Actions
+      # The legacy branch builder would serve README.md through Jekyll and overwrite the built
+      # site, so refuse to deploy while it is still the Pages source. Changing it needs
+      # administration:write, which GITHUB_TOKEN cannot have; it is a one-time manual setting.
+      - name: Require the GitHub Actions Pages source
         run: |
           set -euo pipefail
-          curl -fsS -X PUT \
+          site=$(curl -fsS \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${{ github.token }}" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.api_url }}/repos/${{ github.repository }}/pages" \
-            --data '{"build_type":"workflow"}'
+            "${{ github.api_url }}/repos/${{ github.repository }}/pages")
+          build_type=$(printf '%s' "$site" | jq -r '.build_type // "unknown"')
+          if [ "$build_type" != workflow ]; then
+            echo "::error title=Pages source::The Pages source is '$build_type'; set Settings -> Pages -> Build and deployment -> Source to 'GitHub Actions'."
+            exit 1
+          fi
 
       # The website branch uses SHA-256 objects, which actions/checkout cannot fetch by commit
       # hash, so fetch the branch by ref inside the container. The Pages actions themselves
