@@ -57,7 +57,9 @@ jobs:
       # run on the runner because their Node.js runtime does not work in Alpine.
       - name: Build the site in Alpine
         run: |
-          docker run --rm \
+          # -i keeps stdin attached to the heredoc: without it docker connects the container
+          # to /dev/null and sh -s exits successfully without building anything.
+          docker run --rm -i \
             -e GITHUB_REF="$GITHUB_REF" \
             -e GITHUB_SERVER_URL="$GITHUB_SERVER_URL" \
             -e GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
