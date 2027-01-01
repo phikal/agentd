@@ -31,10 +31,7 @@ let color_enabled ~setting ~is_tty ~env =
           match (env "CLICOLOR_FORCE", env "FORCE_COLOR") with
           | Some value, _ when value <> "0" -> true
           | _, Some value when value <> "0" -> true
-          | _ ->
-              if env "CLICOLOR" = Some "0" then false
-              else if env "TERM" = Some "dumb" then false
-              else is_tty))
+          | _ -> env "CLICOLOR" <> Some "0" && env "TERM" <> Some "dumb" && is_tty))
 
 (* Whether the terminal can ring a bell or show an OSC 9 notification: it must be a real
    terminal, and its TERM must not be the featureless dumb entry; without TERM at all nothing is
