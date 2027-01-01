@@ -31,7 +31,7 @@ support Tramp directories.
 
 | Command | Suggested key | Action |
 | --- | --- | --- |
-| `agentd-do` | `d` | submit a prompt from the minibuffer with the active region as context, queuing it while a prompt is running |
+| `agentd-do` | `d` | submit a prompt from the minibuffer with the active region as context |
 | `agentd-shell` | `s` | start `agentctl shell` in a comint buffer, or switch to its existing buffer |
 | `agentd-mode` | | global minor mode showing agentd status in the mode line |
 
@@ -51,18 +51,20 @@ own beyond the bare `> ` prompt it uses for interactive input.
 
 ## Queueing
 
-While a prompt is in flight, submitted prompts are appended to the conversation's pending list;
-they start in that order as the current prompt finishes, each continuing the directory's
-session so the whole conversation stays one agentd session. Each prompt is one `agentctl do`
-process — the first prompt of the directory's session, `--continue` afterwards — with the
-region context piped to it on standard input.
+Each prompt is one `agentctl do --json` process with the region context piped to it on standard
+input. The first prompt of a directory starts its session, later ones pass `--continue` and so
+continue that session. Submitting a prompt while the directory's agent is busy needs no special
+handling in Emacs: the new process attaches to the daemon and waits there, behind the run in
+progress, while the client side stays stateless beyond the live processes and the roots whose
+session it has seen.
 
 ## Mode line and file locking
 
 `agentd-mode` is a global minor mode whose mode-line lighter shows the status of the project's
-agentd conversation: `running` while a prompt is in flight, `queued` while the daemon holds it
-behind another run, and `idle` otherwise. The help echo names the conversation directory and,
-while a buffer is locked, why it is read-only.
+prompts while one is in flight: `running` while a prompt is running, `queued` while the daemon
+holds the buffer's closest prompt behind another run, and nothing while the project is idle. The
+help echo names the directory the status belongs to and, while a buffer is locked, why it is
+read-only.
 
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
 `write` or `edit` tool call targets that file, marking it `:locked` in the lighter with a

@@ -5,19 +5,24 @@
 (require 'ert)
 (require 'agentd)
 
-(defmacro agentd-test--with-conversation (&rest body)
-  "Run BODY with a conversation for a temporary directory.
-BODY can refer to `root' and `conversation'."
+(defmacro agentd-test--with-process (&rest body)
+  "Run BODY with an empty session table and a live prompt process.
+BODY can refer to `root' and `process'."
   (declare (indent 0) (debug t))
   `(let* ((root (agentd--canonical temporary-file-directory))
-          (conversation (agentd--make-conversation :root root))
-          (agentd--conversations (make-hash-table :test #'equal)))
-     (puthash root conversation agentd--conversations)
-     ,@body))
+          (agentd--sessions (make-hash-table :test #'equal))
+          (process (make-pipe-process :name "agentd-test-process" :noquery t)))
+     (unwind-protect
+         (progn
+           (process-put process 'agentd-root root)
+           ,@body)
+       (delete-process process))))
 
-(defun agentd-test--pending-prompts (conversation)
-  "Return the prompts queued in CONVERSATION."
-  (mapcar #'agentd--entry-prompt (agentd--conversation-pending conversation)))
+(defun agentd-test--wait (process)
+  "Wait for PROCESS to exit, or for five seconds."
+  (let ((deadline (+ (float-time) 5)))
+    (while (and (process-live-p process) (< (float-time) deadline))
+      (accept-process-output nil 0.05))))
 
 (ert-deftest agentd-canonical-directory-has-trailing-slash ()
   (let ((root (agentd--canonical temporary-file-directory)))
@@ -30,158 +35,161 @@ BODY can refer to `root' and `conversation'."
     (make-directory nested t)
     (unwind-protect
         (progn
-          (cl-letf (((symbol-function 'agentd--project-root)
-                     (lambda (&optional _directory) root)))
+          (cl-letf (((symbol-function 'project-current)
+                     (lambda (&rest _) 'fake-project))
+                    ((symbol-function 'project-root)
+                     (lambda (&rest _) root)))
             (should (equal root (agentd--default-root nested))))
           (cl-letf (((symbol-function 'project-prompt-project-dir)
                      (lambda (&rest _) root)))
             (should (equal root (agentd--default-root nested t)))))
       (delete-directory nested t))))
 
-(ert-deftest agentd-record-tracks-session-and-result ()
-  (agentd-test--with-conversation
-    (agentd--record conversation '((type . "session") (id . "s1")))
-    (should (equal "s1" (agentd--conversation-session conversation)))
-    (agentd--record conversation '((type . "result") (outcome . "error")
-                                   (error . "boom") (session_id . "s2")))
-    (should (equal "s2" (agentd--conversation-session conversation)))
-    (should (equal "error" (agentd--conversation-outcome conversation)))
-    (should (equal "boom" (agentd--conversation-error conversation)))))
+(ert-deftest agentd-record-tracks-the-session ()
+  (agentd-test--with-process
+    (agentd--record process '((type . "session") (id . "s1")))
+    (should (gethash root agentd--sessions))
+    (agentd--record process '((type . "result") (outcome . "complete")
+                              (session_id . "s2")))
+    (should (gethash root agentd--sessions))
+    (should (equal "complete" (process-get process 'agentd-outcome)))
+    (agentd--record process '((type . "result") (outcome . "error")
+                              (error . "boom")))
+    (should-not (gethash root agentd--sessions))
+    (should (equal "error" (process-get process 'agentd-outcome)))
+    (should (equal "boom" (process-get process 'agentd-error)))))
 
 (ert-deftest agentd-queued-record-marks-status-queued ()
-  (agentd-test--with-conversation
+  (agentd-test--with-process
     (let ((messages nil))
+      (should (equal "running" (agentd--status root)))
       (cl-letf (((symbol-function 'message)
                  (lambda (format &rest args)
                    (push (apply #'format format args) messages))))
-        (agentd--record conversation '((type . "queued") (ahead . 2))))
-      (should (agentd--conversation-queued conversation))
-      (should (equal "queued" (agentd--conversation-status conversation)))
+        (agentd--record process '((type . "queued") (ahead . 2))))
+      (should (equal "queued" (agentd--status root)))
       (should (equal '("agentd: queued (2 runs ahead)") messages))
-      (agentd--record conversation '((type . "session") (id . "s1")))
-      (should-not (agentd--conversation-queued conversation))
-      (should (equal "idle" (agentd--conversation-status conversation))))))
+      (agentd--record process '((type . "session") (id . "s1")))
+      (should (equal "running" (agentd--status root))))))
+
+(ert-deftest agentd-status-is-idle-without-a-process ()
+  (let ((agentd--sessions (make-hash-table :test #'equal)))
+    (should (equal "idle"
+                   (agentd--status (agentd--canonical
+                                    temporary-file-directory))))))
 
 (ert-deftest agentd-process-filter-handles-partial-records ()
-  (agentd-test--with-conversation
-    (let ((process (make-pipe-process :name "agentd-test-filter" :noquery t)))
-      (unwind-protect
-          (progn
-            (process-put process 'agentd-conversation conversation)
-            (process-put process 'agentd-partial "")
-            (agentd--process-filter process "{\"type\":\"session\",\"id\"")
-            (should-not (agentd--conversation-session conversation))
-            (agentd--process-filter process ":\"s1\"}\n")
-            (should (equal "s1" (agentd--conversation-session conversation))))
-        (delete-process process)))))
+  (agentd-test--with-process
+    (process-put process 'agentd-partial "")
+    (agentd--process-filter process "{\"type\":\"session\",\"id\"")
+    (should-not (gethash root agentd--sessions))
+    (agentd--process-filter process ":\"s1\"}\n")
+    (should (gethash root agentd--sessions))))
 
 (ert-deftest agentd-process-filter-reports-malformed-records ()
-  (agentd-test--with-conversation
-    (let ((process (make-pipe-process :name "agentd-test-filter" :noquery t))
-          (messages nil))
-      (unwind-protect
-          (progn
-            (process-put process 'agentd-conversation conversation)
-            (process-put process 'agentd-partial "")
-            (cl-letf (((symbol-function 'message)
-                       (lambda (format &rest args)
-                         (push (apply #'format format args) messages))))
-              (agentd--process-filter process "{\"type\":\"session\"\n"))
-            (should (string-match-p "^agentd: protocol error: "
-                                    (car messages))))
-        (delete-process process)))))
+  (agentd-test--with-process
+    (let ((messages nil))
+      (process-put process 'agentd-partial "")
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format &rest args)
+                   (push (apply #'format format args) messages))))
+        (agentd--process-filter process "{\"type\":\"session\"\n"))
+      (should (string-match-p "^agentd: protocol error: " (car messages))))))
 
-(ert-deftest agentd-run-arguments-build-the-command-line ()
-  (let ((conversation (agentd--make-conversation :root "/tmp/" :session "s1")))
+(ert-deftest agentd-run-arguments-continue-a-known-session ()
+  (agentd-test--with-process
+    (puthash root t agentd--sessions)
     (should (equal '("do" "--json" "--continue" "--" "do it")
-                   (agentd--run-arguments conversation "do it")))
-    (setf (agentd--conversation-session conversation) nil)
+                   (agentd--run-arguments root "do it")))))
+
+(ert-deftest agentd-run-arguments-start-a-session-first ()
+  (let ((agentd--sessions (make-hash-table :test #'equal))
+        (root (agentd--canonical temporary-file-directory)))
     (should (equal '("do" "--json" "--" "plain")
-                   (agentd--run-arguments conversation "plain")))))
+                   (agentd--run-arguments root "plain")))))
+
+(ert-deftest agentd-run-arguments-continue-behind-a-live-prompt ()
+  (agentd-test--with-process
+    ;; The daemon runs a directory's prompts in order, so the session of the
+    ;; prompt in flight exists by the time this one starts.
+    (should (equal '("do" "--json" "--continue" "--" "next")
+                   (agentd--run-arguments root "next")))))
 
 (ert-deftest agentd-start-run-pipes-context-on-standard-input ()
-  (agentd-test--with-conversation
-    (let ((agentd-do-program shell-file-name)
-          (capture (make-temp-file "agentd-test-context"))
-          process)
-      (unwind-protect
-          (progn
-            (cl-letf (((symbol-function 'agentd--run-arguments)
-                       (lambda (_conversation _prompt)
-                         (list "-c"
-                               (concat "cat > "
-                                       (shell-quote-argument capture)
-                                       "; printf '{\"type\":\"result\","
-                                       "\"outcome\":\"complete\"}\\n'")))))
-              (agentd--start-run conversation "explain"
-                                 "Region from a.el (line 1):\n\n(+ 1 2)")
-              (setq process (agentd--conversation-process conversation))
-              (let ((deadline (+ (float-time) 5)))
-                (while (and (process-live-p process) (< (float-time) deadline))
-                  (accept-process-output nil 0.05)))
+  (let* ((root (agentd--canonical temporary-file-directory))
+         (agentd--sessions (make-hash-table :test #'equal))
+         (agentd-do-program shell-file-name)
+         (capture (make-temp-file "agentd-test-context")))
+    (unwind-protect
+        (progn
+          (cl-letf (((symbol-function 'agentd--run-arguments)
+                     (lambda (_root _prompt)
+                       (list "-c"
+                             (concat "cat > "
+                                     (shell-quote-argument capture)
+                                     "; printf '{\"type\":\"result\","
+                                     "\"outcome\":\"complete\"}\\n'")))))
+            (let ((started (agentd--start-run
+                            root "explain"
+                            "Region from a.el (line 1):\n\n(+ 1 2)")))
+              (should started)
+              (agentd-test--wait started)
               (should (equal "Region from a.el (line 1):\n\n(+ 1 2)"
                              (with-temp-buffer
                                (insert-file-contents capture)
-                               (buffer-string))))
-              (should (null (agentd--conversation-process conversation)))))
-        (when (file-exists-p capture) (delete-file capture))))))
+                               (buffer-string))))))
+      (when (file-exists-p capture) (delete-file capture))))))
 
 (ert-deftest agentd-start-run-closes-standard-input-and-reports-diagnostics ()
-  (agentd-test--with-conversation
-    (let ((agentd-do-program shell-file-name)
-          (messages nil)
-          process)
-      (cl-letf (((symbol-function 'agentd--run-arguments)
-                 (lambda (_conversation _prompt)
-                   (list "-c"
-                         (concat "cat >/dev/null; printf diag >&2; "
-                                 "printf '{\"type\":\"result\",\"outcome\":\"complete\"}\\n'"))))
-                ((symbol-function 'message)
-                 (lambda (format &rest args)
-                   (push (apply #'format format args) messages))))
-        (agentd--start-run conversation "prompt")
-        (setq process (agentd--conversation-process conversation))
-        (should (process-live-p process))
-        (let ((deadline (+ (float-time) 5)))
-          (while (and (process-live-p process) (< (float-time) deadline))
-            (accept-process-output nil 0.05)))
-        (should (not (process-live-p process)))
-        (should (null (agentd--conversation-process conversation)))
-        (should (equal "diag" (string-trim
-                               (agentd--conversation-stderr conversation))))
+  (let* ((root (agentd--canonical temporary-file-directory))
+         (agentd--sessions (make-hash-table :test #'equal))
+         (agentd-do-program shell-file-name)
+         (messages nil))
+    (cl-letf (((symbol-function 'agentd--run-arguments)
+               (lambda (_root _prompt)
+                 (list "-c"
+                       (concat "cat >/dev/null; printf diag >&2; "
+                               "printf '{\"type\":\"result\",\"outcome\":\"complete\"}\\n'"))))
+              ((symbol-function 'message)
+               (lambda (format &rest args)
+                 (push (apply #'format format args) messages))))
+      (let ((started (agentd--start-run root "prompt")))
+        (should (process-live-p started))
+        (agentd-test--wait started)
+        (should (not (process-live-p started)))
         (should (member "agentd: diag" messages))))))
 
 (ert-deftest agentd-lock-file-makes-buffer-read-only-and-restores-it ()
-  (agentd-test--with-conversation
+  (agentd-test--with-process
     (let* ((file (expand-file-name "notes.txt" root))
            (buffer (find-file-noselect file)))
       (unwind-protect
           (progn
-            (agentd--record conversation
+            (agentd--record process
                             (list (cons 'kind "tool_call")
                                   (cons 'tool_name "write")
                                   (cons 'arguments "{\"path\":\"notes.txt\"}")))
             (with-current-buffer buffer
               (should buffer-read-only)
               (should agentd--locked))
-            (should (assoc buffer (agentd--conversation-locks conversation)))
-            (agentd--release-file-locks conversation)
+            (should (assoc buffer (process-get process 'agentd-locks)))
+            (agentd--release-file-locks process)
             (with-current-buffer buffer
               (should-not buffer-read-only)
               (should-not agentd--locked))
-            (should (null (agentd--conversation-locks conversation))))
+            (should (null (process-get process 'agentd-locks))))
         (when (buffer-live-p buffer) (kill-buffer buffer))
         (when (file-exists-p file) (delete-file file))))))
 
 (ert-deftest agentd-lock-file-skips-buffers-with-unsaved-changes ()
-  (agentd-test--with-conversation
+  (agentd-test--with-process
     (let* ((file (expand-file-name "notes.txt" root))
            (buffer (find-file-noselect file)))
       (unwind-protect
           (progn
             (with-current-buffer buffer
               (insert "unsaved draft\n"))
-            (agentd--record conversation
+            (agentd--record process
                             (list (cons 'kind "tool_call")
                                   (cons 'tool_name "write")
                                   (cons 'arguments "{\"path\":\"notes.txt\"}")))
@@ -190,96 +198,31 @@ BODY can refer to `root' and `conversation'."
               (should-not agentd--locked)
               (should (buffer-modified-p))
               (should (equal "unsaved draft\n" (buffer-string))))
-            (should-not (assoc buffer (agentd--conversation-locks conversation)))
-            (should (null (agentd--conversation-locks conversation))))
+            (should (null (process-get process 'agentd-locks))))
         (when (buffer-live-p buffer)
           (with-current-buffer buffer (set-buffer-modified-p nil))
           (kill-buffer buffer))
         (when (file-exists-p file) (delete-file file))))))
 
-(ert-deftest agentd-enqueue-appends-prompts ()
-  (agentd-test--with-conversation
-    (let ((messages nil))
-      (cl-letf (((symbol-function 'message)
-                 (lambda (format &rest args)
-                   (push (apply #'format format args) messages))))
-        (agentd--enqueue conversation "first")
-        (agentd--enqueue conversation "second")
-        (should (equal '("agentd: prompt queued" "agentd: prompt queued")
-                       (reverse messages)))))
-    (should (equal '("first" "second")
-                   (agentd-test--pending-prompts conversation)))))
-
-(ert-deftest agentd-start-next-skips-blank-entries ()
-  (agentd-test--with-conversation
-    (setf (agentd--conversation-pending conversation)
-          (list (agentd--make-entry :prompt "   ")
-                (agentd--make-entry :prompt "second")
-                (agentd--make-entry :prompt "third")))
-    (let (started)
+(ert-deftest agentd-do-submits-through-the-daemon-while-busy ()
+  (agentd-test--with-process
+    (let (submitted)
       (cl-letf (((symbol-function 'agentd--start-run)
-                 (lambda (_conversation prompt &optional _context)
-                   (setq started prompt))))
-        (agentd--start-next conversation))
-      (should (equal "second" started))
-      (should (equal '("third")
-                     (agentd-test--pending-prompts conversation))))))
+                 (lambda (root prompt &optional context)
+                   (push (list root prompt context) submitted))))
+        (agentd-do "first prompt" root)
+        (agentd-do "second\nprompt" root "context body"))
+      (should (equal (list (list root "second\nprompt" "context body")
+                           (list root "first prompt" nil))
+                     submitted)))))
 
-(ert-deftest agentd-start-next-keeps-queued-context ()
-  (agentd-test--with-conversation
-    (agentd--enqueue conversation "first")
-    (agentd--enqueue conversation "second" "context body")
-    (let (started)
-      (cl-letf (((symbol-function 'agentd--start-run)
-                 (lambda (_conversation prompt &optional context)
-                   (setq started (list prompt context)))))
-        (agentd--start-next conversation))
-      (should (equal '("first" nil) started))
-      (should (equal '("second")
-                     (agentd-test--pending-prompts conversation)))
-      (should (equal "context body"
-                     (agentd--entry-context
-                      (car (agentd--conversation-pending conversation))))))))
-
-(ert-deftest agentd-submit-queues-while-running ()
-  (agentd-test--with-conversation
-    (let ((process (make-pipe-process :name "agentd-test-busy" :noquery t)))
-      (unwind-protect
-          (progn
-            (setf (agentd--conversation-process conversation) process)
-            (agentd--submit conversation "first prompt")
-            (agentd--submit conversation "second\nprompt")
-            (should (equal '("first prompt" "second\nprompt")
-                           (agentd-test--pending-prompts conversation))))
-        (delete-process process)))))
-
-(ert-deftest agentd-submit-runs-when-idle ()
-  (agentd-test--with-conversation
-    (let ((started nil))
-      (cl-letf (((symbol-function 'agentd--start-run)
-                 (lambda (_conversation prompt &optional context)
-                   (setq started (list prompt context)))))
-        (agentd--submit conversation "hello" "context"))
-      (should (equal '("hello" "context") started))
-      (should (null (agentd--conversation-pending conversation))))))
-
-(ert-deftest agentd-submit-keeps-context-through-the-queue ()
-  (agentd-test--with-conversation
-    (let ((process (make-pipe-process :name "agentd-test-busy" :noquery t)))
-      (unwind-protect
-          (progn
-            (setf (agentd--conversation-process conversation) process)
-            (agentd--submit conversation "first" "first context")
-            (should (equal "first context"
-                           (agentd--entry-context
-                            (car (agentd--conversation-pending conversation)))))
-            (should (equal "running"
-                           (agentd--conversation-status conversation))))
-        (delete-process process)))))
+(ert-deftest agentd-do-rejects-an-empty-prompt ()
+  (should-error (agentd-do "  \n" (agentd--canonical temporary-file-directory))
+                :type 'user-error))
 
 (ert-deftest agentd-shell-starts-a-comint-buffer-for-the-root ()
   (let* ((root (agentd--canonical temporary-file-directory))
-         (name (agentd--buffer-name root))
+         (name (format "*agentd shell: %s*" (abbreviate-file-name root)))
          (created nil)
          (displayed nil))
     (unwind-protect
@@ -309,7 +252,8 @@ BODY can refer to `root' and `conversation'."
 
 (ert-deftest agentd-shell-switches-to-a-live-buffer ()
   (let* ((root (agentd--canonical temporary-file-directory))
-         (buffer (get-buffer-create (agentd--buffer-name root)))
+         (buffer (get-buffer-create
+                  (format "*agentd shell: %s*" (abbreviate-file-name root))))
          (displayed nil))
     (unwind-protect
         (progn
@@ -363,32 +307,16 @@ BODY can refer to `root' and `conversation'."
                context))
       (should (string-suffix-p "(+ 1 2)" context)))))
 
-(ert-deftest agentd-conversation-status-reports-activity ()
-  (agentd-test--with-conversation
-    (should (equal "idle" (agentd--conversation-status conversation)))
-    (let ((process (make-pipe-process :name "agentd-test-status" :noquery t)))
-      (unwind-protect
-          (progn
-            (setf (agentd--conversation-process conversation) process)
-            (should (equal "running"
-                           (agentd--conversation-status conversation)))
-            (setf (agentd--conversation-queued conversation) t)
-            (should (equal "queued"
-                           (agentd--conversation-status conversation))))
-        (setf (agentd--conversation-process conversation) nil)
-        (delete-process process)))))
-
 (ert-deftest agentd-lighter-shows-status-and-lock ()
-  (agentd-test--with-conversation
+  (agentd-test--with-process
     (let ((agentd-mode t)
           (buffer (generate-new-buffer " *agentd-test-buffer*")))
       (unwind-protect
           (progn
             (with-current-buffer buffer
               (setq default-directory root)
-              (should (equal " agentd:idle" (agentd--lighter)))
-              (setf (agentd--conversation-pending conversation)
-                    (list (agentd--make-entry :prompt "queued prompt")))
+              (should (equal " agentd:running" (agentd--lighter)))
+              (process-put process 'agentd-queued t)
               (should (equal " agentd:queued" (agentd--lighter)))
               (setq agentd--locked t)
               (should (equal " agentd:queued:locked" (agentd--lighter))))
@@ -396,11 +324,16 @@ BODY can refer to `root' and `conversation'."
               (setq default-directory "/agentd-test-elsewhere/")
               (should (null (agentd--lighter)))))
         (kill-buffer buffer)))
-    (let ((agentd-mode nil))
-      (should (null (agentd--lighter))))))
+    (let ((agentd-mode nil)
+          (buffer (generate-new-buffer " *agentd-test-buffer*")))
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq default-directory root)
+            (should (null (agentd--lighter))))
+        (kill-buffer buffer)))))
 
 (ert-deftest agentd-lighter-matches-project-subdirectories ()
-  (agentd-test--with-conversation
+  (agentd-test--with-process
     (let ((agentd-mode t)
           (sub (expand-file-name "sub/" root))
           (buffer (generate-new-buffer " *agentd-test-buffer*")))
@@ -408,9 +341,28 @@ BODY can refer to `root' and `conversation'."
       (unwind-protect
           (with-current-buffer buffer
             (setq default-directory sub)
-            (should (equal " agentd:idle" (agentd--lighter))))
+            (should (equal " agentd:running" (agentd--lighter))))
         (kill-buffer buffer)
         (delete-directory sub t)))))
+
+(ert-deftest agentd-lighter-prefers-the-closest-root ()
+  (agentd-test--with-process
+    (let* ((inner (expand-file-name "inner/" root))
+           (other (make-pipe-process :name "agentd-test-inner" :noquery t))
+           (agentd-mode t)
+           (buffer (generate-new-buffer " *agentd-test-buffer*")))
+      (make-directory inner t)
+      (unwind-protect
+          (progn
+            (process-put other 'agentd-root inner)
+            (with-current-buffer buffer
+              (setq default-directory inner)
+              (should (equal " agentd:running" (agentd--lighter)))
+              (should (equal inner (agentd--active-root
+                                    (agentd--canonical inner))))))
+        (delete-process other)
+        (kill-buffer buffer)
+        (delete-directory inner t)))))
 
 (provide 'agentd-test)
 ;;; agentd-test.el ends here
