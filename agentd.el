@@ -36,8 +36,9 @@
 ;; other functionality, use agentctl directly.
 ;;
 ;; `agentd-mode' is a global minor mode whose mode-line lighter shows the
-;; status of the project's running prompts, including those started by
-;; other clients.  It also governs file locking.
+;; activity of the project's daemon, `idle' or busy with a prompt,
+;; including prompts started by other clients.  It also governs file
+;; locking.
 
 ;;; Code:
 
@@ -115,9 +116,9 @@ invalidate the buffers' cached root keys."
 
 (defun agentd--set-activity (root activity)
   "Show ROOT's daemon ACTIVITY in its cached mode-line lighter.
-ACTIVITY is `running' or `queued' while a run is in flight and nil
-while the daemon is idle.  Redraw the mode lines when the lighter
-changed."
+ACTIVITY is `running' or `queued' while a run is in flight, `idle'
+while the daemon is up without one, and nil when no daemon is known.
+Redraw the mode lines when the lighter changed."
   (let* ((state (agentd--state root t))
          (lighter (agentd--make-lighter activity root)))
     (unless (equal lighter (cdr state))
@@ -139,8 +140,10 @@ changed."
          (state (agentd--state root)))
     (when state
       (setcar state (remq process (car state)))
+      ;; The daemon that ran the prompt usually stays up, idle; the
+      ;; refresh timer corrects this when it has exited.
       (unless (car state)
-        (agentd--set-activity root nil)))))
+        (agentd--set-activity root "idle")))))
 
 ;;;; File locking
 
@@ -427,7 +430,7 @@ daemon answers."
   "Return the root of the daemon inhabiting DIRECTORY and record its activity.
 Return nil when no daemon answers; nothing is recorded then."
   (when-let* ((status (agentd--daemon-status directory)))
-    (agentd--set-activity (car status) (cdr status))
+    (agentd--set-activity (car status) (or (cdr status) "idle"))
     (car status)))
 
 (defun agentd--refresh-daemons ()
@@ -441,7 +444,8 @@ client in flight keeps the status its records reported."
                  (push root roots)))
              agentd--states)
     (dolist (root roots)
-      (agentd--set-activity root (cdr (agentd--daemon-status root)))))
+      (let ((status (agentd--daemon-status root)))
+        (agentd--set-activity root (and status (or (cdr status) "idle"))))))
   ;; Retry buffers whose lookup found no daemon: one may have been started
   ;; since, and a cached nil root would otherwise hide it forever.
   (dolist (buffer (buffer-list))
@@ -467,11 +471,13 @@ client in flight keeps the status its records reported."
 ;;;###autoload
 (define-minor-mode agentd-mode
   "Global minor mode showing agentd activity in the mode line.
-In buffers whose project has a prompt in flight, the mode-line lighter
-shows its status, `running' or `queued'.  The lighter is looked up in a
-cache that this client updates from its prompts' records and, while
-Emacs is idle, from the daemons of the roots without a prompt in flight,
-so prompts submitted by other clients show up as well.
+In buffers whose project has a daemon, the mode-line lighter shows its
+activity: `running' or `queued' while a prompt is in flight and `idle'
+otherwise.  Nothing is shown in buffers whose project has no daemon.
+The lighter is looked up in a cache that this client updates from its
+prompts' records and, while Emacs is idle, from the daemons of the roots
+without a prompt in flight, so prompts submitted by other clients show
+up as well.
 
 The mode also governs file locking: while it is on, buffers visiting the
 files the agent edits are made read-only (see `agentd-lock-file-buffers'),

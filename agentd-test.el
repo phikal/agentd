@@ -468,13 +468,13 @@ BODY can refer to `root' and `process'."
             (with-current-buffer other
               (setq default-directory outside)
               ;; A directory outside the known root asks its own daemon,
-              ;; which answers without activity.
+              ;; which answers without activity: it is up and idle.
               (cl-letf (((symbol-function 'call-process)
                          (lambda (&rest _)
                            (insert (format "{\"daemon\":{\"root\":\"%s\"}}\n"
                                            outside))
                            0)))
-                (should (null (agentd--lighter))))
+                (should (equal " agentd:idle" (agentd--lighter))))
               ;; No daemon answers here at all.
               (setq default-directory missing)
               (cl-letf (((symbol-function 'call-process)
@@ -490,6 +490,7 @@ BODY can refer to `root' and `process'."
         (agentd--roots-version 0)
         (agentd-mode t)
         (activity "running")
+        (exited nil)
         (calls 0)
         (buffer (generate-new-buffer " *agentd-test-buffer*")))
     (unwind-protect
@@ -498,13 +499,15 @@ BODY can refer to `root' and `process'."
           (cl-letf (((symbol-function 'call-process)
                      (lambda (&rest _)
                        (setq calls (1+ calls))
-                       (insert (if activity
+                       (if exited
+                           1
+                         (insert (if activity
                                    (format (concat "{\"daemon\":{\"root\":\"%s\"},"
                                                    "\"activity\":\"%s\"}\n")
                                            root activity)
                                  (format "{\"daemon\":{\"root\":\"%s\"}}\n"
                                          root)))
-                       0)))
+                         0))))
             (should (equal " agentd:running" (agentd--lighter)))
             (should (= 1 calls))
             ;; The daemon is asked while Emacs is idle, so a run another
@@ -513,9 +516,14 @@ BODY can refer to `root' and `process'."
             (agentd--refresh-daemons)
             (should (= 2 calls))
             (should (equal " agentd:queued" (agentd--lighter)))
+            ;; An idle daemon keeps its lighter; an exited one loses it.
             (setq activity nil)
             (agentd--refresh-daemons)
             (should (= 3 calls))
+            (should (equal " agentd:idle" (agentd--lighter)))
+            (setq exited t)
+            (agentd--refresh-daemons)
+            (should (= 4 calls))
             (should (null (agentd--lighter)))))
       (kill-buffer buffer))))
 
@@ -558,7 +566,7 @@ BODY can refer to `root' and `process'."
               (agentd--record process '((type . "session")))
               (should (equal " agentd:running" (agentd--lighter)))
               (agentd--untrack process)
-              (should (null (agentd--lighter)))))
+              (should (equal " agentd:idle" (agentd--lighter)))))
         (kill-buffer buffer)
         (delete-directory sub t)))))
 
