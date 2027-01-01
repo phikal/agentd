@@ -380,7 +380,18 @@ let test_e2e_tools () =
       let tool_results =
         List.filter (fun j -> Jsonu.get_string "kind" j = Some "tool_result") records
       in
-      check int "three tool results" 3 (List.length tool_results))
+      check int "three tool results" 3 (List.length tool_results);
+      let file_edits =
+        List.filter_map
+          (fun j ->
+            if Jsonu.get_string "type" j = Some "file_edit" then
+              Jsonu.get_string "path" j
+            else None)
+          records
+      in
+      let path = Paths.resolve ~cwd:(Paths.canonical t.proj) "a.txt" in
+      check (list string) "file_edit records carry the absolute path"
+        [ path; path ] file_edits)
 
 (* Plain one-shot output shows tool annotations as they happen; an annotation states what the
    agent is doing instead of leaving only the final answer. *)

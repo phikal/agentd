@@ -286,6 +286,16 @@ the records the prompt appends as they are written
 plus a
 .Ql type=queued
 record (\(Fn ahead N\)) when the prompt had to wait behind another,
+a
+.Ql type=file_edit
+record carrying
+.Cm path
+after each
+.Cm write
+or
+.Cm edit
+.Cm tool_call
+record,
 and a closing
 .Ql type=result
 record carrying

@@ -420,6 +420,29 @@ let report_run_result ~mode ~verbose ~streamed ~was_interrupted (result : Jsonu.
 
 (* ---- One-shot run ---- *)
 
+(* A write or edit tool call names the file it changes in its arguments. Emit that target as a
+   record of its own, with the absolute path, so an editor client can lock the file without
+   parsing the tool's arguments or knowing its name. *)
+let file_edit_record ~cwd record =
+  match (Jsonu.get_string "kind" record, Jsonu.get_string "tool_name" record) with
+  | Some "tool_call", Some ("write" | "edit") -> (
+      match Jsonu.get_string "arguments" record with
+      | Some arguments -> (
+          match Jsonu.parse_opt arguments with
+          | Some args -> (
+              match Jsonu.get_string "path" args with
+              | Some path when path <> "" ->
+                  Some
+                    (Jsonu.obj
+                       [
+                         Jsonu.field "type" (`String "file_edit");
+                         Jsonu.field "path" (`String (Paths.resolve ~cwd path));
+                       ])
+              | _ -> None)
+          | None -> None)
+      | None -> None)
+  | _ -> None
+
 (* Write the record stream for one event, in [--json] mode. Returns whether the mode streams
    records at all, so a plain run falls through to its own rendering. *)
 let emit_event_record ~mode ~cwd event =
@@ -435,7 +458,9 @@ let emit_event_record ~mode ~cwd event =
              ~effort:(Jsonu.get_string "effort" event))
     | Some "item" -> (
         match Jsonu.get_obj "record" event with
-        | Some record -> print_record ~mode record
+        | Some record ->
+            print_record ~mode record;
+            Option.iter (print_record ~mode) (file_edit_record ~cwd record)
         | None -> ())
     | Some "retry" -> print_record ~mode (typed_record "retry" event)
     | Some "queued" -> print_record ~mode (typed_record "queued" event)
