@@ -85,13 +85,13 @@ Otherwise prefer the current project's root, then DIRECTORY itself."
 
 (cl-defstruct (agentd--state (:constructor agentd--make-state) (:copier nil))
   "What this client knows about one agentd root."
-  processes session lighter)
+  processes lighter)
 
 (defvar agentd--states (make-hash-table :test #'equal)
   "Map canonical roots to their `agentd--state'.
 The mode-line lighter of a root is cached there together with the
-prompts and the session, so drawing the mode line only looks up a
-buffer's root and returns the stored string.")
+prompts, so drawing the mode line only looks up a buffer's root and
+returns the stored string.")
 
 (defvar agentd--roots-version 0
   "Incremented whenever a root is added to `agentd--states'.
@@ -232,23 +232,12 @@ the text they were on instead of moving to the beginning."
 
 (defun agentd--record (process record)
   "Process one agentd JSON RECORD from PROCESS.
-Remember whether the run has a session, note when the daemon queues it,
-keep the result for the sentinel, and lock visited file buffers before
-the agent edits them."
+Note when the daemon starts or queues the run, keep the result for the
+sentinel, and lock visited file buffers before the agent edits them."
   (let ((root (process-get process 'agentd-root)))
     (pcase (alist-get 'type record)
-      ("session"
-       (let ((id (alist-get 'id record)))
-         (when (and id (not (string-empty-p id)))
-           (setf (agentd--state-session (agentd--state root t)) t)))
-       (agentd--set-activity root "running"))
+      ("session" (agentd--set-activity root "running"))
       ("result"
-       (let ((state (agentd--state root t))
-             (id (alist-get 'session_id record)))
-         ;; A run that fails before opening a session reports no session, so
-         ;; the next prompt has to start a new one instead of continuing.
-         (setf (agentd--state-session state)
-               (and id (not (string-empty-p id)) t)))
        (process-put process 'agentd-outcome
                     (or (alist-get 'outcome record) "error"))
        (process-put process 'agentd-error (alist-get 'error record)))
@@ -361,18 +350,11 @@ before closing the input."
        (when (process-live-p process) (delete-process process))
        (error "%s" (error-message-string err))))))
 
-(defun agentd--run-arguments (root prompt)
-  "Build `agentctl' arguments for PROMPT in ROOT.
-The prompt continues the directory's newest session once this client has
-seen one, and also while another prompt for ROOT is still in flight: the
-daemon runs a directory's prompts in order, so that session exists by the
-time this prompt starts."
-  (append (list "do" "--json")
-          (and (when-let* ((state (agentd--state root)))
-                 (or (agentd--state-session state)
-                     (agentd--state-processes state)))
-               (list "--continue"))
-          (list "--" prompt)))
+(defun agentd--run-arguments (prompt)
+  "Build `agentctl' arguments for PROMPT.
+Every prompt passes `--continue', which continues the directory's newest
+session when it has one and starts one otherwise."
+  (list "do" "--json" "--continue" "--" prompt))
 
 (defun agentd--start-run (root prompt &optional context)
   "Run PROMPT asynchronously for ROOT.
@@ -383,7 +365,7 @@ daemon queues them behind the run in progress."
       (let ((process
              (agentd--start-process
               root
-              (cons agentd-control-program (agentd--run-arguments root prompt))
+              (cons agentd-control-program (agentd--run-arguments prompt))
               context)))
         (agentd--track process)
         process)

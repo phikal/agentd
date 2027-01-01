@@ -26,11 +26,6 @@ BODY can refer to `root' and `process'."
     (while (and (process-live-p process) (< (float-time) deadline))
       (accept-process-output nil 0.05))))
 
-(defun agentd-test--session-known-p (root)
-  "Return non-nil when the client knows a session for ROOT."
-  (when-let* ((state (agentd--state root)))
-    (agentd--state-session state)))
-
 (ert-deftest agentd-canonical-directory-has-trailing-slash ()
   (let ((root (agentd--canonical temporary-file-directory)))
     (should (string-suffix-p "/" root))
@@ -52,17 +47,12 @@ BODY can refer to `root' and `process'."
             (should (equal root (agentd--default-root nested t)))))
       (delete-directory nested t))))
 
-(ert-deftest agentd-record-tracks-the-session ()
+(ert-deftest agentd-record-keeps-the-outcome-and-error ()
   (agentd-test--with-process
-    (agentd--record process '((type . "session") (id . "s1")))
-    (should (agentd-test--session-known-p root))
-    (agentd--record process '((type . "result") (outcome . "complete")
-                              (session_id . "s2")))
-    (should (agentd-test--session-known-p root))
+    (agentd--record process '((type . "result") (outcome . "complete")))
     (should (equal "complete" (process-get process 'agentd-outcome)))
     (agentd--record process '((type . "result") (outcome . "error")
                               (error . "boom")))
-    (should-not (agentd-test--session-known-p root))
     (should (equal "error" (process-get process 'agentd-outcome)))
     (should (equal "boom" (process-get process 'agentd-error)))))
 
@@ -80,10 +70,10 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-process-filter-handles-partial-records ()
   (agentd-test--with-process
     (process-put process 'agentd-partial "")
-    (agentd--process-filter process "{\"type\":\"session\",\"id\"")
-    (should-not (agentd-test--session-known-p root))
-    (agentd--process-filter process ":\"s1\"}\n")
-    (should (agentd-test--session-known-p root))))
+    (agentd--process-filter process "{\"type\":\"result\",\"outcome\":\"comp")
+    (should-not (process-get process 'agentd-outcome))
+    (agentd--process-filter process "lete\"}\n")
+    (should (equal "complete" (process-get process 'agentd-outcome)))))
 
 (ert-deftest agentd-process-filter-reports-malformed-records ()
   (agentd-test--with-process
@@ -95,27 +85,9 @@ BODY can refer to `root' and `process'."
         (agentd--process-filter process "{\"type\":\"session\"\n"))
       (should (string-match-p "^agentd: protocol error: " (car messages))))))
 
-(ert-deftest agentd-run-arguments-continue-a-known-session ()
-  (let ((agentd--states (make-hash-table :test #'equal))
-        (agentd--roots-version 0)
-        (root (agentd--canonical temporary-file-directory)))
-    (setf (agentd--state-session (agentd--state root t)) t)
-    (should (equal '("do" "--json" "--continue" "--" "do it")
-                   (agentd--run-arguments root "do it")))))
-
-(ert-deftest agentd-run-arguments-start-a-session-first ()
-  (let ((agentd--states (make-hash-table :test #'equal))
-        (agentd--roots-version 0)
-        (root (agentd--canonical temporary-file-directory)))
-    (should (equal '("do" "--json" "--" "plain")
-                   (agentd--run-arguments root "plain")))))
-
-(ert-deftest agentd-run-arguments-continue-behind-a-live-prompt ()
-  (agentd-test--with-process
-    ;; The daemon runs a directory's prompts in order, so the session of the
-    ;; prompt in flight exists by the time this one starts.
-    (should (equal '("do" "--json" "--continue" "--" "next")
-                   (agentd--run-arguments root "next")))))
+(ert-deftest agentd-run-arguments-always-continue ()
+  (should (equal '("do" "--json" "--continue" "--" "do it")
+                 (agentd--run-arguments "do it"))))
 
 (ert-deftest agentd-start-run-pipes-context-on-standard-input ()
   (let* ((root (agentd--canonical temporary-file-directory))
@@ -126,7 +98,7 @@ BODY can refer to `root' and `process'."
     (unwind-protect
         (progn
           (cl-letf (((symbol-function 'agentd--run-arguments)
-                     (lambda (_root _prompt)
+                     (lambda (_prompt)
                        (list "-c"
                              (concat "cat > "
                                      (shell-quote-argument capture)
@@ -150,7 +122,7 @@ BODY can refer to `root' and `process'."
          (agentd-control-program shell-file-name)
          (messages nil))
     (cl-letf (((symbol-function 'agentd--run-arguments)
-               (lambda (_root _prompt)
+               (lambda (_prompt)
                  (list "-c"
                        (concat "cat >/dev/null; printf diag >&2; "
                                "printf '{\"type\":\"result\",\"outcome\":\"complete\"}\\n'"))))
@@ -477,7 +449,7 @@ BODY can refer to `root' and `process'."
               (should (equal " agentd:running" (agentd--lighter)))
               (agentd--record process '((type . "queued") (ahead . 2)))
               (should (equal " agentd:queued" (agentd--lighter)))
-              (agentd--record process '((type . "session") (id . "s1")))
+              (agentd--record process '((type . "session")))
               (should (equal " agentd:running" (agentd--lighter)))
               (agentd--untrack process)
               (should (null (agentd--lighter)))))

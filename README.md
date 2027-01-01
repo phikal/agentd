@@ -51,12 +51,12 @@ own beyond the bare `> ` prompt it uses for interactive input.
 
 ## Queueing
 
-Each prompt is one `agentctl do --json` process with the region context piped to it on standard
-input. The first prompt of a directory starts its session, later ones pass `--continue` and so
-continue that session. Submitting a prompt while the directory's agent is busy needs no special
-handling in Emacs: the new process attaches to the daemon and waits there, behind the run in
-progress. The client keeps one entry per root, holding the prompts of this client that are in
-flight, whether the directory session is known, and the mode-line lighter cached for it.
+Each prompt is one `agentctl do --json --continue` process with the region context piped to it
+on standard input. `--continue` continues the directory's newest session when it has one and
+starts a session otherwise, so the client does not track sessions. Submitting a prompt while
+the directory's agent is busy needs no special handling in Emacs: the new process attaches to
+the daemon and waits there, behind the run in progress. The client keeps one entry per root,
+holding the prompts of this client that are in flight and the mode-line lighter cached for it.
 
 ## Mode line and file locking
 
