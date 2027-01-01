@@ -32,12 +32,12 @@
 ;; active, `agentd-do' sends the selected text along with a reference
 ;; to the visited file or buffer as prompt context.
 ;; `agentd-lock-file-buffers' makes visited file buffers read-only
-;; while the agent edits them.  For all other functionality, use
-;; agentctl directly.
+;; while the agent edits them, as long as `agentd-mode' is on.  For all
+;; other functionality, use agentctl directly.
 ;;
 ;; `agentd-mode' is a global minor mode whose mode-line lighter shows the
 ;; status of the project's running prompts, including those started by
-;; other clients.
+;; other clients.  It also governs file locking.
 
 ;;; Code:
 
@@ -58,7 +58,8 @@
   :type 'string)
 
 (defcustom agentd-lock-file-buffers t
-  "Temporarily make visited file buffers read-only while the agent edits them."
+  "Temporarily make visited file buffers read-only while the agent edits them.
+This takes effect only while `agentd-mode' is enabled."
   :type 'boolean)
 
 ;;;; Directories
@@ -154,15 +155,22 @@ changed."
 (defvar-local agentd--lock-overlay nil
   "Overlay over this buffer while agentd holds it locked read-only.")
 
+(defun agentd--locking-enabled-p ()
+  "Return non-nil when the agent may lock visited file buffers.
+Locking is part of `agentd-mode': nothing is locked while the mode is
+off, or while `agentd-lock-file-buffers' is nil."
+  (and (bound-and-true-p agentd-mode) agentd-lock-file-buffers))
+
 (defun agentd--lock-file (process path)
   "Temporarily lock for PROCESS the buffer visiting PATH.
 PATH is relative to the root of PROCESS unless absolute.  The buffer's
 contents are never changed: it is made read-only and highlighted with
 `agentd-locked'.  A buffer with unsaved user edits is left unlocked so
-the user can keep editing it."
+the user can keep editing it.  Locking is part of `agentd-mode': nothing
+is locked while the mode is off."
   (let* ((file (expand-file-name path (process-get process 'agentd-root)))
          (buffer (find-buffer-visiting file)))
-    (when (and agentd-lock-file-buffers buffer
+    (when (and (agentd--locking-enabled-p) buffer
                (not (buffer-local-value 'agentd--lock-overlay buffer)))
       (if (buffer-modified-p buffer)
           (message "agentd: %s has unsaved changes; leaving it unlocked"
@@ -182,6 +190,26 @@ the user can keep editing it."
           (message "agentd: locked %s while the agent edits it"
                    (buffer-name buffer)))))))
 
+(defun agentd--unlock-buffer (buffer read-only)
+  "Drop the lock on BUFFER and restore its READ-ONLY state."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when agentd--lock-overlay
+        (delete-overlay agentd--lock-overlay)
+        (setq agentd--lock-overlay nil))
+      (setq buffer-read-only read-only)
+      (force-mode-line-update))))
+
+(defun agentd--unlock-buffers ()
+  "Undo the read-only locks this client holds for its prompts.
+The buffers stay on their prompts' lock lists, so their external changes
+are still loaded when the prompts finish."
+  (maphash (lambda (_root state)
+             (dolist (process (agentd--state-processes state))
+               (dolist (lock (process-get process 'agentd-locks))
+                 (agentd--unlock-buffer (car lock) (cdr lock)))))
+           agentd--states))
+
 (defun agentd--release-file-locks (process)
   "Restore buffers locked by PROCESS and load their external changes.
 A clean buffer whose file changed is reverted with
@@ -193,15 +221,11 @@ the text they were on instead of moving to the beginning."
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (let ((modified (buffer-modified-p)))
-            (when agentd--lock-overlay
-              (delete-overlay agentd--lock-overlay)
-              (setq agentd--lock-overlay nil))
-            (setq buffer-read-only nil)
+            (agentd--unlock-buffer buffer nil)
             (when (and (not modified)
                        (not (verify-visited-file-modtime buffer)))
               (revert-buffer-with-fine-grain t t))
-            (setq buffer-read-only read-only)
-            (force-mode-line-update))))))
+            (agentd--unlock-buffer buffer read-only))))))
   (process-put process 'agentd-locks nil))
 
 ;;;; Processes and records
@@ -455,7 +479,11 @@ In buffers whose project has a prompt in flight, the mode-line lighter
 shows its status, `running' or `queued'.  The lighter is looked up in a
 cache that this client updates from its prompts' records and, while
 Emacs is idle, from the daemons of the roots it knows, so prompts
-submitted by other clients show up as well."
+submitted by other clients show up as well.
+
+The mode also governs file locking: while it is on, buffers visiting the
+files the agent edits are made read-only (see `agentd-lock-file-buffers'),
+and turning the mode off releases the locks this client holds."
   :global t
   :lighter (:eval (agentd--lighter))
   (when agentd--timer
@@ -464,6 +492,8 @@ submitted by other clients show up as well."
   (when agentd-mode
     (setq agentd--timer
           (run-with-idle-timer 1 t #'agentd--refresh-daemons)))
+  (unless agentd-mode
+    (agentd--unlock-buffers))
   (force-mode-line-update t))
 
 ;;;; Commands

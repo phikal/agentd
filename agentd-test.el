@@ -168,6 +168,7 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-lock-file-makes-buffer-read-only-and-restores-it ()
   (agentd-test--with-process
     (let* ((file (expand-file-name "notes.txt" root))
+           (agentd-mode t)
            (buffer (find-file-noselect file)))
       (unwind-protect
           (progn
@@ -193,6 +194,7 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-lock-file-reloads-changes-preserving-position ()
   (agentd-test--with-process
     (let* ((file (expand-file-name "notes.txt" root))
+           (agentd-mode t)
            (buffer (progn
                      (with-temp-file file (insert "one\ntwo\nthree\n"))
                      (find-file-noselect file))))
@@ -225,6 +227,7 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-lock-file-skips-buffers-with-unsaved-changes ()
   (agentd-test--with-process
     (let* ((file (expand-file-name "notes.txt" root))
+           (agentd-mode t)
            (buffer (find-file-noselect file)))
       (unwind-protect
           (progn
@@ -243,6 +246,50 @@ BODY can refer to `root' and `process'."
         (when (buffer-live-p buffer)
           (with-current-buffer buffer (set-buffer-modified-p nil))
           (kill-buffer buffer))
+        (when (file-exists-p file) (delete-file file))))))
+
+(ert-deftest agentd-lock-file-does-nothing-while-the-mode-is-off ()
+  (agentd-test--with-process
+    (let* ((file (expand-file-name "notes.txt" root))
+           (agentd-mode nil)
+           (buffer (find-file-noselect file)))
+      (unwind-protect
+          (progn
+            (agentd--record process
+                            (list (cons 'kind "tool_call")
+                                  (cons 'tool_name "write")
+                                  (cons 'arguments "{\"path\":\"notes.txt\"}")))
+            (with-current-buffer buffer
+              (should-not buffer-read-only)
+              (should-not agentd--lock-overlay))
+            (should (null (process-get process 'agentd-locks))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))
+        (when (file-exists-p file) (delete-file file))))))
+
+(ert-deftest agentd-turning-the-mode-off-releases-its-locks ()
+  (agentd-test--with-process
+    (let* ((file (expand-file-name "notes.txt" root))
+           (buffer (find-file-noselect file))
+           (was (default-value 'agentd-mode)))
+      (unwind-protect
+          (progn
+            (agentd-mode 1)
+            (agentd--record process
+                            (list (cons 'kind "tool_call")
+                                  (cons 'tool_name "write")
+                                  (cons 'arguments "{\"path\":\"notes.txt\"}")))
+            (with-current-buffer buffer
+              (should buffer-read-only))
+            (agentd-mode -1)
+            (with-current-buffer buffer
+              (should-not buffer-read-only)
+              (should-not agentd--lock-overlay))
+            ;; The prompt keeps the buffer on its lock list, so external
+            ;; changes are still loaded when it finishes.
+            (should (assoc buffer (process-get process 'agentd-locks)))
+            (agentd--release-file-locks process))
+        (set-default 'agentd-mode was)
+        (when (buffer-live-p buffer) (kill-buffer buffer))
         (when (file-exists-p file) (delete-file file))))))
 
 (ert-deftest agentd-do-submits-through-the-daemon-while-busy ()

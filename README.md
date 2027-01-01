@@ -33,7 +33,7 @@ support Tramp directories.
 | --- | --- | --- |
 | `agentd-do` | `d` | submit a prompt from the minibuffer with the active region as context |
 | `agentd-shell` | `s` | start `agentctl shell` in a comint buffer, or display its existing buffer |
-| `agentd-mode` | | global minor mode showing agentd status in the mode line |
+| `agentd-mode` | | global minor mode showing agentd status in the mode line and locking edited buffers |
 
 `agentd-do` and `agentd-shell` use the current project's root, else `default-directory`; with
 a prefix argument they prompt for a project. When the region is active, `agentd-do` reads the
@@ -76,6 +76,10 @@ buffer whose directory has no known root yet asks its daemon once.
 `agentd-locked` face, and loads clean external changes into it once the prompt finishes,
 preserving its position where the text still matches. A buffer with unsaved user edits is left
 unlocked so the user can keep editing it.
+
+Locking belongs to `agentd-mode`: nothing is locked while the mode is off, and turning the mode
+off releases the locks the client holds, leaving the buffers writable while their prompt keeps
+running.
 
 ## Tests
 
