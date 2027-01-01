@@ -407,7 +407,7 @@ other clients start show up as well.  A failed lookup is retried after
   "Return the root and activity of the daemon inhabiting DIRECTORY, or nil.
 Run `agentctl status --json' synchronously in DIRECTORY.  The value is
 a cons of the daemon's canonical root and its activity, `running' or
-`queued', with a nil activity while the daemon is idle, or nil when no
+`queued' while a run is in flight and `idle' otherwise, or nil when no
 daemon answers."
   (with-temp-buffer
     (when (condition-case nil
@@ -421,13 +421,14 @@ daemon answers."
                         :null-object nil :false-object nil))
              (root (alist-get 'root (alist-get 'daemon response))))
         (when root
-          (cons (agentd--canonical root) (alist-get 'activity response)))))))
+          (cons (agentd--canonical root)
+                (or (alist-get 'activity response) "idle")))))))
 
 (defun agentd--discover-root (directory)
   "Return the root of the daemon inhabiting DIRECTORY and record its activity.
 Return nil when no daemon answers; nothing is recorded then."
   (when-let* ((status (agentd--daemon-status directory)))
-    (agentd--set-activity (car status) (or (cdr status) "idle"))
+    (agentd--set-activity (car status) (cdr status))
     (car status)))
 
 (defun agentd--refresh-daemons ()
@@ -441,19 +442,19 @@ client in flight keeps the status its records reported."
                  (push root roots)))
              agentd--states)
     (dolist (root roots)
-      (let ((status (agentd--daemon-status root)))
-        (agentd--set-activity root (and status (or (cdr status) "idle"))))))
+      (agentd--set-activity root (cdr (agentd--daemon-status root)))))
   ;; Retry buffers whose lookup found no daemon: one may have been started
   ;; since, and a cached nil root would otherwise hide it forever.
   (dolist (buffer (buffer-list))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (let ((cache agentd--root-cache))
-          (when (and cache
-                     (equal (nth 0 cache) default-directory)
-                     (null (nth 2 cache)))
-            (when (agentd--buffer-root)
-              (force-mode-line-update t))))))))
+        (when (and agentd--root-cache
+                   (equal (nth 0 agentd--root-cache) default-directory)
+                   (null (nth 2 agentd--root-cache))
+                   ;; Look up the root again so the buffer's cache is
+                   ;; updated and the daemon recorded.
+                   (agentd--buffer-root))
+          (force-mode-line-update t))))))
 
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
