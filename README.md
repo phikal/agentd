@@ -1,12 +1,12 @@
 # Emacs front end
 
-`agentd.el` is an Emacs client for agentd, built on the same `agentctl do --json`,
-`agentctl continue --json`, and `agentctl --json` records as the terminal (`examples/tui`) and
+`agentd.el` is an Emacs client for agentd, built on the same `agentctl do --json` (with
+`--continue` for follow-up prompts) and `agentctl --json` records as the terminal (`examples/tui`) and
 web (`examples/web`) front ends. It keeps one conversation per project: a plain transcript styled like `agentctl shell` with
 highlighted tool calls and foldable tool output, a tabulated prompt queue, and provider, model,
 and effort selection. Further transcripts can be opened for other close-by buffers, and each
 behaves like the project's own. Nothing in the core is Emacs-aware; each prompt is one
-`agentctl` process (`do` for the first prompt, `continue` afterwards), and `agentctl` supplies
+`agentctl` process (`do` for the first prompt, `do --continue` afterwards), and `agentctl` supplies
 provider and model lists and daemon administration.
 
 It is a single file that requires only Emacs 28.1 or newer, `compat`, and `project`.

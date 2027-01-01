@@ -816,13 +816,14 @@ before closing the input."
 (defun agentd--run-arguments (conversation prompt)
   "Build `agentctl' arguments for PROMPT in CONVERSATION.
 The first prompt of a conversation runs `do' to start a session; once a
-session is known, later prompts run `continue' in the same directory."
+session is known, later prompts run `do --continue' in the same directory."
   (let ((session (agentd--conversation-session conversation))
         (provider (agentd--conversation-selected-provider conversation))
         (model (agentd--conversation-selected-model conversation))
         (effort (agentd--conversation-selected-effort conversation)))
     (append
-     (list (if (and session (not (string-empty-p session))) "continue" "do") "--json")
+     (list "do" "--json")
+     (and session (not (string-empty-p session)) (list "--continue"))
      (and provider (not (string-empty-p provider))
           (list "--provider" provider))
      (and model (not (string-empty-p model))

@@ -496,7 +496,7 @@ BODY can refer to `root', `conversation', `transcript', and `queue'."
   (let ((conversation (agentd--make-conversation
                        :root "/tmp/" :session "s1"
                        :selected-provider "openai" :selected-effort "high")))
-    (should (equal '("continue" "--json" "--provider" "openai"
+    (should (equal '("do" "--json" "--continue" "--provider" "openai"
                      "--effort" "high" "--" "do it")
                    (agentd--run-arguments conversation "do it")))
     (setf (agentd--conversation-session conversation) ""
