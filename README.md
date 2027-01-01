@@ -5,7 +5,7 @@
 web (`examples/web`) front ends. It submits prompts and starts `agentctl shell` in a comint
 buffer for following a conversation directly.
 
-It is a single file that requires only Emacs 28.1 or newer and `project`.
+It is a single file that requires Emacs 28.1 or newer, `project`, and `compat`.
 
 ## Setup
 

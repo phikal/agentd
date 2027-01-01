@@ -1,7 +1,7 @@
 ;;; agentd.el --- Emacs client for agentd  -*- lexical-binding: t; -*-
 
 ;; Version: 0
-;; Package-Requires: ((emacs "28.1") (project "0.9"))
+;; Package-Requires: ((emacs "28.1") (project "0.9") (compat "31"))
 ;; Keywords: convenience, tools, processes
 ;; SPDX-License-Identifier: AGPL-3.0-or-later
 
@@ -25,14 +25,15 @@
 ;; This is the Emacs integration for the agentd coding assistant
 ;; (https://phikal.github.io/agentd/).
 ;;
-;; `agentd-do' submits a prompt through `agentctl do' and `agentd-shell'
-;; starts `agentctl shell' in a comint buffer.  Each prompt is one
-;; `agentctl do --json' process; the daemon queues prompts that overlap
-;; within a directory, so submitting while the agent is busy is enough.
-;; When the region is active, `agentd-do' sends the selected text along
-;; with a reference to the visited file or buffer as prompt context.
-;; `agentd-lock-file-buffers' makes visited file buffers read-only while
-;; the agent edits them.
+;; `agentd-do' submits a prompt through `agentctl do' and
+;; `agentd-shell' starts `agentctl shell' in a comint buffer.  The
+;; daemon queues prompts that overlap within a directory, so
+;; submitting while the agent is busy is enough.  When the region is
+;; active, `agentd-do' sends the selected text along with a reference
+;; to the visited file or buffer as prompt context.
+;; `agentd-lock-file-buffers' makes visited file buffers read-only
+;; while the agent edits them.  For all other functionality, use
+;; agentctl directly.
 ;;
 ;; `agentd-mode' is a global minor mode whose mode-line lighter shows the
 ;; status of the project's running prompts.
@@ -44,6 +45,7 @@
 (require 'json)
 (require 'project)
 (require 'subr-x)
+(require 'compat)
 
 (defgroup agentd nil
   "Emacs client for the agentd daemon."
@@ -114,7 +116,7 @@ invalidate the buffers' cached root keys."
   (or (gethash root agentd--states)
       (and create
            (progn
-             (setq agentd--roots-version (1+ agentd--roots-version))
+             (incf agentd--roots-version)
              (puthash root (agentd--make-root-state :root root)
                       agentd--states)))))
 
@@ -124,9 +126,9 @@ invalidate the buffers' cached root keys."
          (status (let ((processes (agentd--root-state-processes state)))
                    (cond
                     ((null processes) nil)
-                    ((cl-some (lambda (process)
-                                (not (process-get process 'agentd-queued)))
-                              processes)
+                    ((any (lambda (process)
+                            (not (process-get process 'agentd-queued)))
+                          processes)
                      "running")
                     (t "queued")))))
     (setf (agentd--root-state-status state)
@@ -220,28 +222,25 @@ the agent edits them."
          (agentd--refresh-root state)))
       ("queued"
        (let ((state (agentd--state root t))
-             (ahead (or (alist-get 'ahead record) 1)))
+             (ahead (alist-get 'ahead record 1)))
          (process-put process 'agentd-queued t)
          (message "agentd: queued (%d %s ahead)" ahead
                   (if (= ahead 1) "run" "runs"))
          (agentd--refresh-root state)))
-      (_
-       (pcase (alist-get 'kind record)
-         ("tool_call"
-          (when (member (alist-get 'tool_name record) '("write" "edit"))
-            (let* ((arguments
-                    (condition-case nil
-                        (json-parse-string (or (alist-get 'arguments record) "")
-                                           :object-type 'hash-table
-                                           :array-type 'list
-                                           :null-object nil
-                                           :false-object nil)
-                      (json-parse-error nil)))
-                   (path (and (hash-table-p arguments)
-                              (gethash "path" arguments))))
-              (when (and (stringp path) (not (string-empty-p path)))
-                (agentd--lock-file process path)))))
-         (_ nil))))))
+      ((guard (equal (alist-get 'kind record) "tool_call"))
+       (when (member (alist-get 'tool_name record) '("write" "edit"))
+         (let* ((arguments
+                 (condition-case nil
+                     (json-parse-string (or (alist-get 'arguments record) "")
+                                        :object-type 'hash-table
+                                        :array-type 'list
+                                        :null-object nil
+                                        :false-object nil)
+                   (json-parse-error nil)))
+                (path (and (hash-table-p arguments)
+                           (gethash "path" arguments))))
+           (when (and (stringp path) (not (string-empty-p path)))
+             (agentd--lock-file process path))))))))
 
 (defun agentd--process-filter (process text)
   "Consume JSONL TEXT from PROCESS and process its records.
@@ -473,9 +472,9 @@ changes.  Without a prefix argument use the current project's root, else
 
 ;;;###autoload
 (defun agentd-shell (&optional directory)
-  "Start an `agentctl shell' for DIRECTORY in a comint buffer.
-If the directory's shell buffer already holds a live process, switch to
-it instead of starting another shell.  Interactively, use the current
+  "Start an \"agentctl shell\" for DIRECTORY in a comint buffer.
+If the directory's shell buffer already holds a live process, display it
+instead of starting another shell.  Interactively, use the current
 project's root, else `default-directory'.  With a prefix argument, prompt
 for a project."
   (interactive (list (agentd--default-root nil current-prefix-arg)))
