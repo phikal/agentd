@@ -2777,6 +2777,8 @@ let test_e2e_inspect_json () =
       check int "status --json exits 0 while busy" 0 (exit_code live);
       (match json_lines live.stdout with
       | [ j ] -> (
+          check (option string) "status --json reports the activity" (Some "running")
+            (Jsonu.get_string "activity" j);
           match Jsonu.get_list "runs" j with
           | Some runs ->
               let states =
@@ -2819,7 +2821,8 @@ let test_e2e_inspect_json () =
           check bool "status --json reports children, tasks, and idle runs as lists" true
             (Jsonu.get_list "children" j <> None
             && Jsonu.get_list "tasks" j <> None
-            && Jsonu.get_list "runs" j = Some [])
+            && Jsonu.get_list "runs" j = Some []
+            && Jsonu.get_string "activity" j = None)
       | _ -> fail "status --json must write one object");
       let plain_status = agentctl t [ "status"; t.proj ] [] in
       check bool "status plain reports the daemon id" true

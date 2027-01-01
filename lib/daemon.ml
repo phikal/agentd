@@ -967,6 +967,18 @@ let handle_status (st : state) conn ~id =
                Jsonu.field "pid" (`Int d.pid);
              ])
   in
+  (* Only runs in flight: a finished run belongs to the journal and the session, not to the
+     daemon's present state.  Their aggregate activity saves a client from deriving it from
+     [runs]; it is absent while the daemon is idle. *)
+  let runs =
+    Runs.list st.runs () |> List.filter (fun (run : Runs.summary) -> run.status <> Runs.Finished)
+  in
+  let activity =
+    if runs = [] then None
+    else if List.exists (fun (run : Runs.summary) -> run.status = Runs.Running) runs then
+      Some "running"
+    else Some "queued"
+  in
   Protocol.send conn
     (Protocol.result ~id
        [
@@ -986,13 +998,8 @@ let handle_status (st : state) conn ~id =
                          (`String (Task.status_text (Eio.Mutex.use_ro t.mutex (fun () -> t.status))));
                      ])
                  (Hashtbl.fold (fun _ t acc -> t :: acc) st.tasks.tasks [])));
-         (* Only runs in flight: a finished run belongs to the journal and the session, not to
-            the daemon's present state. *)
-         Jsonu.field "runs"
-           (`List
-              (Runs.list st.runs ()
-               |> List.filter (fun (run : Runs.summary) -> run.status <> Runs.Finished)
-               |> List.map run_summary_json));
+         Jsonu.f_string "activity" activity;
+         Jsonu.field "runs" (`List (List.map run_summary_json runs));
        ])
 
 let handle_selection (st : state) conn ~id =

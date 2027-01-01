@@ -330,7 +330,10 @@ write the daemon's status response as one JSON object with
 .Cm daemon , version , protocol , children , tasks ,
 and
 .Cm runs
-fields.
+fields, plus
+.Cm activity
+.Pq Cm running No or Cm queued
+while a run is in flight.
 .It Cm queue Op Ar directory
 .It Cm queue delete Ar run-id
 List the runs the daemon inhabiting
