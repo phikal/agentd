@@ -68,6 +68,10 @@ holds the buffer's closest prompt behind another run, and nothing while the proj
 help echo names the directory the status belongs to and, while a buffer is locked, why it is
 read-only.
 
+Prompts submitted by this client are tracked through their processes. When a buffer has none in
+flight, the lighter asks the daemon for its runs in flight by running `agentctl status --json'
+synchronously, so prompts submitted from the terminal or another client show up as well.
+
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
 `write` or `edit` tool call targets that file, marking it `:locked` in the lighter with a
 warning face, and reverts clean external changes once the prompt finishes. A buffer with

@@ -36,7 +36,8 @@
 ;; agentctl directly.
 ;;
 ;; `agentd-mode' is a global minor mode whose mode-line lighter shows the
-;; status of the project's running prompts.
+;; status of the project's running prompts, including those started by
+;; other clients.
 
 ;;; Code:
 
@@ -390,21 +391,52 @@ was added."
               (list default-directory agentd--roots-version root))
         root))))
 
+(defun agentd--daemon-status (directory)
+  "Return the root and status of the daemon inhabiting DIRECTORY, or nil.
+Run `agentctl status --json' synchronously in DIRECTORY.  The value is
+a cons of the daemon's canonical root and `running' or `queued' for the
+runs it has in flight, or nil when no daemon answers or none is in
+flight."
+  (with-temp-buffer
+    (when (condition-case nil
+              (let ((default-directory directory))
+                (zerop (call-process agentd-control-program nil t nil
+                                     "status" "--json")))
+            (error nil))
+      (goto-char (point-min))
+      (let* ((response (json-parse-buffer
+                        :object-type 'alist :array-type 'list
+                        :null-object nil :false-object nil))
+             (runs (alist-get 'runs response))
+             (root (alist-get 'root (alist-get 'daemon response))))
+        (when (and runs root)
+          (cons (agentd--canonical root)
+                (if (cl-some (lambda (run)
+                               (equal "running" (alist-get 'state run)))
+                             runs)
+                    "running"
+                  "queued")))))))
+
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
   (when (bound-and-true-p agentd-mode)
     (let ((root (agentd--buffer-root)))
-      (when root
-        (if agentd--locked
-            (agentd--make-lighter (agentd--status root) root t)
-          (cdr (gethash root agentd--states)))))))
+      (or (when root
+            (if agentd--locked
+                (agentd--make-lighter (agentd--status root) root t)
+              (cdr (gethash root agentd--states))))
+          (let ((daemon (agentd--daemon-status default-directory)))
+            (when daemon
+              (agentd--make-lighter (cdr daemon) (car daemon) agentd--locked)))))))
 
 ;;;###autoload
 (define-minor-mode agentd-mode
   "Global minor mode showing agentd activity in the mode line.
 In buffers whose project has a prompt in flight, the mode-line lighter
 shows its status, `running' or `queued', followed by `:locked' while the
-buffer is locked read-only because the agent edits its file."
+buffer is locked read-only because the agent edits its file.  Prompts
+submitted by other clients are discovered from the daemon with
+`agentctl status'."
   :global t
   :lighter (:eval (agentd--lighter))
   (force-mode-line-update t))

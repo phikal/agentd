@@ -440,6 +440,34 @@ BODY can refer to `root' and `process'."
         (kill-buffer buffer)
         (delete-directory inner t)))))
 
+(ert-deftest agentd-lighter-reports-other-clients-runs ()
+  (let ((root (agentd--canonical temporary-file-directory))
+        (agentd--states (make-hash-table :test #'equal))
+        (agentd-mode t)
+        (buffer (generate-new-buffer " *agentd-test-buffer*")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (setq default-directory root)
+          (cl-letf (((symbol-function 'call-process)
+                     (lambda (&rest _)
+                       (insert (format (concat "{\"daemon\":{\"root\":\"%s\"},"
+                                              "\"runs\":[{\"state\":\"queued\"},"
+                                              "{\"state\":\"running\"}]}\n")
+                                       root))
+                       0)))
+            (should (equal " agentd:running" (agentd--lighter))))
+          ;; No run in flight: no lighter, and a failed query is ignored.
+          (cl-letf (((symbol-function 'call-process)
+                     (lambda (&rest _)
+                       (insert (format "{\"daemon\":{\"root\":\"%s\"},\"runs\":[]}\n"
+                                       root))
+                       0)))
+            (should (null (agentd--lighter))))
+          (cl-letf (((symbol-function 'call-process)
+                     (lambda (&rest _) 1)))
+            (should (null (agentd--lighter)))))
+      (kill-buffer buffer))))
+
 (ert-deftest agentd-buffer-root-caches-the-lookup-key ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (inner (agentd--canonical (expand-file-name "inner/" root)))
