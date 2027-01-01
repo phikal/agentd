@@ -83,46 +83,40 @@ Otherwise prefer the current project's root, then DIRECTORY itself."
 ;;;; Root states
 
 (defvar agentd--states (make-hash-table :test #'equal)
-  "Map canonical roots to their live processes and mode-line lighter.
-Each value is a cons cell whose car is the list of live prompt processes
-rooted there and whose cdr is the lighter built for them, or nil while
-none is live.")
+  "Map canonical roots to their live prompt processes.")
 
 (defvar agentd--sessions (make-hash-table :test #'equal)
   "Canonical roots whose directory session this client has seen.
 A prompt in such a root continues the directory's newest session with
 `--continue'.")
 
-(defvar agentd--roots-version 0
-  "Incremented whenever a root is added to `agentd--states'.
-Buffers use it to notice that their cached lookup key is stale.")
-
 (defvar agentd--history nil
   "Prompt history for `agentctl do', newest first.")
 
-(defun agentd--state (root &optional create)
-  "Return the state of ROOT, or nil.
-The state is a cons of ROOT's live prompt processes and its mode-line
-lighter.  With CREATE non-nil, add ROOT when it is missing and
-invalidate the buffers' cached root keys."
-  (or (gethash root agentd--states)
-      (and create
-           (progn
-             (incf agentd--roots-version)
-             (puthash root (cons nil nil) agentd--states)))))
+(defvar agentd--status-cache (make-hash-table :test #'equal)
+  "Map directories to the answer `agentd--daemon-status' got there.
+Each value is a cons of the time of the query and its result, which is
+nil when no daemon answers or none of its runs is in flight.")
 
-(defun agentd--status (root)
-  "Return the mode-line status for ROOT's prompts, or nil while idle.
-The status is `running' while one of its processes runs and `queued'
-while all of them wait in the daemon's queue."
-  (let ((processes (car (gethash root agentd--states))))
-    (cond
-     ((null processes) nil)
-     ((any (lambda (process)
-             (not (process-get process 'agentd-queued)))
-           processes)
-      "running")
-     (t "queued"))))
+(defvar agentd--status-interval 0.5
+  "Seconds to reuse a daemon's status before asking for it again.")
+
+(defun agentd--invalidate-status ()
+  "Forget cached daemon statuses and redraw the mode lines."
+  (clrhash agentd--status-cache)
+  (force-mode-line-update t))
+
+(defun agentd--track (process)
+  "Record PROCESS as a live prompt process of its root."
+  (let ((root (process-get process 'agentd-root)))
+    (puthash root (cons process (gethash root agentd--states)) agentd--states))
+  (agentd--invalidate-status))
+
+(defun agentd--untrack (process)
+  "Drop PROCESS from the live prompt processes of its root."
+  (let ((root (process-get process 'agentd-root)))
+    (puthash root (remq process (gethash root agentd--states)) agentd--states))
+  (agentd--invalidate-status))
 
 (defun agentd--make-lighter (status root &optional locked)
   "Return the mode-line lighter for STATUS in ROOT.
@@ -137,12 +131,6 @@ the agent edits its file."
          (format "agentd: %s in %s; this buffer is read-only while the agent edits it"
                  status root)
        (format "agentd: %s in %s" status root)))))
-
-(defun agentd--refresh-root (root)
-  "Recompute ROOT's stored mode-line lighter from its live processes."
-  (let ((state (agentd--state root t)))
-    (setcdr state (agentd--make-lighter (agentd--status root) root)))
-  (force-mode-line-update t))
 
 ;;;; File locking
 
@@ -200,27 +188,24 @@ the agent edits them."
       ("session"
        (let ((id (alist-get 'id record)))
          (when (and id (not (string-empty-p id)))
-           (puthash root t agentd--sessions))
-         (process-put process 'agentd-queued nil)
-         (agentd--refresh-root root)))
+           (puthash root t agentd--sessions)))
+       (agentd--invalidate-status))
       ("result"
        (let ((id (alist-get 'session_id record)))
          ;; A run that fails before opening a session reports no session, so
          ;; the next prompt has to start a new one instead of continuing.
          (if (and id (not (string-empty-p id)))
              (puthash root t agentd--sessions)
-           (remhash root agentd--sessions))
-         (process-put process 'agentd-outcome
-                      (or (alist-get 'outcome record) "error"))
-         (process-put process 'agentd-error (alist-get 'error record))
-         (process-put process 'agentd-queued nil)
-         (agentd--refresh-root root)))
+           (remhash root agentd--sessions)))
+       (process-put process 'agentd-outcome
+                    (or (alist-get 'outcome record) "error"))
+       (process-put process 'agentd-error (alist-get 'error record))
+       (agentd--invalidate-status))
       ("queued"
        (let ((ahead (alist-get 'ahead record 1)))
-         (process-put process 'agentd-queued t)
          (message "agentd: queued (%d %s ahead)" ahead
                   (if (= ahead 1) "run" "runs"))
-         (agentd--refresh-root root)))
+         (agentd--invalidate-status)))
       ((guard (equal (alist-get 'kind record) "tool_call"))
        (when (member (alist-get 'tool_name record) '("write" "edit"))
          (let* ((arguments
@@ -266,12 +251,7 @@ An incomplete final line stays in PROCESS until more output arrives."
           (stderr (or (process-get (process-get process 'agentd-stderr)
                                    'agentd-stderr)
                       "")))
-      (process-put process 'agentd-queued nil)
-      (let* ((root (process-get process 'agentd-root))
-             (state (agentd--state root)))
-        (when state
-          (setcar state (remq process (car state)))
-          (agentd--refresh-root root)))
+      (agentd--untrack process)
       (agentd--release-file-locks process)
       (message "agentd: %s"
                (cond
@@ -336,12 +316,11 @@ The prompt continues the directory's newest session once this client has
 seen one, and also while another prompt for ROOT is still in flight: the
 daemon runs a directory's prompts in order, so that session exists by the
 time this prompt starts."
-  (let ((state (agentd--state root)))
-    (append (list "do" "--json")
-            (and (or (gethash root agentd--sessions)
-                     (car state))
-                 (list "--continue"))
-            (list "--" prompt))))
+  (append (list "do" "--json")
+          (and (or (gethash root agentd--sessions)
+                   (gethash root agentd--states))
+               (list "--continue"))
+          (list "--" prompt)))
 
 (defun agentd--start-run (root prompt &optional context)
   "Run PROMPT asynchronously for ROOT.
@@ -354,10 +333,7 @@ daemon queues them behind the run in progress."
               root
               (cons agentd-control-program (agentd--run-arguments root prompt))
               context)))
-        (let* ((root (process-get process 'agentd-root))
-               (state (agentd--state root t)))
-          (setcar state (cons process (car state)))
-          (agentd--refresh-root root))
+        (agentd--track process)
         process)
     (error
      (message "agentd: %s" (error-message-string err))
@@ -365,38 +341,24 @@ daemon queues them behind the run in progress."
 
 ;;;; Mode line indication
 
-(defvar-local agentd--root-cache nil
-  "Cached lookup key for this buffer's mode-line status.
-A list of the `default-directory' it was resolved for, the value of
-`agentd--roots-version' then, and the root key itself.")
-
-(defun agentd--buffer-root ()
-  "Return the `agentd--states' key for the current buffer, or nil.
-The key is the closest root containing `default-directory', cached
-buffer-locally and recomputed only when the directory changed or a root
-was added."
-  (let ((cache agentd--root-cache))
-    (if (and cache
-             (equal (nth 0 cache) default-directory)
-             (= (nth 1 cache) agentd--roots-version))
-        (nth 2 cache)
-      (let ((directory (agentd--canonical default-directory))
-            root)
-        (maphash (lambda (candidate _state)
-                   (when (and (string-prefix-p candidate directory)
-                              (or (null root) (> (length candidate) (length root))))
-                     (setq root candidate)))
-                 agentd--states)
-        (setq agentd--root-cache
-              (list default-directory agentd--roots-version root))
-        root))))
-
 (defun agentd--daemon-status (directory)
   "Return the root and activity of the daemon inhabiting DIRECTORY, or nil.
-Run `agentctl status --json' synchronously in DIRECTORY.  The value is
-a cons of the daemon's canonical root and its activity, `running' or
+Run `agentctl status --json' synchronously in DIRECTORY, reusing the
+answer of the last `agentd--status-interval' seconds.  The value is a
+cons of the daemon's canonical root and its activity, `running' or
 `queued', or nil when no daemon answers or none of its runs is in
 flight."
+  (let ((cached (gethash directory agentd--status-cache)))
+    (if (and cached
+             (< (- (float-time) (car cached)) agentd--status-interval))
+        (cdr cached)
+      (let ((status (agentd--query-daemon-status directory)))
+        (puthash directory (cons (float-time) status) agentd--status-cache)
+        status))))
+
+(defun agentd--query-daemon-status (directory)
+  "Ask the daemon inhabiting DIRECTORY for its root and activity.
+Return the answer `agentd--daemon-status' documents."
   (with-temp-buffer
     (when (condition-case nil
               (let ((default-directory directory))
@@ -415,14 +377,8 @@ flight."
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
   (when (bound-and-true-p agentd-mode)
-    (let ((root (agentd--buffer-root)))
-      (or (when root
-            (if agentd--locked
-                (agentd--make-lighter (agentd--status root) root t)
-              (cdr (gethash root agentd--states))))
-          (let ((daemon (agentd--daemon-status default-directory)))
-            (when daemon
-              (agentd--make-lighter (cdr daemon) (car daemon) agentd--locked)))))))
+    (when-let* ((daemon (agentd--daemon-status default-directory)))
+      (agentd--make-lighter (cdr daemon) (car daemon) agentd--locked))))
 
 ;;;###autoload
 (define-minor-mode agentd-mode

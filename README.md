@@ -55,10 +55,9 @@ Each prompt is one `agentctl do --json` process with the region context piped to
 input. The first prompt of a directory starts its session, later ones pass `--continue` and so
 continue that session. Submitting a prompt while the directory's agent is busy needs no special
 handling in Emacs: the new process attaches to the daemon and waits there, behind the run in
-progress. The client keeps each root's live processes and the mode-line lighter for their status
-in one table, and whether its session is known in another, so drawing the mode line only looks up
-a buffer-local cached root key and returns the string already built there. The lighter of a
-read-only locked buffer is rebuilt on demand.
+progress. The client remembers each root's live processes in one table and whether its session
+is known in another, so a follow-up prompt continues the session while the root has a prompt in
+flight.
 
 ## Mode line and file locking
 
@@ -68,9 +67,11 @@ holds the buffer's closest prompt behind another run, and nothing while the proj
 help echo names the directory the status belongs to and, while a buffer is locked, why it is
 read-only.
 
-Prompts submitted by this client are tracked through their processes. When a buffer has none in
-flight, the lighter asks the daemon for its activity by running `agentctl status --json`
-synchronously, so prompts submitted from the terminal or another client show up as well.
+The lighter asks the daemon inhabiting the buffer's directory for its activity by running
+`agentctl status --json` synchronously, so prompts submitted from the terminal or another client
+show up as well. The answer is reused for `agentd--status-interval` seconds and dropped whenever
+one of this client's own prompts reports a change, so that drawing the mode line does not start a
+process on every redisplay.
 
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
 `write` or `edit` tool call targets that file, marking it `:locked` in the lighter with a
