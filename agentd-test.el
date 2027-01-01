@@ -26,6 +26,10 @@ BODY can refer to `root', `conversation', and `queue'."
     (error "No queue entry containing %S" prompt))
   (beginning-of-line))
 
+(defun agentd-test--pending-prompts (conversation)
+  "Return the prompts queued in CONVERSATION."
+  (mapcar #'agentd--entry-prompt (agentd--conversation-pending conversation)))
+
 (ert-deftest agentd-canonical-directory-has-trailing-slash ()
   (let ((root (agentd--canonical temporary-file-directory)))
     (should (string-suffix-p "/" root))
@@ -40,24 +44,18 @@ BODY can refer to `root', `conversation', and `queue'."
           (cl-letf (((symbol-function 'agentd--project-root)
                      (lambda (&optional _directory) root)))
             (should (equal root (agentd--default-root nested))))
-          (cl-letf (((symbol-function 'agentd--read-project)
-                     (lambda (&optional _directory) root)))
+          (cl-letf (((symbol-function 'project-prompt-project-dir)
+                     (lambda (&rest _) root)))
             (should (equal root (agentd--default-root nested t)))))
       (delete-directory nested t))))
 
 (ert-deftest agentd-record-tracks-session-and-result ()
   (agentd-test--with-conversation
-    (agentd--record conversation '((type . "session") (id . "s1")
-                                   (provider . "openai") (model . "gpt")))
+    (agentd--record conversation '((type . "session") (id . "s1")))
     (should (equal "s1" (agentd--conversation-session conversation)))
-    (should (equal "openai" (agentd--conversation-provider conversation)))
-    (should (equal "gpt" (agentd--conversation-model conversation)))
     (agentd--record conversation '((type . "result") (outcome . "error")
-                                   (error . "boom") (session_id . "s2")
-                                   (provider . "anthropic") (model . "claude")))
+                                   (error . "boom") (session_id . "s2")))
     (should (equal "s2" (agentd--conversation-session conversation)))
-    (should (equal "anthropic" (agentd--conversation-provider conversation)))
-    (should (equal "claude" (agentd--conversation-model conversation)))
     (should (equal "error" (agentd--conversation-outcome conversation)))
     (should (equal "boom" (agentd--conversation-error conversation)))))
 
@@ -77,44 +75,38 @@ BODY can refer to `root', `conversation', and `queue'."
 
 (ert-deftest agentd-process-filter-handles-partial-records ()
   (agentd-test--with-conversation
-    (let ((process (make-pipe-process :name "agentd-test-filter" :noquery t))
-          (work (generate-new-buffer " *agentd-test-json*")))
+    (let ((process (make-pipe-process :name "agentd-test-filter" :noquery t)))
       (unwind-protect
           (progn
             (process-put process 'agentd-conversation conversation)
-            (process-put process 'agentd-buffer work)
+            (process-put process 'agentd-partial "")
             (agentd--process-filter process "{\"type\":\"session\",\"id\"")
             (should-not (agentd--conversation-session conversation))
-            (agentd--process-filter process ":\"s1\",\"model\":\"gpt\"}\n")
-            (should (equal "s1" (agentd--conversation-session conversation)))
-            (should (equal "gpt" (agentd--conversation-model conversation))))
-        (delete-process process)
-        (when (buffer-live-p work) (kill-buffer work))))))
+            (agentd--process-filter process ":\"s1\"}\n")
+            (should (equal "s1" (agentd--conversation-session conversation))))
+        (delete-process process)))))
 
-(ert-deftest agentd-flush-partial-reports-protocol-error ()
+(ert-deftest agentd-process-filter-reports-malformed-records ()
   (agentd-test--with-conversation
-    (let ((process (make-pipe-process :name "agentd-test-flush" :noquery t))
-          (work (generate-new-buffer " *agentd-test-json*"))
+    (let ((process (make-pipe-process :name "agentd-test-filter" :noquery t))
           (messages nil))
       (unwind-protect
           (progn
             (process-put process 'agentd-conversation conversation)
-            (process-put process 'agentd-buffer work)
-            (agentd--process-filter process "{\"type\":\"session\"")
+            (process-put process 'agentd-partial "")
             (cl-letf (((symbol-function 'message)
                        (lambda (format &rest args)
                          (push (apply #'format format args) messages))))
-              (agentd--flush-partial process))
+              (agentd--process-filter process "{\"type\":\"session\"\n"))
             (should (string-match-p "^agentd: protocol error: "
                                     (car messages))))
-        (delete-process process)
-        (when (buffer-live-p work) (kill-buffer work))))))
+        (delete-process process)))))
 
 (ert-deftest agentd-run-arguments-build-the-command-line ()
   (let ((conversation (agentd--make-conversation :root "/tmp/" :session "s1")))
     (should (equal '("do" "--json" "--continue" "--" "do it")
                    (agentd--run-arguments conversation "do it")))
-    (setf (agentd--conversation-session conversation) "")
+    (setf (agentd--conversation-session conversation) nil)
     (should (equal '("do" "--json" "--" "plain")
                    (agentd--run-arguments conversation "plain")))))
 
@@ -224,8 +216,11 @@ BODY can refer to `root', `conversation', and `queue'."
                    (push (apply #'format format args) messages))))
         (should (= 1 (agentd--enqueue conversation "first")))
         (should (= 2 (agentd--enqueue conversation "second")))))
-    (should (equal '((1 . "first") (2 . "second"))
-                   (agentd--conversation-pending conversation)))
+    (should (equal '(1 2)
+                   (mapcar #'agentd--entry-id
+                           (agentd--conversation-pending conversation))))
+    (should (equal '("first" "second")
+                   (agentd-test--pending-prompts conversation)))
     (with-current-buffer queue
       (should (string-match-p "first" (buffer-string)))
       (should (string-match-p "second" (buffer-string))))))
@@ -233,15 +228,17 @@ BODY can refer to `root', `conversation', and `queue'."
 (ert-deftest agentd-start-next-skips-blank-entries ()
   (agentd-test--with-conversation
     (setf (agentd--conversation-pending conversation)
-          '((1 . "   ") (2 . "second") (3 . "third")))
+          (list (agentd--make-entry :id 1 :prompt "   ")
+                (agentd--make-entry :id 2 :prompt "second")
+                (agentd--make-entry :id 3 :prompt "third")))
     (let (started)
       (cl-letf (((symbol-function 'agentd--start-run)
                  (lambda (_conversation prompt &optional _context)
                    (setq started prompt))))
         (agentd--start-next conversation))
       (should (equal "second" started))
-      (should (equal '((3 . "third"))
-                     (agentd--conversation-pending conversation))))))
+      (should (equal '("third")
+                     (agentd-test--pending-prompts conversation))))))
 
 (ert-deftest agentd-start-next-keeps-queued-context ()
   (agentd-test--with-conversation
@@ -253,10 +250,11 @@ BODY can refer to `root', `conversation', and `queue'."
                    (setq started (list prompt context)))))
         (agentd--start-next conversation))
       (should (equal '("first" nil) started))
-      (should (equal '((2 . "second"))
-                     (agentd--conversation-pending conversation)))
+      (should (equal '("second")
+                     (agentd-test--pending-prompts conversation)))
       (should (equal "context body"
-                     (agentd--queue-entry-context conversation 2))))))
+                     (agentd--entry-context
+                      (car (agentd--conversation-pending conversation))))))))
 
 (ert-deftest agentd-kill-entry-deletes-entry-at-point ()
   (agentd-test--with-conversation
@@ -265,8 +263,8 @@ BODY can refer to `root', `conversation', and `queue'."
     (with-current-buffer queue
       (agentd-test--goto-queue-entry "first")
       (call-interactively #'agentd-kill-entry))
-    (should (equal '((2 . "second"))
-                   (agentd--conversation-pending conversation)))))
+    (should (equal '("second")
+                   (agentd-test--pending-prompts conversation)))))
 
 (ert-deftest agentd-queue-shows-entry-ids-and-prompts ()
   (agentd-test--with-conversation
@@ -278,44 +276,41 @@ BODY can refer to `root', `conversation', and `queue'."
       (should (string-match-p "^1 +first$" (buffer-string)))
       (should (string-match-p "^2 +second$" (buffer-string))))))
 
-(ert-deftest agentd-submit-or-edit-queues-while-running ()
+(ert-deftest agentd-submit-queues-while-running ()
   (agentd-test--with-conversation
-    (let ((agentd--history nil)
-          (process (make-pipe-process :name "agentd-test-busy" :noquery t)))
+    (let ((process (make-pipe-process :name "agentd-test-busy" :noquery t)))
       (unwind-protect
           (progn
             (setf (agentd--conversation-process conversation) process)
-            (agentd--submit-or-edit conversation "first prompt")
-            (agentd--submit-or-edit conversation "second\nprompt")
-            (should (equal '((1 . "first prompt") (2 . "second\nprompt"))
-                           (agentd--conversation-pending conversation)))
+            (agentd--submit conversation "first prompt")
+            (agentd--submit conversation "second\nprompt")
+            (should (equal '("first prompt" "second\nprompt")
+                           (agentd-test--pending-prompts conversation)))
             (with-current-buffer queue
               (should (string-match-p "first prompt" (buffer-string)))
               (should (string-match-p "second prompt" (buffer-string)))))
         (delete-process process)))))
 
-(ert-deftest agentd-submit-or-edit-runs-when-idle ()
+(ert-deftest agentd-submit-runs-when-idle ()
   (agentd-test--with-conversation
-    (let ((agentd--history nil)
-          (started nil))
+    (let ((started nil))
       (cl-letf (((symbol-function 'agentd--start-run)
                  (lambda (_conversation prompt &optional context)
                    (setq started (list prompt context)))))
-        (agentd--submit-or-edit conversation "hello" "context"))
+        (agentd--submit conversation "hello" "context"))
       (should (equal '("hello" "context") started))
-      (should (null (agentd--conversation-pending conversation)))
-      (should (equal '("hello") agentd--history)))))
+      (should (null (agentd--conversation-pending conversation))))))
 
-(ert-deftest agentd-submit-or-edit-keeps-context-through-the-queue ()
+(ert-deftest agentd-submit-keeps-context-through-the-queue ()
   (agentd-test--with-conversation
-    (let ((agentd--history nil)
-          (process (make-pipe-process :name "agentd-test-busy" :noquery t)))
+    (let ((process (make-pipe-process :name "agentd-test-busy" :noquery t)))
       (unwind-protect
           (progn
             (setf (agentd--conversation-process conversation) process)
-            (agentd--submit-or-edit conversation "first" "first context")
+            (agentd--submit conversation "first" "first context")
             (should (equal "first context"
-                           (agentd--queue-entry-context conversation 1)))
+                           (agentd--entry-context
+                            (car (agentd--conversation-pending conversation)))))
             (should (equal "running"
                            (agentd--conversation-status conversation))))
         (delete-process process)))))
@@ -327,8 +322,7 @@ BODY can refer to `root', `conversation', and `queue'."
       (kill-buffer queue)
       (cl-letf (((symbol-function 'display-buffer)
                  (lambda (buffer &rest _) (setq displayed buffer))))
-        (let ((agentd--buffer-conversation conversation))
-          (agentd-queue root)))
+        (agentd-queue root))
       (unwind-protect
           (progn
             (should (buffer-live-p displayed))
@@ -409,7 +403,7 @@ BODY can refer to `root', `conversation', and `queue'."
               (setq default-directory root)
               (should (equal " agentd:idle" (agentd--lighter)))
               (setf (agentd--conversation-pending conversation)
-                    '((1 . "queued prompt")))
+                    (list (agentd--make-entry :id 1 :prompt "queued prompt")))
               (should (equal " agentd:queued" (agentd--lighter)))
               (setq agentd--locked t)
               (should (equal " agentd:queued:locked" (agentd--lighter))))

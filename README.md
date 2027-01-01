@@ -57,8 +57,8 @@ submitting it.
 
 `agentd-mode` is a global minor mode whose mode-line lighter shows the status of the project's
 agentd conversation: `running` while a prompt is in flight, `queued` while the daemon holds it
-behind another run, and `idle` otherwise. The help echo names the conversation directory, the
-model when known, and how many prompts are queued.
+behind another run, and `idle` otherwise. The help echo names the conversation directory and,
+while a buffer is locked, why it is read-only.
 
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
 `write` or `edit` tool call targets that file, marking it `:locked` in the lighter with a
