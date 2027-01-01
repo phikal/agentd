@@ -1,8 +1,8 @@
 # Web front end
 
 `agentd-web` is a small local web interface for agentd, built on the same
-`agentctl do --json` and `agentctl continue --json` records as the terminal front end
-(`examples/tui`). It serves one
+`agentctl do --json` records (with `--continue` for follow-up prompts) as the terminal front
+end (`examples/tui`). It serves one
 conversation for the directory it was started in: the transcript, an input box, an
 interrupt button, and the prompt queue are all updated in the browser as runs progress. An
 example session is on the [web example](https://phikal.github.io/agentd/examples/web.html).
@@ -23,7 +23,7 @@ loopback. `AGENTD_WEB_AGENTCTL` overrides the `agentctl` executable (default `ag
 `AGENTD_WEB_PORT` sets the default port.
 
 The first prompt starts a session with `agentctl do --json`; each later prompt runs
-`agentctl continue --json` in the same directory, so the whole page is one conversation.
+`agentctl do --continue --json` in the same directory, so the whole page is one conversation.
 Provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read by
 `agentctl` as usual.
 
