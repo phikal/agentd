@@ -338,6 +338,28 @@ BODY can refer to `root' and `process'."
       (should-not (face-of "assistant text"))
       (should (eq 'agentd-shell-prompt (face-of "> prompt"))))))
 
+(ert-deftest agentd-shell-folds-output-below-prompts ()
+  (with-temp-buffer
+    (agentd-shell-mode)
+    (insert "> first\nanswer\n> second\nmore\n")
+    (goto-char (point-min))
+    (should outline-minor-mode)
+    (should (equal "^> " outline-regexp))
+    (should (outline-on-heading-p))
+    (should (eq (key-binding (kbd "TAB")) #'outline-cycle))
+    (cl-flet ((visible-p (text)
+                (save-excursion
+                  (goto-char (point-min))
+                  (search-forward text)
+                  (not (eq (get-char-property (match-beginning 0) 'invisible)
+                           'outline)))))
+      (call-interactively #'outline-cycle)
+      (should-not (visible-p "answer"))
+      (should (visible-p "> second"))
+      (should (visible-p "more"))
+      (call-interactively #'outline-cycle)
+      (should (visible-p "answer")))))
+
 (ert-deftest agentd-shell-displays-a-live-buffer ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (buffer (get-buffer-create

@@ -44,6 +44,7 @@
 (require 'cl-lib)
 (require 'comint)
 (require 'json)
+(require 'outline)
 (require 'project)
 (require 'subr-x)
 (require 'compat)
@@ -514,9 +515,15 @@ and turning the mode off releases the locks this client holds."
 (define-derived-mode agentd-shell-mode comint-mode "Agentd-Shell"
   "Major mode for an `agentctl shell' buffer.
 Derived from `comint-mode' with the REPL's annotations and
-diagnostics highlighted."
+diagnostics highlighted.  Prompt lines start Outline headings, so
+the output below a prompt can be folded with `outline-cycle'."
   :group 'agentd
   (setq-local comint-prompt-regexp "^> ")
+  (setq-local outline-regexp "^> ")
+  (setq-local outline-level (lambda () 1))
+  (setq-local outline-minor-mode-cycle t)
+  (setq-local outline-minor-mode-highlight nil)
+  (outline-minor-mode 1)
   ;; Comint sets font-lock-defaults only for its `font-lock-face' prompt
   ;; properties; add our keywords without enabling syntactic fontification.
   (setq-local font-lock-defaults '(agentd-shell-font-lock-keywords t)))

@@ -51,7 +51,8 @@ own beyond the bare `> ` prompt it uses for interactive input.
 
 The buffer uses `agentd-shell-mode`, a `comint-mode` derivative that highlights the REPL's
 output: previous prompts, tool annotations, tab-indented detail rows, task and agent notices,
-prompt outcomes, and diagnostics from `agentctl`.
+prompt outcomes, and diagnostics from `agentctl`. Prompt lines are also Outline headings, so
+`outline-cycle` (`TAB` on a prompt line) folds and unfolds the output below that prompt.
 
 ## Queueing
 
