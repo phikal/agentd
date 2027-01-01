@@ -50,12 +50,8 @@
   :group 'tools
   :prefix "agentd-")
 
-(defcustom agentd-do-program "agentctl"
-  "Executable used to submit prompts; it is invoked with the `do' subcommand."
-  :type 'string)
-
-(defcustom agentd-shell-program "agentctl"
-  "Executable used to start the shell; it is invoked with the `shell' subcommand."
+(defcustom agentd-control-program "agentctl"
+  "Name of preferred agentd client."
   :type 'string)
 
 (defcustom agentd-lock-file-buffers t
@@ -317,7 +313,7 @@ daemon queues them behind the run in progress."
       (let ((process
              (agentd--start-process
               root
-              (cons agentd-do-program (agentd--run-arguments root prompt))
+              (cons agentd-control-program (agentd--run-arguments root prompt))
               context)))
         (force-mode-line-update t)
         process)
@@ -452,7 +448,7 @@ for a project."
                              (string-prefix-p "AGENTD_SHELL_RLWRAP=" entry))
                            process-environment))))
       (make-comint-in-buffer (format "agentd:%s" root)
-                             buffer agentd-shell-program nil "shell"))
+                             buffer agentd-control-program nil "shell"))
     (pop-to-buffer buffer)))
 
 (provide 'agentd)
