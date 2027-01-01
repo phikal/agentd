@@ -83,15 +83,15 @@ class TestClient:
 
 
 def session_ids(env, directory):
-    result = subprocess.run(
-        [AGENTCTL, "sessions", "--json", directory],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=30,
-    )
-    return [json.loads(line).get("id") for line in result.stdout.splitlines() if line.strip()]
+    """Return the ids of the sessions recorded for DIRECTORY."""
+    pattern = os.path.join(env["XDG_STATE_HOME"], "agentd", "sessions", "*", "*.jsonl")
+    ids = []
+    for path in glob.glob(pattern):
+        with open(path, encoding="utf-8") as handle:
+            header = json.loads(handle.readline())
+        if os.path.realpath(header.get("cwd", "")) == os.path.realpath(directory):
+            ids.append(header.get("id"))
+    return ids
 
 
 def start_server(env):
