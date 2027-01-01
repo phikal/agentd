@@ -118,7 +118,7 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-start-run-pipes-context-on-standard-input ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (agentd--sessions (make-hash-table :test #'equal))
-         (agentd-do-program shell-file-name)
+         (agentd-control-program shell-file-name)
          (capture (make-temp-file "agentd-test-context")))
     (unwind-protect
         (progn
@@ -143,7 +143,7 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-start-run-closes-standard-input-and-reports-diagnostics ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (agentd--sessions (make-hash-table :test #'equal))
-         (agentd-do-program shell-file-name)
+         (agentd-control-program shell-file-name)
          (messages nil))
     (cl-letf (((symbol-function 'agentd--run-arguments)
                (lambda (_root _prompt)
@@ -238,7 +238,7 @@ BODY can refer to `root' and `process'."
           (let ((buffer (get-buffer name)))
             (should (buffer-live-p buffer))
             (should (equal (list (format "agentd:%s" root) buffer
-                                 agentd-shell-program nil '("shell"))
+                                 agentd-control-program nil '("shell"))
                            created))
             (should (eq displayed buffer))
             (with-current-buffer buffer

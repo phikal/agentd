@@ -20,9 +20,9 @@ Add the directory to `load-path`, require the feature, and turn on the global mi
 ```
 
 The library installs no global keys: the keys above are suggestions for placing the commands
-under a prefix of your own. `agentd-do-program` names the executable that runs prompts
-(`agentctl do`) and `agentd-shell-program` the one that starts the shell (`agentctl shell`);
-both default to `agentctl` on `exec-path`. Session, configuration, and daemon state are the
+under a prefix of your own. `agentd-control-program` names the executable used for prompts
+(`agentctl do`) and for the shell (`agentctl shell`); it defaults to `agentctl` on `exec-path`.
+Session, configuration, and daemon state are the
 user's usual XDG directories, so the daemon it starts is shared with the other clients for
 that directory. The client is local: it talks to daemons on the same machine and does not
 support Tramp directories.
