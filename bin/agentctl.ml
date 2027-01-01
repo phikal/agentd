@@ -25,7 +25,6 @@ let error_prefix = program_name ^ ": "
 
 type opts = {
   json : bool;
-  follow : bool;
   verbose : bool;
   new_daemon : bool;
   in_process : bool;
@@ -912,7 +911,7 @@ let repl ~model_hint ~env ~cwd ~(opts : opts) ~selection ~credentials =
 
 (* ---- Daemon management commands ---- *)
 
-let run_summary_line ?label (run : Jsonu.t) =
+let print_run_summary ?label (run : Jsonu.t) =
   let state =
     match label with
     | Some label -> label
@@ -923,15 +922,14 @@ let run_summary_line ?label (run : Jsonu.t) =
     | Some position when state = "queued" -> Printf.sprintf "  q%d" position
     | _ -> ""
   in
-  Printf.sprintf "%s  %s  %s/%s  session %s%s"
-    (Option.value (Jsonu.get_string "run_id" run) ~default:"?")
-    state
-    (Option.value (Jsonu.get_string "provider" run) ~default:"?")
-    (Option.value (Jsonu.get_string "model" run) ~default:"?")
-    (Option.value (Jsonu.get_string "session_id" run) ~default:"(none)")
-    position
-
-let print_run_summary ?label run = print_plain_line (run_summary_line ?label run)
+  print_plain_line
+    (Printf.sprintf "%s  %s  %s/%s  session %s%s"
+       (Option.value (Jsonu.get_string "run_id" run) ~default:"?")
+       state
+       (Option.value (Jsonu.get_string "provider" run) ~default:"?")
+       (Option.value (Jsonu.get_string "model" run) ~default:"?")
+       (Option.value (Jsonu.get_string "session_id" run) ~default:"(none)")
+       position)
 
 let list_command ~(opts : opts) rest =
   match rest with
@@ -950,45 +948,6 @@ let list_command ~(opts : opts) rest =
       prerr_endline "usage: agentctl list";
       2
 
-let status_plain_text result =
-  let lines = ref [] in
-  let add line = lines := line :: !lines in
-  (match Jsonu.get_obj "daemon" result with
-  | Some d ->
-      (match Jsonu.get_string "root" d with
-      | Some root -> add (Printf.sprintf "root: %s" root)
-      | None -> ());
-      (match Jsonu.get_int "pid" d with
-      | Some pid -> add (Printf.sprintf "pid: %d" pid)
-      | None -> ());
-      (match Jsonu.get_string "name" d with
-      | Some name when name <> "" -> add (Printf.sprintf "name: %s" name)
-      | _ -> ())
-  | None -> ());
-  (match Jsonu.get_string "version" result with
-  | Some v -> add (Printf.sprintf "version: %s" v)
-  | None -> ());
-  (match Jsonu.get_int "protocol" result with
-  | Some p -> add (Printf.sprintf "protocol: %d" p)
-  | None -> ());
-  let children = Option.value (Jsonu.get_list "children" result) ~default:[] in
-  add (Printf.sprintf "children: %d" (List.length children));
-  List.iter
-    (fun (child : Jsonu.t) ->
-      add
-        (Printf.sprintf "  %s"
-           (Option.value (Jsonu.get_string "root" child) ~default:"?")))
-    children;
-  let tasks = Option.value (Jsonu.get_list "tasks" result) ~default:[] in
-  add (Printf.sprintf "tasks: %d" (List.length tasks));
-  let runs = Option.value (Jsonu.get_list "runs" result) ~default:[] in
-  add (Printf.sprintf "runs: %d" (List.length runs));
-  List.iter (fun (run : Jsonu.t) -> add (run_summary_line run)) runs;
-  let text =
-    List.rev !lines |> List.map Text.sanitize_terminal_text |> String.concat "\n"
-  in
-  text ^ "\n"
-
 let status_command ~(opts : opts) rest =
   match rest with
   | [] | [ _ ] ->
@@ -1006,50 +965,51 @@ let status_command ~(opts : opts) rest =
             Protocol.with_connection
               (flow :> [> Eio.Flow.two_way_ty ] Eio.Resource.t)
               (fun conn ->
-                let poll () =
-                  Client.call ~env conn ~method_name:"status" ~params:(Jsonu.obj [])
-                in
-                let key result =
-                  if opts.json then Jsonu.to_string result else status_plain_text result
-                in
-                let show result =
-                  if opts.json then print_record ~mode:Json result
-                  else begin
-                    print_string (status_plain_text result);
-                    flush stdout
-                  end
-                in
-                match poll () with
+                match Client.call ~env conn ~method_name:"status" ~params:(Jsonu.obj []) with
                 | Error e ->
                     prerr_plain_line (error_prefix ^ e);
                     1
-                | Ok result when not opts.follow ->
-                    show result;
+                | Ok result when opts.json ->
+                    print_record ~mode:Json result;
                     0
                 | Ok result ->
-                    show result;
-                    let last = ref (key result) in
-                    let rec follow () =
-                      Eio.Time.sleep (Eio.Stdenv.clock env) 0.5;
-                      match poll () with
-                      | Error e ->
-                          prerr_plain_line (error_prefix ^ e);
-                          1
-                      | Ok result ->
-                          let current = key result in
-                          if current <> !last then begin
-                            if not opts.json then print_string "\n";
-                            show result;
-                            last := current
-                          end;
-                          follow ()
-                    in
-                    follow ())
+                    (match Jsonu.get_obj "daemon" result with
+                    | Some d ->
+                        (match Jsonu.get_string "root" d with
+                        | Some root -> print_plain_line (Printf.sprintf "root: %s" root)
+                        | None -> ());
+                        (match Jsonu.get_int "pid" d with
+                        | Some pid -> print_plain_line (Printf.sprintf "pid: %d" pid)
+                        | None -> ());
+                        (match Jsonu.get_string "name" d with
+                        | Some name when name <> "" ->
+                            print_plain_line (Printf.sprintf "name: %s" name)
+                        | _ -> ())
+                    | None -> ());
+                    (match Jsonu.get_string "version" result with
+                    | Some v -> print_plain_line (Printf.sprintf "version: %s" v)
+                    | None -> ());
+                    (match Jsonu.get_int "protocol" result with
+                    | Some p -> print_plain_line (Printf.sprintf "protocol: %d" p)
+                    | None -> ());
+                    let children = Option.value (Jsonu.get_list "children" result) ~default:[] in
+                    print_plain_line (Printf.sprintf "children: %d" (List.length children));
+                    List.iter
+                      (fun (child : Jsonu.t) ->
+                        print_plain_line (Printf.sprintf "  %s"
+                          (Option.value (Jsonu.get_string "root" child) ~default:"?")))
+                      children;
+                    let tasks = Option.value (Jsonu.get_list "tasks" result) ~default:[] in
+                    print_plain_line (Printf.sprintf "tasks: %d" (List.length tasks));
+                    let runs = Option.value (Jsonu.get_list "runs" result) ~default:[] in
+                    print_plain_line (Printf.sprintf "runs: %d" (List.length runs));
+                    List.iter print_run_summary runs;
+                    0)
           with Eio.Io _ | Unix.Unix_error _ | End_of_file ->
             prerr_plain_line (Printf.sprintf "%scannot connect to agentd for %s" error_prefix dir);
             1))
   | _ ->
-      prerr_endline "usage: agentctl status [--follow] [DIR]";
+      prerr_endline "usage: agentctl status [DIR]";
       2
 
 let queue_usage =
@@ -1563,8 +1523,7 @@ let allowed_options = function
   | "shell" ->
       [ "verbose"; "new"; "in-process"; "no-sandbox"; "no-compact"; "provider"; "model";
         "effort" ]
-  | "status" -> [ "json"; "follow" ]
-  | "list" | "queue" | "providers" | "models" | "stop" | "kill" -> [ "json" ]
+  | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" -> [ "json" ]
   | "version" -> []
   | _ -> []
 
@@ -1573,7 +1532,6 @@ let supplied_options (opts : opts) =
     (fun (name, given) -> if given then Some name else None)
     [
       ("--json", opts.json);
-      ("--follow", opts.follow);
       ("--verbose", opts.verbose);
       ("--new", opts.new_daemon);
       ("--in-process", opts.in_process);
@@ -1608,9 +1566,6 @@ let json_doc =
   "Write JSON output: with 'do', a JSONL stream of conversation and result records; with the \
    inspection subcommands, one JSON object per line."
 
-let follow_doc =
-  "With 'status', print the status again whenever it changes, until interrupted."
-
 let verbose_doc =
   "Show the provider and model on separate lines, along with other diagnostics, on standard error."
 
@@ -1642,7 +1597,6 @@ let model_doc =
 let effort_doc = "Select reasoning effort for this prompt."
 
 let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
-let follow_term = Arg.(value & flag & info [ "follow" ] ~doc:follow_doc)
 let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)
 let new_term = Arg.(value & flag & info [ "new" ] ~doc:new_doc)
 let in_process_term = Arg.(value & flag & info [ "in-process" ] ~doc:in_process_doc)
@@ -1734,7 +1688,6 @@ let print_command_help command =
   let option_docs =
     [
       ("json", "--json", json_doc);
-      ("follow", "--follow", follow_doc);
       ("verbose", "-v, --verbose", verbose_doc);
       ("new", "--new", new_doc);
       ("in-process", "--in-process", in_process_doc);
@@ -1849,11 +1802,10 @@ let reexec_under_rlwrap () =
         let argv = Array.of_list ((rlwrap :: history) @ (self :: extra)) in
         (try Unix.execve rlwrap argv env with Unix.Unix_error _ -> ())
 
-let make_opts json follow verbose new_daemon in_process no_sandbox no_compact continue_session
-    provider model effort prompt_args =
+let make_opts json verbose new_daemon in_process no_sandbox no_compact continue_session provider
+    model effort prompt_args =
   {
     json;
-    follow;
     verbose;
     new_daemon;
     in_process;
@@ -1899,7 +1851,7 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ json_term $ follow_term $ verbose_term $ new_term $ in_process_term
+      const make_opts $ json_term $ verbose_term $ new_term $ in_process_term
       $ no_sandbox_term $ no_compact_term $ continue_term $ provider_term $ model_term
       $ effort_term $ prompt_args_term)
   in

@@ -127,8 +127,7 @@ _agentctl_options_for()
     case $1 in
         do) printf '%s' '-c -e -h -m -p -v --continue --effort --help --json --model --new --no-compact --no-sandbox --provider --verbose --version' ;;
         shell|repl) printf '%s' '-e -h -m -p -v --effort --help --in-process --model --new --no-compact --no-sandbox --provider --verbose --version' ;;
-        status) printf '%s' '-h --follow --help --json --version' ;;
-        list|queue|providers|models|stop|kill)
+        list|status|queue|providers|models|stop|kill)
             printf '%s' '-h --help --json --version'
             ;;
         *) printf '%s' '-h --help --version' ;;

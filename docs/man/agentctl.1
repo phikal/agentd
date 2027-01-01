@@ -33,7 +33,6 @@
 .Nm
 .Cm status
 .Op Fl -json
-.Op Fl -follow
 .Op Ar directory
 .Nm
 .Cm queue
@@ -123,15 +122,6 @@ Output is line-oriented plain text or newline-delimited JSON.
 Diagnostics go to standard error.
 .Sh OPTIONS
 .Bl -tag -width Ds
-.It Fl -follow
-With
-.Cm status ,
-keep the connection open and print the status again whenever it
-changes, until interrupted or the daemon stops answering.
-With
-.Fl -json
-each update is one JSON object per line; without it each update is a
-plain status block separated from the previous one by a blank line.
 .It Fl -json
 With
 .Cm do ,
@@ -358,10 +348,6 @@ fields, plus
 .Cm activity
 .Pq Cm running No or Cm queued
 while a run is in flight.
-With
-.Fl -follow
-it keeps the connection open and reports each change instead of exiting
-after the first status.
 .It Cm queue Op Ar directory
 .It Cm queue delete Ar run-id
 List the runs the daemon inhabiting

@@ -958,7 +958,6 @@ let handle_messages (st : state) conn ~id ~params =
 let handle_status (st : state) conn ~id =
   let children =
     Registry.children_of st.daemon.root
-    |> List.sort (fun (a : Registry.daemon) (b : Registry.daemon) -> String.compare a.root b.root)
     |> List.map (fun (d : Registry.daemon) ->
            Jsonu.obj
              [
@@ -989,19 +988,16 @@ let handle_status (st : state) conn ~id =
          Jsonu.field "children" (`List children);
          Jsonu.field "tasks"
            (`List
-              (List.sort
-                 (fun (a : Task.t) (b : Task.t) -> String.compare a.id b.id)
-                 (Hashtbl.fold (fun _ t acc -> t :: acc) st.tasks.tasks [])
-              |> List.map (fun (t : Task.t) ->
-                     Jsonu.obj
-                       [
-                         Jsonu.field "id" (`String t.id);
-                         Jsonu.f_string "name" t.name;
-                         Jsonu.field "status"
-                           (`String
-                               (Task.status_text
-                                  (Eio.Mutex.use_ro t.mutex (fun () -> t.status))));
-                       ])));
+              (List.map
+                 (fun (t : Task.t) ->
+                   Jsonu.obj
+                     [
+                       Jsonu.field "id" (`String t.id);
+                       Jsonu.f_string "name" t.name;
+                       Jsonu.field "status"
+                         (`String (Task.status_text (Eio.Mutex.use_ro t.mutex (fun () -> t.status))));
+                     ])
+                 (Hashtbl.fold (fun _ t acc -> t :: acc) st.tasks.tasks [])));
          Jsonu.f_string "activity" activity;
          Jsonu.field "runs" (`List (List.map run_summary_json runs));
        ])

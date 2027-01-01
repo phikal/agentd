@@ -2850,97 +2850,6 @@ let test_e2e_inspect_json () =
       check bool "status plain reports the daemon id" true
         (contains_substring ~sub:"id: " plain_status.stdout))
 
-(* 'status --follow' keeps the connection open and prints the status again whenever it
-   changes, with one JSON object per update in --json mode. *)
-let test_e2e_status_follow () =
-  let script =
-    "text seed\nend-turn\n\
-     text working\ndelay 1200\nend-turn\n"
-  in
-  with_integration ~script_text:script "status-follow" (fun t ->
-      let seed = agentd_do t [ "--provider"; "mock"; "seed" ] [] in
-      check int "seed run exits 0" 0 (exit_code seed);
-      let io = temp_dir "agentd-int-follow" in
-      let out_path = Filename.concat io "stdout" in
-      let err_path = Filename.concat io "stderr" in
-      let pid =
-        spawn_proc ~prog:t.agentctl
-          ~args:[ "status"; "--follow"; "--json"; t.proj ]
-          ~env:(env_of t []) ~cwd:t.proj ~out_path ~err_path ()
-      in
-      let wait_for_contents needle deadline =
-        let rec loop () =
-          let content = Option.value (Paths.read_file_opt out_path) ~default:"" in
-          if contains_substring ~sub:needle content then true
-          else if Unix.gettimeofday () > deadline then false
-          else begin
-            Unix.sleepf 0.05;
-            loop ()
-          end
-        in
-        loop ()
-      in
-      check bool "follow prints the idle status first" true
-        (wait_for_contents "\"runs\":[]" (Unix.gettimeofday () +. 5.));
-      let run_io = temp_dir "agentd-int-follow-run" in
-      let run_out = Filename.concat run_io "stdout" in
-      let run_err = Filename.concat run_io "stderr" in
-      let run_pid =
-        spawn_proc ~prog:t.agentctl
-          ~args:[ "do"; "--provider"; "mock"; "--continue"; "--json"; "work" ]
-          ~env:(env_of t []) ~cwd:t.proj ~out_path:run_out ~err_path:run_err ()
-      in
-      check bool "follow reports the running activity" true
-        (wait_for_contents "\"activity\":\"running\"" (Unix.gettimeofday () +. 5.));
-      let run_result = read_proc_result run_io run_pid 15. in
-      check int "the followed run exits 0" 0 (exit_code run_result);
-      check bool "follow reports the return to idle" true
-        (let deadline = Unix.gettimeofday () +. 5. in
-         let rec loop () =
-           let content = Option.value (Paths.read_file_opt out_path) ~default:"" in
-           if count_substring ~sub:"\"runs\":[]" content >= 2 then true
-           else if Unix.gettimeofday () > deadline then false
-           else begin
-             Unix.sleepf 0.05;
-             loop ()
-           end
-         in
-         loop ());
-      Unix.kill pid Sys.sigterm;
-      let followed = read_proc_result io pid 5. in
-      check bool "follow prints one JSON object per change" true
-        (match json_lines followed.stdout with
-        | first :: _ as lines when List.length lines >= 3 ->
-            Jsonu.get_string "activity" first = None
-            && List.exists
-                 (fun j -> Jsonu.get_string "activity" j = Some "running")
-                 lines
-        | _ -> false);
-      (* The plain form reprints the status block as well. *)
-      let plain_io = temp_dir "agentd-int-follow-plain" in
-      let plain_out = Filename.concat plain_io "stdout" in
-      let plain_err = Filename.concat plain_io "stderr" in
-      let plain_pid =
-        spawn_proc ~prog:t.agentctl
-          ~args:[ "status"; "--follow"; t.proj ]
-          ~env:(env_of t []) ~cwd:t.proj ~out_path:plain_out ~err_path:plain_err ()
-      in
-      let plain_deadline = Unix.gettimeofday () +. 5. in
-      let rec wait_plain () =
-        let content = Option.value (Paths.read_file_opt plain_out) ~default:"" in
-        if contains_substring ~sub:("root: " ^ Paths.canonical t.proj) content then true
-        else if Unix.gettimeofday () > plain_deadline then false
-        else begin
-          Unix.sleepf 0.05;
-          wait_plain ()
-        end
-      in
-      check bool "plain follow starts with the status block" true (wait_plain ());
-      Unix.kill plain_pid Sys.sigterm;
-      let plain = read_proc_result plain_io plain_pid 5. in
-      check bool "plain follow prints the daemon root" true
-        (contains_substring ~sub:("root: " ^ Paths.canonical t.proj) plain.stdout))
-
 (* A manual renderer turns help into the same manual page that 'man' shows; without one the
    binaries fall back to cmdliner's generated summary. *)
 let manual_renderer () =
@@ -3254,7 +3163,6 @@ let tests =
     test_case "cli usage" `Quick test_e2e_cli_usage;
     test_case "daemon lifecycle" `Quick test_e2e_daemon_lifecycle;
     test_case "inspect json" `Quick test_e2e_inspect_json;
-    test_case "status follow" `Slow test_e2e_status_follow;
     test_case "unsafe runtime directory" `Quick test_e2e_unsafe_runtime_dir;
     test_case "providers and models" `Quick test_e2e_providers_models;
     test_case "daemon idle timeout" `Quick test_e2e_daemon_idle_timeout;
