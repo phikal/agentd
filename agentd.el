@@ -534,11 +534,7 @@ for a project."
                     ;; re-executing itself under rlwrap when the terminal
                     ;; description would otherwise allow it.
                     process-environment
-                    (cons "AGENTD_SHELL_RLWRAP=1"
-                          (cl-remove-if
-                           (lambda (entry)
-                             (string-prefix-p "AGENTD_SHELL_RLWRAP=" entry))
-                           process-environment))))
+                    (cons "AGENTD_SHELL_RLWRAP=1" process-environment)))
       (make-comint-in-buffer (format "agentd:%s" root)
                              buffer agentd-control-program nil "shell"))
     (display-buffer buffer)))
