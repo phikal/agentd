@@ -986,6 +986,13 @@ let handle_status (st : state) conn ~id =
                          (`String (Task.status_text (Eio.Mutex.use_ro t.mutex (fun () -> t.status))));
                      ])
                  (Hashtbl.fold (fun _ t acc -> t :: acc) st.tasks.tasks [])));
+         (* Only runs in flight: a finished run belongs to the journal and the session, not to
+            the daemon's present state. *)
+         Jsonu.field "runs"
+           (`List
+              (Runs.list st.runs ()
+               |> List.filter (fun (run : Runs.summary) -> run.status <> Runs.Finished)
+               |> List.map run_summary_json));
        ])
 
 let handle_selection (st : state) conn ~id =

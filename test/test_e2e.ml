@@ -2772,6 +2772,25 @@ let test_e2e_inspect_json () =
       in
       check bool "second run reports queued" true
         (wait_for_contents err2 "queued" (Unix.gettimeofday () +. 5.));
+      (* While one run is in flight and the next one waits, the daemon's status names both. *)
+      let live = agentctl t [ "status"; "--json"; t.proj ] [] in
+      check int "status --json exits 0 while busy" 0 (exit_code live);
+      (match json_lines live.stdout with
+      | [ j ] -> (
+          match Jsonu.get_list "runs" j with
+          | Some runs ->
+              let states =
+                List.map
+                  (fun run -> Option.value (Jsonu.get_string "state" run) ~default:"?")
+                  runs
+                |> List.sort String.compare
+              in
+              check (list string) "status --json lists the runs in flight"
+                [ "queued"; "running" ] states
+          | None -> fail "status --json has no runs list")
+      | _ -> fail "status --json must write one object");
+      check bool "status plain lists the runs in flight" true
+        (contains_substring ~sub:"runs: 2" (agentctl t [ "status"; t.proj ] []).stdout);
       let result1 = read_proc_result io1 pid1 15. in
       let result2 = read_proc_result io2 pid2 15. in
       check int "first run exits 0" 0 (exit_code result1);
@@ -2797,8 +2816,10 @@ let test_e2e_inspect_json () =
             (Jsonu.get_string "version" j <> None);
           check bool "status --json reports the daemon" true
             (Option.bind (Jsonu.get_obj "daemon" j) (fun d -> Jsonu.get_string "root" d) = Some root);
-          check bool "status --json reports children and tasks as lists" true
-            (Jsonu.get_list "children" j <> None && Jsonu.get_list "tasks" j <> None)
+          check bool "status --json reports children, tasks, and idle runs as lists" true
+            (Jsonu.get_list "children" j <> None
+            && Jsonu.get_list "tasks" j <> None
+            && Jsonu.get_list "runs" j = Some [])
       | _ -> fail "status --json must write one object");
       let plain_status = agentctl t [ "status"; t.proj ] [] in
       check bool "status plain reports the daemon id" true

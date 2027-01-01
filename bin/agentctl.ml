@@ -899,6 +899,26 @@ let repl ~model_hint ~env ~cwd ~(opts : opts) ~selection ~credentials ~resume =
 
 (* ---- Daemon management commands ---- *)
 
+let print_run_summary ?label (run : Jsonu.t) =
+  let state =
+    match label with
+    | Some label -> label
+    | None -> Option.value (Jsonu.get_string "state" run) ~default:"?"
+  in
+  let position =
+    match Jsonu.get_int "queue_position" run with
+    | Some position when state = "queued" -> Printf.sprintf "  q%d" position
+    | _ -> ""
+  in
+  print_plain_line
+    (Printf.sprintf "%s  %s  %s/%s  session %s%s"
+       (Option.value (Jsonu.get_string "run_id" run) ~default:"?")
+       state
+       (Option.value (Jsonu.get_string "provider" run) ~default:"?")
+       (Option.value (Jsonu.get_string "model" run) ~default:"?")
+       (Option.value (Jsonu.get_string "session_id" run) ~default:"(none)")
+       position)
+
 let list_command ~(opts : opts) rest =
   match rest with
   | [] ->
@@ -969,6 +989,9 @@ let status_command ~(opts : opts) rest =
                       children;
                     let tasks = Option.value (Jsonu.get_list "tasks" result) ~default:[] in
                     print_plain_line (Printf.sprintf "tasks: %d" (List.length tasks));
+                    let runs = Option.value (Jsonu.get_list "runs" result) ~default:[] in
+                    print_plain_line (Printf.sprintf "runs: %d" (List.length runs));
+                    List.iter print_run_summary runs;
                     0)
           with Eio.Io _ | Unix.Unix_error _ | End_of_file ->
             prerr_plain_line (Printf.sprintf "%scannot connect to agentd for %s" error_prefix dir);
@@ -976,26 +999,6 @@ let status_command ~(opts : opts) rest =
   | _ ->
       prerr_endline "usage: agentctl status [DIR]";
       2
-
-let print_run_summary ?label (run : Jsonu.t) =
-  let state =
-    match label with
-    | Some label -> label
-    | None -> Option.value (Jsonu.get_string "state" run) ~default:"?"
-  in
-  let position =
-    match Jsonu.get_int "queue_position" run with
-    | Some position when state = "queued" -> Printf.sprintf "  q%d" position
-    | _ -> ""
-  in
-  print_plain_line
-    (Printf.sprintf "%s  %s  %s/%s  session %s%s"
-       (Option.value (Jsonu.get_string "run_id" run) ~default:"?")
-       state
-       (Option.value (Jsonu.get_string "provider" run) ~default:"?")
-       (Option.value (Jsonu.get_string "model" run) ~default:"?")
-       (Option.value (Jsonu.get_string "session_id" run) ~default:"(none)")
-       position)
 
 let queue_usage =
   "usage: agentctl queue [DIR]\n\

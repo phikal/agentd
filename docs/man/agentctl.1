@@ -323,13 +323,13 @@ Show the daemon inhabiting
 .Ar directory
 (default: current directory): its
 root, process id, optional agent name, protocol generation, version, children,
-and background tasks.
+background tasks, and the runs in flight.
 With
 .Fl -json
 write the daemon's status response as one JSON object with
-.Cm daemon , version , protocol , children ,
+.Cm daemon , version , protocol , children , tasks ,
 and
-.Cm tasks
+.Cm runs
 fields.
 .It Cm queue Op Ar directory
 .It Cm queue delete Ar run-id
