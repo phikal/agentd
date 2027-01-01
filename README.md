@@ -75,8 +75,9 @@ process on every redisplay.
 
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
 `write` or `edit` tool call targets that file, marking it `:locked` in the lighter with a
-warning face, and reverts clean external changes once the prompt finishes. A buffer with
-unsaved user edits is left unlocked so the user can keep editing it.
+warning face, and loads clean external changes into it once the prompt finishes, preserving
+its position where the text still matches. A buffer with unsaved user edits is left unlocked
+so the user can keep editing it.
 
 ## Tests
 

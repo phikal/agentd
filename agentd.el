@@ -160,7 +160,10 @@ user edits is left unlocked so the user can keep editing it."
                    (buffer-name buffer)))))))
 
 (defun agentd--release-file-locks (process)
-  "Restore buffers locked by PROCESS and revert clean external changes."
+  "Restore buffers locked by PROCESS and load their external changes.
+A clean buffer whose file changed is reverted with
+`revert-buffer-with-fine-grain', so point and window starts stay near
+the text they were on instead of moving to the beginning."
   (dolist (lock (process-get process 'agentd-locks))
     (let ((buffer (car lock))
           (read-only (cdr lock)))
@@ -170,7 +173,7 @@ user edits is left unlocked so the user can keep editing it."
             (setq buffer-read-only nil)
             (when (and (not modified)
                        (not (verify-visited-file-modtime buffer)))
-              (revert-buffer :ignore-auto :no-confirm t))
+              (revert-buffer-with-fine-grain t t))
             (setq buffer-read-only read-only
                   agentd--locked nil)
             (force-mode-line-update))))))

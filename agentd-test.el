@@ -186,6 +186,35 @@ BODY can refer to `root' and `process'."
         (when (buffer-live-p buffer) (kill-buffer buffer))
         (when (file-exists-p file) (delete-file file))))))
 
+(ert-deftest agentd-lock-file-reloads-changes-preserving-position ()
+  (agentd-test--with-process
+    (let* ((file (expand-file-name "notes.txt" root))
+           (buffer (progn
+                     (with-temp-file file (insert "one\ntwo\nthree\n"))
+                     (find-file-noselect file))))
+      (unwind-protect
+          (progn
+            (with-current-buffer buffer
+              (goto-char (point-min))
+              (forward-line 1)
+              (forward-char 1))
+            (agentd--record process
+                            (list (cons 'kind "tool_call")
+                                  (cons 'tool_name "write")
+                                  (cons 'arguments "{\"path\":\"notes.txt\"}")))
+            (with-temp-file file (insert "zero\none\ntwo\nthree\n"))
+            (agentd--release-file-locks process)
+            (with-current-buffer buffer
+              (should (equal "zero\none\ntwo\nthree\n" (buffer-string)))
+              (should (equal "two"
+                             (buffer-substring (line-beginning-position)
+                                               (line-end-position))))
+              (should (= 1 (current-column)))
+              (should-not buffer-read-only)
+              (should-not agentd--locked)))
+        (when (buffer-live-p buffer) (kill-buffer buffer))
+        (when (file-exists-p file) (delete-file file))))))
+
 (ert-deftest agentd-lock-file-skips-buffers-with-unsaved-changes ()
   (agentd-test--with-process
     (let* ((file (expand-file-name "notes.txt" root))
