@@ -597,7 +597,7 @@ for a project."
                     (cons "AGENTD_SHELL_RLWRAP=1" process-environment)))
       (make-comint-in-buffer (format "agentd:%s" root)
                              buffer agentd-control-program nil "shell"))
-    (display-buffer buffer)))
+    (pop-to-buffer buffer nil)))
 
 (provide 'agentd)
 ;;; agentd.el ends here
