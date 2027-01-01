@@ -11,7 +11,7 @@ BODY can refer to `root' and `process'."
   (declare (indent 0) (debug t))
   `(let* ((root (agentd--canonical temporary-file-directory))
           (agentd--states (make-hash-table :test #'equal))
-          (agentd--sessions (make-hash-table :test #'equal))
+          (agentd--roots-version 0)
           (process (make-pipe-process :name "agentd-test-process" :noquery t)))
      (unwind-protect
          (progn
@@ -28,7 +28,8 @@ BODY can refer to `root' and `process'."
 
 (defun agentd-test--session-known-p (root)
   "Return non-nil when the client knows a session for ROOT."
-  (gethash root agentd--sessions))
+  (when-let* ((state (agentd--state root)))
+    (agentd--state-session state)))
 
 (ert-deftest agentd-canonical-directory-has-trailing-slash ()
   (let ((root (agentd--canonical temporary-file-directory)))
@@ -96,15 +97,15 @@ BODY can refer to `root' and `process'."
 
 (ert-deftest agentd-run-arguments-continue-a-known-session ()
   (let ((agentd--states (make-hash-table :test #'equal))
-        (agentd--sessions (make-hash-table :test #'equal))
+        (agentd--roots-version 0)
         (root (agentd--canonical temporary-file-directory)))
-    (puthash root t agentd--sessions)
+    (setf (agentd--state-session (agentd--state root t)) t)
     (should (equal '("do" "--json" "--continue" "--" "do it")
                    (agentd--run-arguments root "do it")))))
 
 (ert-deftest agentd-run-arguments-start-a-session-first ()
   (let ((agentd--states (make-hash-table :test #'equal))
-        (agentd--sessions (make-hash-table :test #'equal))
+        (agentd--roots-version 0)
         (root (agentd--canonical temporary-file-directory)))
     (should (equal '("do" "--json" "--" "plain")
                    (agentd--run-arguments root "plain")))))
@@ -119,7 +120,7 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-start-run-pipes-context-on-standard-input ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (agentd--states (make-hash-table :test #'equal))
-         (agentd--sessions (make-hash-table :test #'equal))
+         (agentd--roots-version 0)
          (agentd-control-program shell-file-name)
          (capture (make-temp-file "agentd-test-context")))
     (unwind-protect
@@ -145,7 +146,7 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-start-run-closes-standard-input-and-reports-diagnostics ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (agentd--states (make-hash-table :test #'equal))
-         (agentd--sessions (make-hash-table :test #'equal))
+         (agentd--roots-version 0)
          (agentd-control-program shell-file-name)
          (messages nil))
     (cl-letf (((symbol-function 'agentd--run-arguments)
@@ -158,10 +159,10 @@ BODY can refer to `root' and `process'."
                  (push (apply #'format format args) messages))))
       (let ((started (agentd--start-run root "prompt")))
         (should (process-live-p started))
-        (should (memq started (gethash root agentd--states)))
+        (should (memq started (agentd--state-processes (agentd--state root))))
         (agentd-test--wait started)
         (should (not (process-live-p started)))
-        (should (null (gethash root agentd--states)))
+        (should (null (agentd--state-processes (agentd--state root))))
         (should (member "agentd: diag" messages))))))
 
 (ert-deftest agentd-lock-file-makes-buffer-read-only-and-restores-it ()
@@ -351,59 +352,162 @@ BODY can refer to `root' and `process'."
                context))
       (should (string-suffix-p "(+ 1 2)" context)))))
 
-(ert-deftest agentd-lighter-asks-the-daemon-for-its-activity ()
-  (let ((root (agentd--canonical temporary-file-directory))
-        (sub (expand-file-name "sub/" (agentd--canonical temporary-file-directory)))
+(ert-deftest agentd-lighter-asks-the-daemon-once-per-buffer-root ()
+  (let ((parent (agentd--canonical (make-temp-file "agentd-test" t)))
         (agentd--states (make-hash-table :test #'equal))
-        (agentd--status-cache (make-hash-table :test #'equal))
+        (agentd--roots-version 0)
         (agentd-mode t)
         (calls nil)
+        (buffer (generate-new-buffer " *agentd-test-buffer*"))
+        (other (generate-new-buffer " *agentd-test-buffer*")))
+    (let ((root (expand-file-name "tree/" parent))
+          (sub (expand-file-name "tree/sub/" parent))
+          (outside (expand-file-name "elsewhere/" parent))
+          (missing (expand-file-name "missing/" parent)))
+      (dolist (directory (list root sub outside missing))
+        (make-directory directory t))
+      (unwind-protect
+          (progn
+            (with-current-buffer buffer
+              (setq default-directory sub)
+              (cl-letf (((symbol-function 'call-process)
+                         (lambda (program _infile _destination _display &rest args)
+                           (push (list program default-directory args) calls)
+                           (insert (format (concat "{\"daemon\":{\"root\":\"%s\"},"
+                                                  "\"activity\":\"running\"}\n")
+                                           root))
+                           0)))
+                (should (equal " agentd:running" (agentd--lighter)))
+                (should (equal (list agentd-control-program sub
+                                     '("status" "--json"))
+                               (car calls)))
+                ;; The lighter is the string stored for the root: drawing it
+                ;; again neither asks the daemon nor builds it anew.
+                (let ((lighter (agentd--lighter)))
+                  (should (eq lighter (agentd--state-lighter (agentd--state root))))
+                  (should (string-match-p
+                           (regexp-quote (format "agentd: running in %s" root))
+                           (get-text-property 0 'help-echo lighter))))
+                (should (= 1 (length calls)))
+                ;; A locked buffer is rebuilt on demand and never stored.
+                (setq agentd--locked t)
+                (should (equal " agentd:running:locked" (agentd--lighter)))
+                (should (eq 'warning
+                            (get-text-property 0 'face (agentd--lighter))))
+                (should (equal " agentd:running"
+                               (agentd--state-lighter (agentd--state root))))))
+            (with-current-buffer other
+              (setq default-directory outside)
+              ;; A directory outside the known root asks its own daemon,
+              ;; which answers without activity.
+              (cl-letf (((symbol-function 'call-process)
+                         (lambda (&rest _)
+                           (insert (format "{\"daemon\":{\"root\":\"%s\"}}\n"
+                                           outside))
+                           0)))
+                (should (null (agentd--lighter))))
+              ;; No daemon answers here at all.
+              (setq default-directory missing)
+              (cl-letf (((symbol-function 'call-process)
+                         (lambda (&rest _) 1)))
+                (should (null (agentd--lighter))))))
+        (kill-buffer buffer)
+        (kill-buffer other)
+        (delete-directory parent t)))))
+
+(ert-deftest agentd-lighter-updates-from-records-without-asking-the-daemon ()
+  (agentd-test--with-process
+    (let ((sub (expand-file-name "sub/" root))
+          (agentd-mode t)
+          (buffer (generate-new-buffer " *agentd-test-buffer*")))
+      (make-directory sub t)
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq default-directory sub)
+            (cl-letf (((symbol-function 'call-process)
+                       (lambda (&rest _)
+                         (error "the lighter asked the daemon"))))
+              (should (equal " agentd:running" (agentd--lighter)))
+              (agentd--record process '((type . "queued") (ahead . 2)))
+              (should (equal " agentd:queued" (agentd--lighter)))
+              (agentd--record process '((type . "session") (id . "s1")))
+              (should (equal " agentd:running" (agentd--lighter)))
+              (agentd--untrack process)
+              (should (null (agentd--lighter)))))
+        (kill-buffer buffer)
+        (delete-directory sub t)))))
+
+(ert-deftest agentd-refresh-daemons-reports-other-clients ()
+  (let ((root (agentd--canonical temporary-file-directory))
+        (agentd--states (make-hash-table :test #'equal))
+        (agentd--roots-version 0)
+        (agentd-mode t)
+        (activity "running")
+        (calls 0)
         (buffer (generate-new-buffer " *agentd-test-buffer*")))
-    (make-directory sub t)
     (unwind-protect
         (with-current-buffer buffer
-          (setq default-directory sub)
-          (cl-letf (((symbol-function 'call-process)
-                     (lambda (program _infile _destination _display &rest args)
-                       (push (list program default-directory args) calls)
-                       (insert (format (concat "{\"daemon\":{\"root\":\"%s\"},"
-                                              "\"activity\":\"running\"}\n")
-                                       root))
-                       0)))
-            (should (equal " agentd:running" (agentd--lighter)))
-            (should (equal (list agentd-control-program sub
-                                 '("status" "--json"))
-                           (car calls)))
-            ;; The answer is reused while it is fresh, and a new
-            ;; record drops it.
-            (should (equal " agentd:running" (agentd--lighter)))
-            (should (= 1 (length calls)))
-            (agentd--invalidate-status)
-            (should (equal " agentd:running" (agentd--lighter)))
-            (should (= 2 (length calls)))
-            (let ((lighter (agentd--lighter)))
-              (should (string-match-p
-                       (regexp-quote (format "agentd: running in %s" root))
-                       (get-text-property 0 'help-echo lighter))))
-            (setq agentd--locked t)
-            (should (equal " agentd:running:locked" (agentd--lighter)))
-            (should (eq 'warning
-                        (get-text-property 0 'face (agentd--lighter)))))
-          ;; An idle daemon reports no activity; a missing one fails.
-          (clrhash agentd--status-cache)
+          (setq default-directory root)
           (cl-letf (((symbol-function 'call-process)
                      (lambda (&rest _)
-                       (insert (format "{\"daemon\":{\"root\":\"%s\"}}\n" root))
+                       (setq calls (1+ calls))
+                       (insert (if activity
+                                   (format (concat "{\"daemon\":{\"root\":\"%s\"},"
+                                                   "\"activity\":\"%s\"}\n")
+                                           root activity)
+                                 (format "{\"daemon\":{\"root\":\"%s\"}}\n"
+                                         root)))
                        0)))
-            (should (null (agentd--lighter))))
-          (clrhash agentd--status-cache)
-          (cl-letf (((symbol-function 'call-process)
-                     (lambda (&rest _) 1)))
-            (should (null (agentd--lighter))))
-          (let ((agentd-mode nil))
+            (should (equal " agentd:running" (agentd--lighter)))
+            (should (= 1 calls))
+            ;; The daemon is asked while Emacs is idle, so a run another
+            ;; client finishes clears the lighter.
+            (setq activity "queued")
+            (agentd--refresh-daemons)
+            (should (= 2 calls))
+            (should (equal " agentd:queued" (agentd--lighter)))
+            (setq activity nil)
+            (agentd--refresh-daemons)
             (should (null (agentd--lighter)))))
+      (kill-buffer buffer))))
+
+(ert-deftest agentd-buffer-root-caches-the-lookup-key ()
+  (let* ((root (agentd--canonical temporary-file-directory))
+         (inner (agentd--canonical (expand-file-name "inner/" root)))
+         (agentd--states (make-hash-table :test #'equal))
+         (agentd--roots-version 0)
+         (calls 0)
+         (original (symbol-function 'maphash))
+         (buffer (generate-new-buffer " *agentd-test-buffer*")))
+    (make-directory inner t)
+    (unwind-protect
+        (cl-letf (((symbol-function 'call-process) (lambda (&rest _) 1))
+                  ((symbol-function 'maphash)
+                   (lambda (function table)
+                     (when (eq table agentd--states)
+                       (setq calls (1+ calls)))
+                     (funcall original function table))))
+          (with-current-buffer buffer
+            (setq default-directory inner)
+            ;; Without any known root the nil result is cached as well.
+            (should (null (agentd--buffer-root)))
+            (should (null (agentd--buffer-root)))
+            (should (= calls 1))
+            ;; Adding a root invalidates the cached key.
+            (agentd--state root t)
+            (should (equal root (agentd--buffer-root)))
+            (should (= calls 2))
+            (agentd--state inner t)
+            (should (equal inner (agentd--buffer-root)))
+            (should (= calls 3))
+            (should (equal inner (agentd--buffer-root)))
+            (should (= calls 3))
+            ;; So does changing the buffer's directory.
+            (setq default-directory root)
+            (should (equal root (agentd--buffer-root)))
+            (should (= calls 4))))
       (kill-buffer buffer)
-      (delete-directory sub t))))
+      (delete-directory inner t))))
 
 (provide 'agentd-test)
 ;;; agentd-test.el ends here
