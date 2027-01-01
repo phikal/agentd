@@ -16,9 +16,15 @@ BODY can refer to `root' and `process'."
      (unwind-protect
          (progn
            (process-put process 'agentd-root root)
-           (agentd--track-process process)
+           (agentd-test--track-process process)
            ,@body)
        (delete-process process))))
+
+(defun agentd-test--track-process (process)
+  "Record PROCESS in the state of the root it belongs to."
+  (let ((state (agentd--state (process-get process 'agentd-root) t)))
+    (push process (agentd--root-state-processes state))
+    (agentd--refresh-root state)))
 
 (defun agentd-test--wait (process)
   "Wait for PROCESS to exit, or for five seconds."
@@ -30,6 +36,11 @@ BODY can refer to `root' and `process'."
   "Return non-nil when the client knows a session for ROOT."
   (let ((state (agentd--state root)))
     (and state (agentd--root-state-session state))))
+
+(defun agentd-test--status (root)
+  "Return the stored mode-line status for ROOT, or nil."
+  (let ((state (agentd--state root)))
+    (and state (agentd--root-state-status state))))
 
 (ert-deftest agentd-canonical-directory-has-trailing-slash ()
   (let ((root (agentd--canonical temporary-file-directory)))
@@ -69,22 +80,23 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-queued-record-marks-status-queued ()
   (agentd-test--with-process
     (let ((messages nil))
-      (should (equal "running" (agentd--status root)))
+      (should (equal "running" (agentd-test--status root)))
       (cl-letf (((symbol-function 'message)
                  (lambda (format &rest args)
                    (push (apply #'format format args) messages))))
         (agentd--record process '((type . "queued") (ahead . 2))))
-      (should (equal "queued" (agentd--status root)))
+      (should (equal "queued" (agentd-test--status root)))
       (should (equal '("agentd: queued (2 runs ahead)") messages))
       (agentd--record process '((type . "session") (id . "s1")))
-      (should (equal "running" (agentd--status root))))))
+      (should (equal "running" (agentd-test--status root))))))
 
-(ert-deftest agentd-status-is-idle-without-a-process ()
+(ert-deftest agentd-status-is-nil-without-a-process ()
   (let ((agentd--states (make-hash-table :test #'equal))
-        (agentd--roots-version 0))
-    (should (equal "idle"
-                   (agentd--status (agentd--canonical
-                                    temporary-file-directory))))))
+        (agentd--roots-version 0)
+        (root (agentd--canonical temporary-file-directory)))
+    (should (null (agentd-test--status root)))
+    (agentd--state root t)
+    (should (null (agentd-test--status root)))))
 
 (ert-deftest agentd-process-filter-handles-partial-records ()
   (agentd-test--with-process
@@ -168,10 +180,10 @@ BODY can refer to `root' and `process'."
                  (push (apply #'format format args) messages))))
       (let ((started (agentd--start-run root "prompt")))
         (should (process-live-p started))
-        (should (equal "running" (agentd--status root)))
+        (should (equal "running" (agentd-test--status root)))
         (agentd-test--wait started)
         (should (not (process-live-p started)))
-        (should (equal "idle" (agentd--status root)))
+        (should (null (agentd-test--status root)))
         (should (member "agentd: diag" messages))))))
 
 (ert-deftest agentd-lock-file-makes-buffer-read-only-and-restores-it ()
@@ -413,7 +425,7 @@ BODY can refer to `root' and `process'."
       (unwind-protect
           (progn
             (process-put other 'agentd-root inner)
-            (agentd--track-process other)
+            (agentd-test--track-process other)
             (let ((messages nil))
               (cl-letf (((symbol-function 'message)
                          (lambda (format &rest args)
@@ -435,14 +447,14 @@ BODY can refer to `root' and `process'."
          (agentd--states (make-hash-table :test #'equal))
          (agentd--roots-version 0)
          (calls 0)
-         (original (symbol-function 'agentd--closest-root))
+         (original (symbol-function 'maphash))
          (buffer (generate-new-buffer " *agentd-test-buffer*")))
     (make-directory inner t)
     (unwind-protect
-        (cl-letf (((symbol-function 'agentd--closest-root)
-                   (lambda (directory)
+        (cl-letf (((symbol-function 'maphash)
+                   (lambda (function table)
                      (setq calls (1+ calls))
-                     (funcall original directory))))
+                     (funcall original function table))))
           (with-current-buffer buffer
             (setq default-directory inner)
             ;; Without any known root the nil result is cached as well.

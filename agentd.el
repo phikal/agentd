@@ -146,26 +146,6 @@ invalidate the buffers' cached root keys."
                         status root)))))
   (force-mode-line-update t))
 
-(defun agentd--track-process (process)
-  "Record PROCESS in the state of the root it belongs to."
-  (let ((state (agentd--state (process-get process 'agentd-root) t)))
-    (push process (agentd--root-state-processes state))
-    (agentd--refresh-root state)))
-
-(defun agentd--untrack-process (process)
-  "Drop PROCESS from the state of the root it belongs to."
-  (let ((state (agentd--state (process-get process 'agentd-root))))
-    (when state
-      (setf (agentd--root-state-processes state)
-            (remq process (agentd--root-state-processes state)))
-      (agentd--refresh-root state))))
-
-(defun agentd--status (root)
-  "Return the status of ROOT's prompts: `running', `queued', or `idle'."
-  (or (let ((state (agentd--state root)))
-        (and state (agentd--root-state-status state)))
-      "idle"))
-
 ;;;; File locking
 
 (defvar-local agentd--locked nil
@@ -294,7 +274,11 @@ An incomplete final line stays in PROCESS until more output arrives."
                                    'agentd-stderr)
                       "")))
       (process-put process 'agentd-queued nil)
-      (agentd--untrack-process process)
+      (let ((state (agentd--state (process-get process 'agentd-root))))
+        (when state
+          (setf (agentd--root-state-processes state)
+                (remq process (agentd--root-state-processes state)))
+          (agentd--refresh-root state)))
       (agentd--release-file-locks process)
       (message "agentd: %s"
                (cond
@@ -378,7 +362,9 @@ daemon queues them behind the run in progress."
               root
               (cons agentd-control-program (agentd--run-arguments root prompt))
               context)))
-        (agentd--track-process process)
+        (let ((state (agentd--state (process-get process 'agentd-root) t)))
+          (push process (agentd--root-state-processes state))
+          (agentd--refresh-root state))
         process)
     (error
      (message "agentd: %s" (error-message-string err))
@@ -391,16 +377,6 @@ daemon queues them behind the run in progress."
 A list of the `default-directory' it was resolved for, the value of
 `agentd--roots-version' then, and the root key itself.")
 
-(defun agentd--closest-root (directory)
-  "Return the closest known root containing DIRECTORY, or nil."
-  (let (root)
-    (maphash (lambda (candidate _state)
-               (when (and (string-prefix-p candidate directory)
-                          (or (null root) (> (length candidate) (length root))))
-                 (setq root candidate)))
-             agentd--states)
-    root))
-
 (defun agentd--buffer-root ()
   "Return the `agentd--states' key for the current buffer, or nil.
 The key is the closest root containing `default-directory', cached
@@ -411,7 +387,13 @@ was added."
              (equal (nth 0 cache) default-directory)
              (= (nth 1 cache) agentd--roots-version))
         (nth 2 cache)
-      (let ((root (agentd--closest-root (agentd--canonical default-directory))))
+      (let ((directory (agentd--canonical default-directory))
+            root)
+        (maphash (lambda (candidate _state)
+                   (when (and (string-prefix-p candidate directory)
+                              (or (null root) (> (length candidate) (length root))))
+                     (setq root candidate)))
+                 agentd--states)
         (setq agentd--root-cache
               (list default-directory agentd--roots-version root))
         root))))
