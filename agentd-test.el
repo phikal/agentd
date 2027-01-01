@@ -149,8 +149,8 @@ BODY can refer to `root' and `process'."
               (should (equal "Region from a.el (line 1):\n\n(+ 1 2)"
                              (with-temp-buffer
                                (insert-file-contents capture)
-                               (buffer-string))))))
-      (when (file-exists-p capture) (delete-file capture))))))
+                               (buffer-string)))))))
+      (when (file-exists-p capture) (delete-file capture)))))
 
 (ert-deftest agentd-start-run-closes-standard-input-and-reports-diagnostics ()
   (let* ((root (agentd--canonical temporary-file-directory))
