@@ -84,12 +84,12 @@ Otherwise prefer the current project's root, then DIRECTORY itself."
 
 (cl-defstruct (agentd--state (:constructor agentd--make-state) (:copier nil))
   "What this client knows about one agentd root."
-  processes session activity lighter)
+  processes session lighter)
 
 (defvar agentd--states (make-hash-table :test #'equal)
   "Map canonical roots to their `agentd--state'.
-The activity of a root is cached there together with the mode-line
-lighter built from it, so drawing the mode line only looks up a
+The mode-line lighter of a root is cached there together with the
+prompts and the session, so drawing the mode line only looks up a
 buffer's root and returns the stored string.")
 
 (defvar agentd--roots-version 0
@@ -116,15 +116,14 @@ buffers' cached root keys."
                 'help-echo (format "agentd: %s in %s" status root))))
 
 (defun agentd--set-activity (root activity)
-  "Record that ROOT's daemon ACTIVITY is ACTIVITY and build its lighter.
+  "Show ROOT's daemon ACTIVITY in its cached mode-line lighter.
 ACTIVITY is `running' or `queued' while a run is in flight and nil
 while the daemon is idle.  Redraw the mode lines when the lighter
 changed."
-  (let ((state (agentd--state root t)))
-    (unless (equal activity (agentd--state-activity state))
-      (setf (agentd--state-activity state) activity
-            (agentd--state-lighter state)
-            (agentd--make-lighter activity root))
+  (let* ((state (agentd--state root t))
+         (lighter (agentd--make-lighter activity root)))
+    (unless (equal lighter (agentd--state-lighter state))
+      (setf (agentd--state-lighter state) lighter)
       (force-mode-line-update t))))
 
 (defun agentd--track (process)
