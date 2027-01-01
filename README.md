@@ -63,8 +63,7 @@ flight, whether the directory session is known, and the mode-line lighter cached
 `agentd-mode` is a global minor mode whose mode-line lighter shows the status of the project's
 prompts while one is in flight: `running` while a prompt is running, `queued` while the daemon
 holds the buffer's closest prompt behind another run, and nothing while the project is idle. The
-help echo names the directory the status belongs to and, while a buffer is locked, why it is
-read-only.
+help echo names the directory the status belongs to.
 
 The lighter is a lookup: each buffer remembers the root its `default-directory` belongs to, and
 drawing the mode line returns the lighter cached for that root. The cache is updated from the
@@ -73,10 +72,10 @@ for the roots the client knows, so prompts other clients start and finish show u
 buffer whose directory has no known root yet asks its daemon once.
 
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while a
-`write` or `edit` tool call targets that file, marking it `:locked` in the lighter with a
-warning face, and loads clean external changes into it once the prompt finishes, preserving
-its position where the text still matches. A buffer with unsaved user edits is left unlocked
-so the user can keep editing it.
+`write` or `edit` tool call targets that file, highlighting the whole buffer with the
+`agentd-locked` face, and loads clean external changes into it once the prompt finishes,
+preserving its position where the text still matches. A buffer with unsaved user edits is left
+unlocked so the user can keep editing it.
 
 ## Tests
 

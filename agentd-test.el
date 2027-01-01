@@ -177,12 +177,15 @@ BODY can refer to `root' and `process'."
                                   (cons 'arguments "{\"path\":\"notes.txt\"}")))
             (with-current-buffer buffer
               (should buffer-read-only)
-              (should agentd--locked))
+              (should (overlayp agentd--lock-overlay))
+              (should (eq 'agentd-locked
+                          (overlay-get agentd--lock-overlay 'face))))
             (should (assoc buffer (process-get process 'agentd-locks)))
             (agentd--release-file-locks process)
             (with-current-buffer buffer
               (should-not buffer-read-only)
-              (should-not agentd--locked))
+              (should-not agentd--lock-overlay)
+              (should (null (overlays-in (point-min) (point-max)))))
             (should (null (process-get process 'agentd-locks))))
         (when (buffer-live-p buffer) (kill-buffer buffer))
         (when (file-exists-p file) (delete-file file))))))
@@ -203,6 +206,9 @@ BODY can refer to `root' and `process'."
                             (list (cons 'kind "tool_call")
                                   (cons 'tool_name "write")
                                   (cons 'arguments "{\"path\":\"notes.txt\"}")))
+            (with-current-buffer buffer
+              (should (= (point-min) (overlay-start agentd--lock-overlay)))
+              (should (= (point-max) (overlay-end agentd--lock-overlay))))
             (with-temp-file file (insert "zero\none\ntwo\nthree\n"))
             (agentd--release-file-locks process)
             (with-current-buffer buffer
@@ -212,7 +218,7 @@ BODY can refer to `root' and `process'."
                                                (line-end-position))))
               (should (= 1 (current-column)))
               (should-not buffer-read-only)
-              (should-not agentd--locked)))
+              (should-not agentd--lock-overlay)))
         (when (buffer-live-p buffer) (kill-buffer buffer))
         (when (file-exists-p file) (delete-file file))))))
 
@@ -230,7 +236,7 @@ BODY can refer to `root' and `process'."
                                   (cons 'arguments "{\"path\":\"notes.txt\"}")))
             (with-current-buffer buffer
               (should-not buffer-read-only)
-              (should-not agentd--locked)
+              (should-not agentd--lock-overlay)
               (should (buffer-modified-p))
               (should (equal "unsaved draft\n" (buffer-string))))
             (should (null (process-get process 'agentd-locks))))
@@ -389,13 +395,7 @@ BODY can refer to `root' and `process'."
                            (regexp-quote (format "agentd: running in %s" root))
                            (get-text-property 0 'help-echo lighter))))
                 (should (= 1 (length calls)))
-                ;; A locked buffer is rebuilt on demand and never stored.
-                (setq agentd--locked t)
-                (should (equal " agentd:running:locked" (agentd--lighter)))
-                (should (eq 'warning
-                            (get-text-property 0 'face (agentd--lighter))))
-                (should (equal " agentd:running"
-                               (agentd--state-lighter (agentd--state root))))))
+                (should-not (get-text-property 0 'face (agentd--lighter)))))
             (with-current-buffer other
               (setq default-directory outside)
               ;; A directory outside the known root asks its own daemon,

@@ -109,19 +109,11 @@ buffers' cached root keys."
              (incf agentd--roots-version)
              (puthash root (agentd--make-state) agentd--states)))))
 
-(defun agentd--make-lighter (status root &optional locked)
-  "Return the mode-line lighter for STATUS in ROOT.
-When LOCKED is non-nil, the lighter marks the buffer read-only while
-the agent edits its file."
+(defun agentd--make-lighter (status root)
+  "Return the mode-line lighter for STATUS in ROOT."
   (when status
-    (propertize
-     (concat " agentd:" status (and locked ":locked"))
-     'face (and locked 'warning)
-     'help-echo
-     (if locked
-         (format "agentd: %s in %s; this buffer is read-only while the agent edits it"
-                 status root)
-       (format "agentd: %s in %s" status root)))))
+    (propertize (concat " agentd:" status)
+                'help-echo (format "agentd: %s in %s" status root))))
 
 (defun agentd--set-activity (root activity)
   "Record that ROOT's daemon ACTIVITY is ACTIVITY and build its lighter.
@@ -156,18 +148,23 @@ changed."
 
 ;;;; File locking
 
-(defvar-local agentd--locked nil
-  "Non-nil while this buffer is temporarily locked read-only by agentd.")
+(defface agentd-locked
+  '((t :inherit highlight))
+  "Face used over the whole of a buffer locked read-only by agentd.")
+
+(defvar-local agentd--lock-overlay nil
+  "Overlay over this buffer while agentd holds it locked read-only.")
 
 (defun agentd--lock-file (process path)
   "Temporarily lock for PROCESS the buffer visiting PATH.
 PATH is relative to the root of PROCESS unless absolute.  The buffer's
-contents are never changed: it is made read-only.  A buffer with unsaved
-user edits is left unlocked so the user can keep editing it."
+contents are never changed: it is made read-only and highlighted with
+`agentd-locked'.  A buffer with unsaved user edits is left unlocked so
+the user can keep editing it."
   (let* ((file (expand-file-name path (process-get process 'agentd-root)))
          (buffer (find-buffer-visiting file)))
     (when (and agentd-lock-file-buffers buffer
-               (not (buffer-local-value 'agentd--locked buffer)))
+               (not (buffer-local-value 'agentd--lock-overlay buffer)))
       (if (buffer-modified-p buffer)
           (message "agentd: %s has unsaved changes; leaving it unlocked"
                    (buffer-name buffer))
@@ -175,8 +172,13 @@ user edits is left unlocked so the user can keep editing it."
           (process-put process 'agentd-locks
                        (cons (cons buffer buffer-read-only)
                              (process-get process 'agentd-locks)))
-          (setq buffer-read-only t
-                agentd--locked t)
+          (setq buffer-read-only t)
+          (save-restriction
+            (widen)
+            (setq agentd--lock-overlay (make-overlay (point-min) (point-max))))
+          (overlay-put agentd--lock-overlay 'face 'agentd-locked)
+          (overlay-put agentd--lock-overlay 'help-echo
+                       "agentd: read-only while the agent edits this file")
           (force-mode-line-update t)
           (message "agentd: locked %s while the agent edits it"
                    (buffer-name buffer)))))))
@@ -192,12 +194,14 @@ the text they were on instead of moving to the beginning."
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (let ((modified (buffer-modified-p)))
+            (when agentd--lock-overlay
+              (delete-overlay agentd--lock-overlay)
+              (setq agentd--lock-overlay nil))
             (setq buffer-read-only nil)
             (when (and (not modified)
                        (not (verify-visited-file-modtime buffer)))
               (revert-buffer-with-fine-grain t t))
-            (setq buffer-read-only read-only
-                  agentd--locked nil)
+            (setq buffer-read-only read-only)
             (force-mode-line-update))))))
   (process-put process 'agentd-locks nil))
 
@@ -440,9 +444,7 @@ start and finish show up in the mode lines."
   (when (bound-and-true-p agentd-mode)
     (when-let* ((root (agentd--buffer-root))
                 (state (agentd--state root)))
-      (if agentd--locked
-          (agentd--make-lighter (agentd--state-activity state) root t)
-        (agentd--state-lighter state)))))
+      (agentd--state-lighter state))))
 
 (defvar agentd--timer nil
   "Idle timer refreshing the daemons while `agentd-mode' is on.")
@@ -451,11 +453,10 @@ start and finish show up in the mode lines."
 (define-minor-mode agentd-mode
   "Global minor mode showing agentd activity in the mode line.
 In buffers whose project has a prompt in flight, the mode-line lighter
-shows its status, `running' or `queued', followed by `:locked' while the
-buffer is locked read-only because the agent edits its file.  The
-lighter is looked up in a cache that this client updates from its
-prompts' records and, while Emacs is idle, from the daemons of the roots
-it knows, so prompts submitted by other clients show up as well."
+shows its status, `running' or `queued'.  The lighter is looked up in a
+cache that this client updates from its prompts' records and, while
+Emacs is idle, from the daemons of the roots it knows, so prompts
+submitted by other clients show up as well."
   :global t
   :lighter (:eval (agentd--lighter))
   (when agentd--timer
