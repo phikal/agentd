@@ -74,7 +74,8 @@ The lighter is a lookup: each buffer remembers the root its `default-directory` 
 drawing the mode line returns the lighter cached for that root. The cache is updated from the
 records of this client's own prompts and, while Emacs is idle, from `agentctl status --json` run
 for the known roots without a prompt of this client in flight, so prompts other clients start
-and finish show up as well. A buffer whose directory has no known root yet asks its daemon once.
+and finish show up as well. A buffer whose directory has no known root yet asks its daemon,
+and retries while no daemon answers.
 
 `agentd-lock-file-buffers` (on by default) makes a visited file buffer read-only while the
 `agentctl do --json` stream reports a `type=file_edit` record for that file, which it emits

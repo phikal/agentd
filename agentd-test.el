@@ -562,6 +562,32 @@ BODY can refer to `root' and `process'."
         (kill-buffer buffer)
         (delete-directory sub t)))))
 
+(ert-deftest agentd-lighter-rediscovers-a-daemon-started-later ()
+  (let ((root (agentd--canonical temporary-file-directory))
+        (agentd--states (make-hash-table :test #'equal))
+        (agentd--roots-version 0)
+        (agentd--rediscover-interval 0)
+        (agentd-mode t)
+        (available nil)
+        (buffer (generate-new-buffer " *agentd-test-buffer*")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (setq default-directory root)
+          (cl-letf (((symbol-function 'call-process)
+                     (lambda (&rest _)
+                       (if available
+                           (progn
+                             (insert (format (concat "{\"daemon\":{\"root\":\"%s\"},"
+                                                     "\"activity\":\"running\"}\n")
+                                             root))
+                             0)
+                         1))))
+            (should (null (agentd--lighter)))
+            (setq available t)
+            (agentd--refresh-daemons)
+            (should (equal " agentd:running" (agentd--lighter)))))
+      (kill-buffer buffer))))
+
 (ert-deftest agentd-buffer-root-caches-the-lookup-key ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (inner (agentd--canonical (expand-file-name "inner/" root)))

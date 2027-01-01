@@ -362,24 +362,35 @@ daemon queues them behind the run in progress."
 (defvar-local agentd--root-cache nil
   "Cached lookup key for this buffer's mode-line status.
 A list of the `default-directory' it was resolved for, the value of
-`agentd--roots-version' then, and the root key itself.")
+`agentd--roots-version' then, the root key itself, and the time the
+lookup was last attempted.  A nil root is retried after
+`agentd--rediscover-interval' seconds.")
+
+(defvar agentd--rediscover-interval 5
+  "Seconds to wait before retrying a root lookup that found no daemon.")
 
 (defun agentd--buffer-root ()
   "Return the `agentd--states' key for the current buffer, or nil.
 The key is the closest root containing `default-directory', cached
 buffer-locally.  When no known root contains the directory, the daemon
-inhabiting it is asked once for its root and activity, so that prompts
-other clients start show up as well."
-  (let ((cache agentd--root-cache))
+inhabiting it is asked for its root and activity, so that prompts
+other clients start show up as well.  A failed lookup is retried after
+`agentd--rediscover-interval' seconds so a later daemon is noticed."
+  (let ((cache agentd--root-cache)
+        (now (float-time)))
     (if (and cache
              (equal (nth 0 cache) default-directory)
-             (= (nth 1 cache) agentd--roots-version))
+             (= (nth 1 cache) agentd--roots-version)
+             (or (nth 2 cache)
+                 (and (nth 3 cache)
+                      (< (- now (nth 3 cache))
+                         agentd--rediscover-interval))))
         (nth 2 cache)
       (let* ((directory (agentd--canonical default-directory))
              (root (or (agentd--closest-root directory)
                        (agentd--discover-root directory))))
         (setq agentd--root-cache
-              (list default-directory agentd--roots-version root))
+              (list default-directory agentd--roots-version root now))
         root))))
 
 (defun agentd--closest-root (directory)
@@ -430,7 +441,18 @@ client in flight keeps the status its records reported."
                  (push root roots)))
              agentd--states)
     (dolist (root roots)
-      (agentd--set-activity root (cdr (agentd--daemon-status root))))))
+      (agentd--set-activity root (cdr (agentd--daemon-status root)))))
+  ;; Retry buffers whose lookup found no daemon: one may have been started
+  ;; since, and a cached nil root would otherwise hide it forever.
+  (dolist (buffer (buffer-list))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (let ((cache agentd--root-cache))
+          (when (and cache
+                     (equal (nth 0 cache) default-directory)
+                     (null (nth 2 cache)))
+            (when (agentd--buffer-root)
+              (force-mode-line-update t))))))))
 
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
