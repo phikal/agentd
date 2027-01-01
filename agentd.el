@@ -114,7 +114,10 @@ ACTIVITY is `running' or `queued' while a run is in flight, `idle'
 while the daemon is up without one, and nil when no daemon is known.
 Redraw the mode lines when the lighter changed."
   (let ((state (agentd--state root t))
-        (lighter (and activity (concat " agentd:" activity))))
+        (lighter (when activity
+                   (propertize (concat " agentd:" activity)
+                               'help-echo (format "agentd: %s in %s"
+                                                  activity root)))))
     (unless (equal lighter (cdr state))
       (setcdr state lighter)
       (force-mode-line-update t))))
