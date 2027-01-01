@@ -3,8 +3,8 @@
 """A small terminal front end for agentd.
 
 It opens a transcript for the current directory: the first prompt starts a
-session and later prompts continue the directory's newest one.  A prompt is
-one `agentctl do --json` or `agentctl continue --json` process whose record
+session and later prompts continue the directory's newest one with
+`--continue`.  A prompt is one `agentctl do --json` process whose record
 stream is rendered directly; prompts typed while another prompt is running are
 queued and can be edited, reordered, started, or deleted before they run.  The
 transcript uses plain text and semantic markers (`> `, `[tool] `, tab-indented
@@ -47,7 +47,7 @@ class App:
         self.history_pos = None  # index while browsing history; None when editing fresh
         self.pending = []  # [{"id": n, "prompt": text}]
         self.next_pending_id = 0
-        self.process = None  # running `agentctl do`/`agentctl continue` process
+        self.process = None  # running `agentctl do` process
         self.local_prompt = None
         self.stderr = []
         self.fold_tool_output = True
@@ -144,7 +144,9 @@ class App:
         self.scroll = 0
         self.local_prompt = prompt
         self.entries.append(("user", "> " + prompt))
-        command = ["continue" if self.session else "do", "--json"]
+        command = ["do", "--json"]
+        if self.session:
+            command.append("--continue")
         if self.selected_provider:
             command += ["--provider", self.selected_provider]
         if self.selected_model:

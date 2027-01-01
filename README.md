@@ -2,11 +2,10 @@
 
 `agentd-tui` is a small full-screen front end for agentd with the same conversation workflow as
 the Emacs client (`examples/emacs`). It opens a transcript for the current directory. A prompt is
-one `agentctl do --json` or `agentctl continue --json` process whose record stream is rendered
-directly; prompts typed while another prompt is running are queued and can be edited,
-reordered, started, or deleted before they run, each continuing the same directory session.
-The first prompt starts a session with `do`; later prompts continue the directory's newest
-session with `continue`.
+one `agentctl do --json` process whose record stream is rendered directly; prompts typed while
+another prompt is running are queued and can be edited, reordered, started, or deleted before
+they run, each continuing the same directory session. The first prompt starts a session with
+`do`; later prompts continue the directory's newest session with `do --continue`.
 
 The transcript is plain text. Semantic markers carry the structure like `agentctl shell` and the
 Emacs transcript — `> ` for user prompts, `[tool] detail` for tool calls, tab-indented tool
@@ -62,7 +61,7 @@ model, and effort.
 
 While a prompt is in flight, submitted prompts are appended to a queue and drawn on their own
 rows directly above the input line, with the depth in the status line. When the current prompt
-finishes, the next queued prompt starts with `agentctl continue --json`, so the whole terminal
+finishes, the next queued prompt starts with `agentctl do --continue --json`, so the whole terminal
 session is
 one agentd session and the model sees the earlier exchange.
 
@@ -93,6 +92,7 @@ from this session.
 ## Environment
 
 `AGENTD_TUI_AGENTCTL` overrides the client executable (default `agentctl` on `PATH`), which runs
-prompts with `do` and `continue` and provides `providers` and `models`. Session,
+prompts with `do` (and `--continue` for follow-up prompts) and provides `providers` and
+`models`. Session,
 configuration, and daemon state are the user's usual XDG directories, so the daemon it starts is
 shared with the other clients for that directory.
