@@ -6,15 +6,17 @@
 (require 'agentd)
 
 (defmacro agentd-test--with-process (&rest body)
-  "Run BODY with an empty session table and a live prompt process.
+  "Run BODY with an empty root table and a tracked prompt process.
 BODY can refer to `root' and `process'."
   (declare (indent 0) (debug t))
   `(let* ((root (agentd--canonical temporary-file-directory))
-          (agentd--sessions (make-hash-table :test #'equal))
+          (agentd--states (make-hash-table :test #'equal))
+          (agentd--roots-version 0)
           (process (make-pipe-process :name "agentd-test-process" :noquery t)))
      (unwind-protect
          (progn
            (process-put process 'agentd-root root)
+           (agentd--track-process process)
            ,@body)
        (delete-process process))))
 
@@ -23,6 +25,11 @@ BODY can refer to `root' and `process'."
   (let ((deadline (+ (float-time) 5)))
     (while (and (process-live-p process) (< (float-time) deadline))
       (accept-process-output nil 0.05))))
+
+(defun agentd-test--session-known-p (root)
+  "Return non-nil when the client knows a session for ROOT."
+  (let ((state (agentd--state root)))
+    (and state (agentd--root-state-session state))))
 
 (ert-deftest agentd-canonical-directory-has-trailing-slash ()
   (let ((root (agentd--canonical temporary-file-directory)))
@@ -48,14 +55,14 @@ BODY can refer to `root' and `process'."
 (ert-deftest agentd-record-tracks-the-session ()
   (agentd-test--with-process
     (agentd--record process '((type . "session") (id . "s1")))
-    (should (gethash root agentd--sessions))
+    (should (agentd-test--session-known-p root))
     (agentd--record process '((type . "result") (outcome . "complete")
                               (session_id . "s2")))
-    (should (gethash root agentd--sessions))
+    (should (agentd-test--session-known-p root))
     (should (equal "complete" (process-get process 'agentd-outcome)))
     (agentd--record process '((type . "result") (outcome . "error")
                               (error . "boom")))
-    (should-not (gethash root agentd--sessions))
+    (should-not (agentd-test--session-known-p root))
     (should (equal "error" (process-get process 'agentd-outcome)))
     (should (equal "boom" (process-get process 'agentd-error)))))
 
@@ -73,7 +80,8 @@ BODY can refer to `root' and `process'."
       (should (equal "running" (agentd--status root))))))
 
 (ert-deftest agentd-status-is-idle-without-a-process ()
-  (let ((agentd--sessions (make-hash-table :test #'equal)))
+  (let ((agentd--states (make-hash-table :test #'equal))
+        (agentd--roots-version 0))
     (should (equal "idle"
                    (agentd--status (agentd--canonical
                                     temporary-file-directory))))))
@@ -82,9 +90,9 @@ BODY can refer to `root' and `process'."
   (agentd-test--with-process
     (process-put process 'agentd-partial "")
     (agentd--process-filter process "{\"type\":\"session\",\"id\"")
-    (should-not (gethash root agentd--sessions))
+    (should-not (agentd-test--session-known-p root))
     (agentd--process-filter process ":\"s1\"}\n")
-    (should (gethash root agentd--sessions))))
+    (should (agentd-test--session-known-p root))))
 
 (ert-deftest agentd-process-filter-reports-malformed-records ()
   (agentd-test--with-process
@@ -97,13 +105,16 @@ BODY can refer to `root' and `process'."
       (should (string-match-p "^agentd: protocol error: " (car messages))))))
 
 (ert-deftest agentd-run-arguments-continue-a-known-session ()
-  (agentd-test--with-process
-    (puthash root t agentd--sessions)
+  (let ((agentd--states (make-hash-table :test #'equal))
+        (agentd--roots-version 0)
+        (root (agentd--canonical temporary-file-directory)))
+    (setf (agentd--root-state-session (agentd--state root t)) t)
     (should (equal '("do" "--json" "--continue" "--" "do it")
                    (agentd--run-arguments root "do it")))))
 
 (ert-deftest agentd-run-arguments-start-a-session-first ()
-  (let ((agentd--sessions (make-hash-table :test #'equal))
+  (let ((agentd--states (make-hash-table :test #'equal))
+        (agentd--roots-version 0)
         (root (agentd--canonical temporary-file-directory)))
     (should (equal '("do" "--json" "--" "plain")
                    (agentd--run-arguments root "plain")))))
@@ -117,7 +128,8 @@ BODY can refer to `root' and `process'."
 
 (ert-deftest agentd-start-run-pipes-context-on-standard-input ()
   (let* ((root (agentd--canonical temporary-file-directory))
-         (agentd--sessions (make-hash-table :test #'equal))
+         (agentd--states (make-hash-table :test #'equal))
+         (agentd--roots-version 0)
          (agentd-control-program shell-file-name)
          (capture (make-temp-file "agentd-test-context")))
     (unwind-protect
@@ -142,7 +154,8 @@ BODY can refer to `root' and `process'."
 
 (ert-deftest agentd-start-run-closes-standard-input-and-reports-diagnostics ()
   (let* ((root (agentd--canonical temporary-file-directory))
-         (agentd--sessions (make-hash-table :test #'equal))
+         (agentd--states (make-hash-table :test #'equal))
+         (agentd--roots-version 0)
          (agentd-control-program shell-file-name)
          (messages nil))
     (cl-letf (((symbol-function 'agentd--run-arguments)
@@ -155,8 +168,10 @@ BODY can refer to `root' and `process'."
                  (push (apply #'format format args) messages))))
       (let ((started (agentd--start-run root "prompt")))
         (should (process-live-p started))
+        (should (equal "running" (agentd--status root)))
         (agentd-test--wait started)
         (should (not (process-live-p started)))
+        (should (equal "idle" (agentd--status root)))
         (should (member "agentd: diag" messages))))))
 
 (ert-deftest agentd-lock-file-makes-buffer-read-only-and-restores-it ()
@@ -316,7 +331,11 @@ BODY can refer to `root' and `process'."
             (with-current-buffer buffer
               (setq default-directory root)
               (should (equal " agentd:running" (agentd--lighter)))
-              (process-put process 'agentd-queued t)
+              (let ((messages nil))
+                (cl-letf (((symbol-function 'message)
+                           (lambda (format &rest args)
+                             (push (apply #'format format args) messages))))
+                  (agentd--record process '((type . "queued") (ahead . 1)))))
               (should (equal " agentd:queued" (agentd--lighter)))
               (setq agentd--locked t)
               (should (equal " agentd:queued:locked" (agentd--lighter))))
@@ -355,14 +374,57 @@ BODY can refer to `root' and `process'."
       (unwind-protect
           (progn
             (process-put other 'agentd-root inner)
+            (agentd--track-process other)
+            (let ((messages nil))
+              (cl-letf (((symbol-function 'message)
+                         (lambda (format &rest args)
+                           (push (apply #'format format args) messages))))
+                (agentd--record other '((type . "queued") (ahead . 1)))))
             (with-current-buffer buffer
               (setq default-directory inner)
-              (should (equal " agentd:running" (agentd--lighter)))
-              (should (equal inner (agentd--active-root
-                                    (agentd--canonical inner))))))
+              (should (equal " agentd:queued" (agentd--lighter))))
+            (with-temp-buffer
+              (setq default-directory root)
+              (should (equal " agentd:running" (agentd--lighter)))))
         (delete-process other)
         (kill-buffer buffer)
         (delete-directory inner t)))))
+
+(ert-deftest agentd-buffer-root-caches-the-lookup-key ()
+  (let* ((root (agentd--canonical temporary-file-directory))
+         (inner (agentd--canonical (expand-file-name "inner/" root)))
+         (agentd--states (make-hash-table :test #'equal))
+         (agentd--roots-version 0)
+         (calls 0)
+         (original (symbol-function 'agentd--closest-root))
+         (buffer (generate-new-buffer " *agentd-test-buffer*")))
+    (make-directory inner t)
+    (unwind-protect
+        (cl-letf (((symbol-function 'agentd--closest-root)
+                   (lambda (directory)
+                     (setq calls (1+ calls))
+                     (funcall original directory))))
+          (with-current-buffer buffer
+            (setq default-directory inner)
+            ;; Without any known root the nil result is cached as well.
+            (should (null (agentd--buffer-root)))
+            (should (null (agentd--buffer-root)))
+            (should (= calls 1))
+            ;; Adding a root invalidates the cached key.
+            (agentd--state root t)
+            (should (equal root (agentd--buffer-root)))
+            (should (= calls 2))
+            (agentd--state inner t)
+            (should (equal inner (agentd--buffer-root)))
+            (should (= calls 3))
+            (should (equal inner (agentd--buffer-root)))
+            (should (= calls 3))
+            ;; So does changing the buffer's directory.
+            (setq default-directory root)
+            (should (equal root (agentd--buffer-root)))
+            (should (= calls 4))))
+      (kill-buffer buffer)
+      (delete-directory inner t))))
 
 (provide 'agentd-test)
 ;;; agentd-test.el ends here

@@ -55,8 +55,9 @@ Each prompt is one `agentctl do --json` process with the region context piped to
 input. The first prompt of a directory starts its session, later ones pass `--continue` and so
 continue that session. Submitting a prompt while the directory's agent is busy needs no special
 handling in Emacs: the new process attaches to the daemon and waits there, behind the run in
-progress, while the client side stays stateless beyond the live processes and the roots whose
-session it has seen.
+progress. The client keeps one record per root with its live processes, whether its session is
+known, and its mode-line status, so drawing the mode line looks up a buffer-local cached root
+key in that table and reads the stored status.
 
 ## Mode line and file locking
 

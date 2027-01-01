@@ -77,38 +77,70 @@ Otherwise prefer the current project's root, then DIRECTORY itself."
       (or (and project (agentd--canonical (project-root project)))
           directory))))
 
-;;;; Sessions
+;;;; Root states
 
-(defvar agentd--sessions (make-hash-table :test #'equal)
-  "Canonical roots whose directory session this client has seen.
-A prompt in such a root continues the directory's newest session with
-`--continue'; the daemon chains the runs of a directory, so this is all
-the client has to remember about a conversation.")
+(cl-defstruct (agentd--root-state (:constructor agentd--make-root-state))
+  "What this client remembers about one canonical root.
+SESSION is non-nil once a session is known to exist for the root, so a
+later prompt continues it with `--continue'.  PROCESSES are the live
+prompt processes rooted there and STATUS is the mode-line status derived
+from them: `running' while one of them runs, `queued' while all of them
+wait in the daemon's queue, or nil while none is live."
+  (session nil)
+  (processes nil)
+  (status nil))
+
+(defvar agentd--states (make-hash-table :test #'equal)
+  "Map canonical roots to their `agentd--root-state'.")
+
+(defvar agentd--roots-version 0
+  "Incremented whenever a root is added to `agentd--states'.
+Buffers use it to notice that their cached lookup key is stale.")
 
 (defvar agentd--history nil
   "Prompt history for `agentctl do', newest first.")
 
-;;;; Processes
+(defun agentd--state (root &optional create)
+  "Return the state of ROOT, or nil.
+With CREATE non-nil, create the state when there is none yet and
+invalidate the buffers' cached root keys."
+  (or (gethash root agentd--states)
+      (and create
+           (progn
+             (setq agentd--roots-version (1+ agentd--roots-version))
+             (puthash root (agentd--make-root-state) agentd--states)))))
 
-(defun agentd--processes (&optional root)
-  "Return the live agentd prompt processes, or those rooted at ROOT."
-  (let (processes)
-    (dolist (process (process-list))
-      (let ((candidate (and (process-live-p process)
-                            (process-get process 'agentd-root))))
-        (when (and candidate (or (null root) (equal candidate root)))
-          (push process processes))))
-    (nreverse processes)))
+(defun agentd--refresh-root (state)
+  "Recompute the mode-line STATUS of STATE from its live processes."
+  (let ((processes (agentd--root-state-processes state)))
+    (setf (agentd--root-state-status state)
+          (cond
+           ((null processes) nil)
+           ((cl-some (lambda (process) (not (process-get process 'agentd-queued)))
+                     processes)
+            "running")
+           (t "queued"))))
+  (force-mode-line-update t))
+
+(defun agentd--track-process (process)
+  "Record PROCESS in the state of the root it belongs to."
+  (let ((state (agentd--state (process-get process 'agentd-root) t)))
+    (push process (agentd--root-state-processes state))
+    (agentd--refresh-root state)))
+
+(defun agentd--untrack-process (process)
+  "Drop PROCESS from the state of the root it belongs to."
+  (let ((state (agentd--state (process-get process 'agentd-root))))
+    (when state
+      (setf (agentd--root-state-processes state)
+            (remq process (agentd--root-state-processes state)))
+      (agentd--refresh-root state))))
 
 (defun agentd--status (root)
   "Return the status of ROOT's prompts: `running', `queued', or `idle'."
-  (let ((processes (agentd--processes root)))
-    (cond
-     ((null processes) "idle")
-     ((cl-some (lambda (process) (not (process-get process 'agentd-queued)))
-               processes)
-      "running")
-     (t "queued"))))
+  (or (let ((state (agentd--state root)))
+        (and state (agentd--root-state-status state)))
+      "idle"))
 
 ;;;; File locking
 
@@ -164,29 +196,31 @@ the agent edits them."
   (let ((root (process-get process 'agentd-root)))
     (pcase (alist-get 'type record)
       ("session"
-       (let ((id (alist-get 'id record)))
+       (let ((state (agentd--state root t))
+             (id (alist-get 'id record)))
          (when (and id (not (string-empty-p id)))
-           (puthash root t agentd--sessions)))
-       (process-put process 'agentd-queued nil)
-       (force-mode-line-update t))
+           (setf (agentd--root-state-session state) t))
+         (process-put process 'agentd-queued nil)
+         (agentd--refresh-root state)))
       ("result"
-       (let ((id (alist-get 'session_id record)))
+       (let ((state (agentd--state root t))
+             (id (alist-get 'session_id record)))
          ;; A run that fails before opening a session reports no session, so
          ;; the next prompt has to start a new one instead of continuing.
-         (if (and id (not (string-empty-p id)))
-             (puthash root t agentd--sessions)
-           (remhash root agentd--sessions)))
-       (process-put process 'agentd-outcome
-                    (or (alist-get 'outcome record) "error"))
-       (process-put process 'agentd-error (alist-get 'error record))
-       (process-put process 'agentd-queued nil)
-       (force-mode-line-update t))
+         (setf (agentd--root-state-session state)
+               (and id (not (string-empty-p id))))
+         (process-put process 'agentd-outcome
+                      (or (alist-get 'outcome record) "error"))
+         (process-put process 'agentd-error (alist-get 'error record))
+         (process-put process 'agentd-queued nil)
+         (agentd--refresh-root state)))
       ("queued"
-       (let ((ahead (or (alist-get 'ahead record) 1)))
+       (let ((state (agentd--state root t))
+             (ahead (or (alist-get 'ahead record) 1)))
          (process-put process 'agentd-queued t)
          (message "agentd: queued (%d %s ahead)" ahead
                   (if (= ahead 1) "run" "runs"))
-         (force-mode-line-update t)))
+         (agentd--refresh-root state)))
       (_
        (pcase (alist-get 'kind record)
          ("tool_call"
@@ -236,8 +270,8 @@ An incomplete final line stays in PROCESS until more output arrives."
                                    'agentd-stderr)
                       "")))
       (process-put process 'agentd-queued nil)
+      (agentd--untrack-process process)
       (agentd--release-file-locks process)
-      (force-mode-line-update t)
       (message "agentd: %s"
                (cond
                 ((and outcome (not (equal outcome "complete")))
@@ -263,20 +297,22 @@ before closing the input."
                             (process-put
                              pipe 'agentd-stderr
                              (concat (or (process-get pipe 'agentd-stderr) "")
-                                     text))))))
+                                     text)))))
+         process)
     (process-put stderr 'agentd-stderr "")
     (condition-case err
-        (let ((process
-               (make-process
-                :name (format "agentd:%s" root)
-                :buffer nil
-                :command command
-                :connection-type 'pipe
-                :coding 'utf-8
-                :noquery t
-                :stderr stderr
-                :filter #'agentd--process-filter
-                :sentinel #'agentd--process-sentinel)))
+        (progn
+          (setq process
+                (make-process
+                 :name (format "agentd:%s" root)
+                 :buffer nil
+                 :command command
+                 :connection-type 'pipe
+                 :coding 'utf-8
+                 :noquery t
+                 :stderr stderr
+                 :filter #'agentd--process-filter
+                 :sentinel #'agentd--process-sentinel))
           (process-put process 'agentd-root root)
           (process-put process 'agentd-stderr stderr)
           (process-put process 'agentd-partial "")
@@ -290,6 +326,7 @@ before closing the input."
           process)
       (error
        (delete-process stderr)
+       (when (process-live-p process) (delete-process process))
        (error "%s" (error-message-string err))))))
 
 (defun agentd--run-arguments (root prompt)
@@ -298,11 +335,13 @@ The prompt continues the directory's newest session once this client has
 seen one, and also while another prompt for ROOT is still in flight: the
 daemon runs a directory's prompts in order, so that session exists by the
 time this prompt starts."
-  (append (list "do" "--json")
-          (and (or (gethash root agentd--sessions)
-                   (agentd--processes root))
-               (list "--continue"))
-          (list "--" prompt)))
+  (let ((state (agentd--state root)))
+    (append (list "do" "--json")
+            (and state
+                 (or (agentd--root-state-session state)
+                     (agentd--root-state-processes state))
+                 (list "--continue"))
+            (list "--" prompt))))
 
 (defun agentd--start-run (root prompt &optional context)
   "Run PROMPT asynchronously for ROOT.
@@ -315,7 +354,7 @@ daemon queues them behind the run in progress."
               root
               (cons agentd-control-program (agentd--run-arguments root prompt))
               context)))
-        (force-mode-line-update t)
+        (agentd--track-process process)
         process)
     (error
      (message "agentd: %s" (error-message-string err))
@@ -323,26 +362,48 @@ daemon queues them behind the run in progress."
 
 ;;;; Mode line indication
 
-(defun agentd--active-root (directory)
-  "Return the closest root of a live prompt process containing DIRECTORY."
+(defvar-local agentd--root-cache nil
+  "Cached lookup key for this buffer's mode-line status.
+A list of the `default-directory' it was resolved for, the value of
+`agentd--roots-version' then, and the root key itself.")
+
+(defun agentd--closest-root (directory)
+  "Return the closest known root containing DIRECTORY, or nil."
   (let (root)
-    (dolist (process (agentd--processes))
-      (let ((candidate (process-get process 'agentd-root)))
-        (when (and (string-prefix-p candidate directory)
-                   (or (null root) (> (length candidate) (length root))))
-          (setq root candidate))))
+    (maphash (lambda (candidate _state)
+               (when (and (string-prefix-p candidate directory)
+                          (or (null root) (> (length candidate) (length root))))
+                 (setq root candidate)))
+             agentd--states)
     root))
+
+(defun agentd--buffer-root ()
+  "Return the `agentd--states' key for the current buffer, or nil.
+The key is the closest root containing `default-directory', cached
+buffer-locally and recomputed only when the directory changed or a root
+was added."
+  (let ((cache agentd--root-cache))
+    (if (and cache
+             (equal (nth 0 cache) default-directory)
+             (= (nth 1 cache) agentd--roots-version))
+        (nth 2 cache)
+      (let ((root (agentd--closest-root (agentd--canonical default-directory))))
+        (setq agentd--root-cache
+              (list default-directory agentd--roots-version root))
+        root))))
 
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
   (when (bound-and-true-p agentd-mode)
-    (let* ((directory (agentd--canonical default-directory))
-           (root (agentd--active-root directory))
-           (status (and root (agentd--status root)))
+    (let* ((root (agentd--buffer-root))
+           (state (and root (agentd--state root)))
+           (status (and state (agentd--root-state-status state)))
            (locked agentd--locked))
       (when (or status locked)
         (propertize
-         (concat " agentd:" (or status "") (if locked ":locked" ""))
+         (concat " agentd:"
+                 (string-join (delq nil (list status (and locked "locked")))
+                              ":"))
          'face (and locked 'warning)
          'help-echo
          (concat (if status (format "agentd: %s in %s" status root) "agentd")
