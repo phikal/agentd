@@ -81,26 +81,16 @@ Otherwise prefer the current project's root, then DIRECTORY itself."
 
 ;;;; Root states
 
-(cl-defstruct (agentd--root-state (:constructor agentd--make-root-state))
-  "What this client remembers about one canonical root.
-ROOT is the canonical directory name the state belongs to.  SESSION is
-non-nil once a session is known to exist for the root, so a later prompt
-continues it with `--continue'.  PROCESSES are the live prompt processes
-rooted there and STATUS the mode-line status derived from them:
-`running' while one of them runs, `queued' while all of them wait in the
-daemon's queue, or nil while none is live.  LIGHTER and LOCKED-LIGHTER
-are the ready-made mode-line strings for STATUS, for an unlocked and for
-a read-only locked buffer; they are built whenever the status changes so
-that drawing the mode line only has to pick one out of this struct."
-  root
-  (session nil)
-  (processes nil)
-  (status nil)
-  lighter
-  locked-lighter)
-
 (defvar agentd--states (make-hash-table :test #'equal)
-  "Map canonical roots to their `agentd--root-state'.")
+  "Map canonical roots to their live processes and mode-line lighter.
+Each value is a cons cell whose car is the list of live prompt processes
+rooted there and whose cdr is the lighter built for them, or nil while
+none is live.")
+
+(defvar agentd--sessions (make-hash-table :test #'equal)
+  "Canonical roots whose directory session this client has seen.
+A prompt in such a root continues the directory's newest session with
+`--continue'.")
 
 (defvar agentd--roots-version 0
   "Incremented whenever a root is added to `agentd--states'.
@@ -111,41 +101,46 @@ Buffers use it to notice that their cached lookup key is stale.")
 
 (defun agentd--state (root &optional create)
   "Return the state of ROOT, or nil.
-With CREATE non-nil, create the state when there is none yet and
+The state is a cons of ROOT's live prompt processes and its mode-line
+lighter.  With CREATE non-nil, add ROOT when it is missing and
 invalidate the buffers' cached root keys."
   (or (gethash root agentd--states)
       (and create
            (progn
              (incf agentd--roots-version)
-             (puthash root (agentd--make-root-state :root root)
-                      agentd--states)))))
+             (puthash root (cons nil nil) agentd--states)))))
 
-(defun agentd--refresh-root (state)
-  "Recompute STATE's status and mode-line strings from its live processes."
-  (let* ((root (agentd--root-state-root state))
-         (status (let ((processes (agentd--root-state-processes state)))
-                   (cond
-                    ((null processes) nil)
-                    ((any (lambda (process)
-                            (not (process-get process 'agentd-queued)))
-                          processes)
-                     "running")
-                    (t "queued")))))
-    (setf (agentd--root-state-status state)
-          status
-          (agentd--root-state-lighter state)
-          (and status
-               (propertize (concat " agentd:" status)
-                           'help-echo
-                           (format "agentd: %s in %s" status root)))
-          (agentd--root-state-locked-lighter state)
-          (and status
-               (propertize
-                (concat " agentd:" status ":locked")
-                'face 'warning
-                'help-echo
-                (format "agentd: %s in %s; this buffer is read-only while the agent edits it"
-                        status root)))))
+(defun agentd--status (root)
+  "Return the mode-line status for ROOT's prompts, or nil while idle.
+The status is `running' while one of its processes runs and `queued'
+while all of them wait in the daemon's queue."
+  (let ((processes (car (gethash root agentd--states))))
+    (cond
+     ((null processes) nil)
+     ((any (lambda (process)
+             (not (process-get process 'agentd-queued)))
+           processes)
+      "running")
+     (t "queued"))))
+
+(defun agentd--make-lighter (status root &optional locked)
+  "Return the mode-line lighter for STATUS in ROOT.
+When LOCKED is non-nil, the lighter marks the buffer read-only while
+the agent edits its file."
+  (when status
+    (propertize
+     (concat " agentd:" status (and locked ":locked"))
+     'face (and locked 'warning)
+     'help-echo
+     (if locked
+         (format "agentd: %s in %s; this buffer is read-only while the agent edits it"
+                 status root)
+       (format "agentd: %s in %s" status root)))))
+
+(defun agentd--refresh-root (root)
+  "Recompute ROOT's stored mode-line lighter from its live processes."
+  (let ((state (agentd--state root t)))
+    (setcdr state (agentd--make-lighter (agentd--status root) root)))
   (force-mode-line-update t))
 
 ;;;; File locking
@@ -202,31 +197,29 @@ the agent edits them."
   (let ((root (process-get process 'agentd-root)))
     (pcase (alist-get 'type record)
       ("session"
-       (let ((state (agentd--state root t))
-             (id (alist-get 'id record)))
+       (let ((id (alist-get 'id record)))
          (when (and id (not (string-empty-p id)))
-           (setf (agentd--root-state-session state) t))
+           (puthash root t agentd--sessions))
          (process-put process 'agentd-queued nil)
-         (agentd--refresh-root state)))
+         (agentd--refresh-root root)))
       ("result"
-       (let ((state (agentd--state root t))
-             (id (alist-get 'session_id record)))
+       (let ((id (alist-get 'session_id record)))
          ;; A run that fails before opening a session reports no session, so
          ;; the next prompt has to start a new one instead of continuing.
-         (setf (agentd--root-state-session state)
-               (and id (not (string-empty-p id))))
+         (if (and id (not (string-empty-p id)))
+             (puthash root t agentd--sessions)
+           (remhash root agentd--sessions))
          (process-put process 'agentd-outcome
                       (or (alist-get 'outcome record) "error"))
          (process-put process 'agentd-error (alist-get 'error record))
          (process-put process 'agentd-queued nil)
-         (agentd--refresh-root state)))
+         (agentd--refresh-root root)))
       ("queued"
-       (let ((state (agentd--state root t))
-             (ahead (alist-get 'ahead record 1)))
+       (let ((ahead (alist-get 'ahead record 1)))
          (process-put process 'agentd-queued t)
          (message "agentd: queued (%d %s ahead)" ahead
                   (if (= ahead 1) "run" "runs"))
-         (agentd--refresh-root state)))
+         (agentd--refresh-root root)))
       ((guard (equal (alist-get 'kind record) "tool_call"))
        (when (member (alist-get 'tool_name record) '("write" "edit"))
          (let* ((arguments
@@ -273,11 +266,11 @@ An incomplete final line stays in PROCESS until more output arrives."
                                    'agentd-stderr)
                       "")))
       (process-put process 'agentd-queued nil)
-      (let ((state (agentd--state (process-get process 'agentd-root))))
+      (let* ((root (process-get process 'agentd-root))
+             (state (agentd--state root)))
         (when state
-          (setf (agentd--root-state-processes state)
-                (remq process (agentd--root-state-processes state)))
-          (agentd--refresh-root state)))
+          (setcar state (remq process (car state)))
+          (agentd--refresh-root root)))
       (agentd--release-file-locks process)
       (message "agentd: %s"
                (cond
@@ -344,9 +337,8 @@ daemon runs a directory's prompts in order, so that session exists by the
 time this prompt starts."
   (let ((state (agentd--state root)))
     (append (list "do" "--json")
-            (and state
-                 (or (agentd--root-state-session state)
-                     (agentd--root-state-processes state))
+            (and (or (gethash root agentd--sessions)
+                     (car state))
                  (list "--continue"))
             (list "--" prompt))))
 
@@ -361,9 +353,10 @@ daemon queues them behind the run in progress."
               root
               (cons agentd-control-program (agentd--run-arguments root prompt))
               context)))
-        (let ((state (agentd--state (process-get process 'agentd-root) t)))
-          (push process (agentd--root-state-processes state))
-          (agentd--refresh-root state))
+        (let* ((root (process-get process 'agentd-root))
+               (state (agentd--state root t)))
+          (setcar state (cons process (car state)))
+          (agentd--refresh-root root))
         process)
     (error
      (message "agentd: %s" (error-message-string err))
@@ -400,12 +393,11 @@ was added."
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
   (when (bound-and-true-p agentd-mode)
-    (let* ((root (agentd--buffer-root))
-           (state (and root (agentd--state root))))
-      (and state
-           (if agentd--locked
-               (agentd--root-state-locked-lighter state)
-             (agentd--root-state-lighter state))))))
+    (let ((root (agentd--buffer-root)))
+      (when root
+        (if agentd--locked
+            (agentd--make-lighter (agentd--status root) root t)
+          (cdr (gethash root agentd--states)))))))
 
 ;;;###autoload
 (define-minor-mode agentd-mode
