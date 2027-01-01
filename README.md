@@ -49,6 +49,10 @@ while its shell is live; once the shell exits it starts a new one. Comint does t
 editing, so the REPL is not re-executed under rlwrap and prints no prompt decoration of its
 own beyond the bare `> ` prompt it uses for interactive input.
 
+The buffer uses `agentd-shell-mode`, a `comint-mode` derivative that highlights the REPL's
+output: previous prompts, tool annotations, tab-indented detail rows, task and agent notices,
+prompt outcomes, and diagnostics from `agentctl`.
+
 ## Queueing
 
 Each prompt is one `agentctl do --json --continue` process with the region context piped to it

@@ -297,13 +297,46 @@ BODY can refer to `root' and `process'."
                            created))
             (should (eq displayed buffer))
             (with-current-buffer buffer
-              (should (derived-mode-p 'comint-mode))
+              (should (derived-mode-p 'agentd-shell-mode 'comint-mode))
               (should (equal root default-directory))
               (should (equal "^> " comint-prompt-regexp))
               (should (member "AGENTD_SHELL_RLWRAP=1" process-environment)))))
       (let ((buffer (get-buffer name)))
         (when (buffer-live-p buffer)
           (kill-buffer buffer))))))
+
+(ert-deftest agentd-shell-highlights-annotations ()
+  (with-temp-buffer
+    (agentd-shell-mode)
+    (insert "> prompt\n"
+            "assistant text\n"
+            "[bash] ls -la\n"
+            "[read] agentd.el\n"
+            "[task] t1: exited 0\n"
+            "[compacted]\n"
+            "[exit 7]\n"
+            "\toutput line\n"
+            "agentctl: queued (1 run ahead)\n"
+            "agentctl: failed\n"
+            "error: prompt failed\n")
+    (font-lock-ensure)
+    (cl-flet ((face-of (text &optional offset)
+                (goto-char (point-min))
+                (search-forward text)
+                (get-text-property (+ (match-beginning 0) (or offset 0))
+                                   'face)))
+      (should (eq 'agentd-shell-annotation (face-of "[bash]")))
+      (should-not (face-of "ls -la"))
+      (should (eq 'agentd-shell-annotation (face-of "[read]")))
+      (should (eq 'agentd-shell-warning (face-of "[task]")))
+      (should (eq 'agentd-shell-detail (face-of "[compacted]")))
+      (should (eq 'agentd-shell-warning (face-of "[exit 7]")))
+      (should (eq 'agentd-shell-detail (face-of "\toutput line")))
+      (should (eq 'agentd-shell-warning (face-of "agentctl: queued")))
+      (should (eq 'agentd-shell-error (face-of "agentctl: failed")))
+      (should (eq 'agentd-shell-error (face-of "error: prompt failed")))
+      (should-not (face-of "assistant text"))
+      (should (eq 'agentd-shell-prompt (face-of "> prompt"))))))
 
 (ert-deftest agentd-shell-displays-a-live-buffer ()
   (let* ((root (agentd--canonical temporary-file-directory))

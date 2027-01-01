@@ -465,6 +465,62 @@ and turning the mode off releases the locks this client holds."
           (run-with-idle-timer 1 t #'agentd--refresh-daemons)))
   (force-mode-line-update t))
 
+;;;; Shell
+
+(defface agentd-shell-annotation
+  '((t :inherit font-lock-function-name-face))
+  "Face used for the label of a tool annotation in `agentd-shell-mode'.")
+
+(defface agentd-shell-detail
+  '((t :inherit shadow))
+  "Face used for tab-indented detail rows in `agentd-shell-mode'.")
+
+(defface agentd-shell-warning
+  '((t :inherit warning))
+  "Face used for warning and status annotations in `agentd-shell-mode'.")
+
+(defface agentd-shell-error
+  '((t :inherit error))
+  "Face used for diagnostics in `agentd-shell-mode'.")
+
+(defface agentd-shell-prompt
+  '((t :inherit font-lock-keyword-face :weight bold))
+  "Face used for the REPL's prompts in `agentd-shell-mode'.")
+
+(defvar agentd-shell-font-lock-keywords
+  (let ((tools (regexp-opt '("agents" "bash" "edit" "message" "messages"
+                             "read" "subagent" "wait" "write"))))
+    (list
+     ;; Lines the REPL prompted for, "> " followed by the echoed input.
+     '("^> [^\n]*" 0 'agentd-shell-prompt)
+     ;; Tool call annotations, "[bash] ls" and "[read] path".
+     (list (concat "^\\[" tools "\\]") '(0 'agentd-shell-annotation))
+     ;; Prompt outcomes and failed shell escapes.
+     '("^\\[\\(?:detached\\|interrupted\\|max_turns\\)\\]"
+       0 'agentd-shell-warning)
+     '("^\\[\\(?:exit\\|signal\\) [^]\n]+\\]" 0 'agentd-shell-warning)
+     ;; Background task and agent reports are notices rather than tool calls.
+     '("^\\[\\(?:task\\|agent\\)\\]" 0 'agentd-shell-warning)
+     ;; Compaction is routine, like the detail it summarises.
+     '("^\\[compacted\\]" 0 'agentd-shell-detail)
+     ;; Multi-line detail after an annotation is tab-indented.
+     '("^\t[^\n]*" 0 'agentd-shell-detail)
+     ;; Queueing and retry notices on standard error.
+     '("^\\(?:retrying\\|agentctl: queued\\)[^\n]*" 0 'agentd-shell-warning)
+     ;; Diagnostics from agentctl and prompt failures.
+     '("^\\(?:agentctl\\|error\\): [^\n]*" 0 'agentd-shell-error)))
+  "Font Lock keywords for `agentd-shell-mode'.")
+
+(define-derived-mode agentd-shell-mode comint-mode "Agentd-Shell"
+  "Major mode for an `agentctl shell' buffer.
+Derived from `comint-mode' with the REPL's annotations and
+diagnostics highlighted."
+  :group 'agentd
+  (setq-local comint-prompt-regexp "^> ")
+  ;; Comint sets font-lock-defaults only for its `font-lock-face' prompt
+  ;; properties; add our keywords without enabling syntactic fontification.
+  (setq-local font-lock-defaults '(agentd-shell-font-lock-keywords t)))
+
 ;;;; Commands
 
 (defun agentd--region-context (start end root)
@@ -531,10 +587,9 @@ for a project."
                                             (abbreviate-file-name root)))))
     (unless (comint-check-proc buffer)
       (with-current-buffer buffer
-        (unless (derived-mode-p 'comint-mode)
-          (comint-mode))
+        (unless (derived-mode-p 'agentd-shell-mode)
+          (agentd-shell-mode))
         (setq-local default-directory root
-                    comint-prompt-regexp "^> "
                     ;; Comint does its own line editing; keep the REPL from
                     ;; re-executing itself under rlwrap when the terminal
                     ;; description would otherwise allow it.
