@@ -27,7 +27,7 @@
 
 <p>
 <code>etc/todo/agentd-todo</code> is a small unattended front end for agentd, built on
-<code>agentctl do --json</code> and <code>agentctl continue --json</code>. It scans TODO files
+<code>agentctl do --json</code> (with <code>--continue</code> for later batches). It scans TODO files
 and TODO comments under the current directory, sends new or changed notes to the agent in one
 prompt, continues the directory's session for later batches, and waits for file changes while
 idle. Nothing in the core is TODO-aware: the script decides what to ask and when, and every
@@ -62,7 +62,7 @@ agentd-todo: no pending notes; watching ~/project</samp></pre>
 <p>
 The first batch was one <code>agentctl do --json</code> run; once its leading
 <code>type=session</code> record shows a session exists, every later batch runs
-<code>agentctl continue --json</code> in the same directory, so the whole run is one
+<code>agentctl do --continue --json</code> in the same directory, so the whole run is one
 conversation unless <code>--new</code> asks for a sub-agent. <code>--json</code> passes the
 record stream through unchanged; without it the script renders the same line-oriented
 annotations <code>agentctl</code> prints.
@@ -128,7 +128,7 @@ timeout, say -- the script reports <code>agentd-todo: no agentd running for
 <p>
 <kbd>Ctrl-C</kbd> while idle exits 0. <kbd>Ctrl-C</kbd> during a run cancels the run in the
 daemon and prompts on standard input for a correction: a line is resubmitted as a
-<code>continue</code> prompt in the same session, an empty line retries the batch prompt, and
+follow-up prompt in the same session, an empty line retries the batch prompt, and
 end-of-file or a second <kbd>Ctrl-C</kbd> exits 130.
 </p>
 

@@ -28,11 +28,11 @@
 
 <p>
 <code>etc/tui/agentd-tui</code> is a small full-screen front end built on
-<code>agentctl do --json</code> and <code>agentctl continue --json</code>, in the same Python 3
-and standard-library spirit as the <a href="mail.html">mail front end</a>. It opens a
-transcript for the current directory: the first prompt starts a session with
+<code>agentctl do --json</code> (with <code>--continue</code> for follow-up prompts), in the
+same Python 3 and standard-library spirit as the <a href="mail.html">mail front end</a>. It
+opens a transcript for the current directory: the first prompt starts a session with
 <code>agentctl do --json</code> and later prompts continue the directory's newest session
-with <code>agentctl continue --json</code>. The transcript is
+with <code>agentctl do --continue --json</code>. The transcript is
 plain text with semantic markers, tool output is folded behind its tool call until
 <kbd>Tab</kbd> shows it, and prompts typed while a prompt is running are queued and can be
 edited, reordered, started, or deleted before they run.
@@ -76,7 +76,7 @@ hello.py prints hello, world.
 
 <p>
 The second screen is the finished conversation. The queued prompt started with
-<code>agentctl continue --json</code>, so the model still has <code>hello.py</code> and its
+<code>agentctl do --continue --json</code>, so the model still has <code>hello.py</code> and its
 own earlier answer in context; the first prompt of a transcript runs
 <code>agentctl do --json</code>.
 With <kbd>Tab</kbd> pressed, the folded tool output is shown tab-indented beneath each call,
@@ -101,7 +101,7 @@ as in <code>agentctl shell</code>:
     the input line instead of becoming transcript lines, so their output cannot interleave
     with the prompt in front of them.</li>
 <li><code>&gt; what does hello.py print?</code> -- the same prompt dequeued: the TUI started
-    <code>agentctl continue --json</code> for it, so the model still has the file it wrote
+    <code>agentctl do --continue --json</code> for it, so the model still has the file it wrote
     and its own answer in context.</li>
 <li>the status bar -- <code>running</code> while a prompt is running and <code>idle</code>
     otherwise, with the pending selection when one has been chosen.</li>

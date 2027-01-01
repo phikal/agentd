@@ -92,7 +92,7 @@ value to skip the wrapper, and piped input keeps the plain line reader.
 
 <p>
 There are no slash commands: a line is either a prompt or a <code>!</code>/<code>!!</code>
-shell escape, and Ctrl-D ends the session. Like <code>agentctl continue</code>, the shell
+shell escape, and Ctrl-D ends the session. Like <code>agentctl do --continue</code>, the shell
 continues the directory's newest session and starts one only when the directory has none;
 later prompts in the same shell continue it. At the prompt, Ctrl-C redraws the prompt; while
 a prompt is running it cancels the prompt and keeps the session open for the next prompt. The

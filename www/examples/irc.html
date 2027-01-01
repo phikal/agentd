@@ -52,7 +52,7 @@ out.
 #room: &lt; <var>agentd</var>&gt; hello.py prints hello, world.</samp></pre>
 
 <p>
-The second answer came from an <code>agentctl continue</code> run in the channel's workspace,
+The second answer came from an <code>agentctl do --continue</code> run in the channel's workspace,
 so the model saw the file it had written and its earlier answer. The channel's workspace under
 <code>AGENTD_IRC_DIR</code> holds the created <code>hello.py</code>.
 </p>
@@ -74,7 +74,7 @@ selection are agentd's usual configuration: <code>AGENTD_PROVIDER</code>,
 <code>$XDG_CONFIG_HOME/agentd/config.sh</code> are inherited by each <code>agentctl</code>
 run (<a href="index.html#configuring-agentd">Configuring agentd</a>). Nothing in the core is
 IRC-aware: the server drives <code>agentctl do --json</code> for the first message in a
-workspace and <code>agentctl continue --json</code> afterwards.
+workspace and <code>agentctl do --continue --json</code> afterwards.
 </p>
 
 <h2>Configuration</h2>

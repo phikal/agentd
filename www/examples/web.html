@@ -28,7 +28,8 @@
 
 <p>
 <code>etc/web/agentd-web</code> is a small local web interface built on the same
-<code>agentctl do --json</code> and <code>agentctl continue --json</code> records as the
+<code>agentctl do --json</code> records (with <code>--continue</code> for follow-up prompts)
+as the
 <a href="tui.html">terminal front end</a>. It serves one conversation for the directory it was
 started in: the transcript, provider and model dropdowns, an input box, an interrupt button,
 and a prompt queue that the browser polls for and updates as runs progress. Nothing in the
@@ -68,7 +69,7 @@ mock | mock | idle</samp></pre>
 The first screen shows the queue above the input box while the first run is in flight, with
 the second prompt waiting and the status line naming the queue depth. The second screen is
 the finished conversation: the queued prompt started with
-<code>agentctl continue --json</code>, so the model still has
+<code>agentctl do --continue --json</code>, so the model still has
 <code>hello.py</code> and its own earlier answer in context.
 </p>
 

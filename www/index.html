@@ -26,8 +26,8 @@
 <img style="float: right; max-width: 80px; padding-left: 1ch" src="https://upload.wikimedia.org/wikipedia/commons/0/06/AGPLv3_Logo.svg">
 agentd is a coding assistant you run from the shell.  A small daemon inhabits a
 directory tree and the <code>agentctl</code> client drives it from anywhere inside that
-tree: <code>agentctl do</code> runs one prompt, <code>agentctl continue</code> continues
-the directory's conversation, <code>agentctl shell</code> is the interactive REPL, and the
+tree: <code>agentctl do</code> runs one prompt (continuing the directory's conversation with
+<code>--continue</code>), <code>agentctl shell</code> is the interactive REPL, and the
 rest of <code>agentctl</code> inspects daemons and lists providers and models.
 It talks to hosted or local models, executes tools, keeps plain-text sessions, and prints
 line-oriented output suitable for scripts, mail, and other automation.
