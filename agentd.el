@@ -517,7 +517,7 @@ for a project."
                            process-environment))))
       (make-comint-in-buffer (format "agentd:%s" root)
                              buffer agentd-control-program nil "shell"))
-    (pop-to-buffer buffer)))
+    (display-buffer buffer)))
 
 (provide 'agentd)
 ;;; agentd.el ends here

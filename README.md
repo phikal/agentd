@@ -32,7 +32,7 @@ support Tramp directories.
 | Command | Suggested key | Action |
 | --- | --- | --- |
 | `agentd-do` | `d` | submit a prompt from the minibuffer with the active region as context |
-| `agentd-shell` | `s` | start `agentctl shell` in a comint buffer, or switch to its existing buffer |
+| `agentd-shell` | `s` | start `agentctl shell` in a comint buffer, or display its existing buffer |
 | `agentd-mode` | | global minor mode showing agentd status in the mode line |
 
 `agentd-do` and `agentd-shell` use the current project's root, else `default-directory`; with
@@ -44,7 +44,7 @@ changes. A queued prompt keeps the context it was submitted with.
 ## Shell
 
 `agentd-shell` starts `agentctl shell` for the project root in a comint buffer named
-`*agentd shell: DIR*`. Running the command again in the same project switches to that buffer
+`*agentd shell: DIR*`. Running the command again in the same project displays that buffer
 while its shell is live; once the shell exits it starts a new one. Comint does the line
 editing, so the REPL is not re-executed under rlwrap and prints no prompt decoration of its
 own beyond the bare `> ` prompt it uses for interactive input.

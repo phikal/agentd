@@ -247,7 +247,7 @@ BODY can refer to `root' and `process'."
                      (lambda (process-name buffer program &optional startfile &rest switches)
                        (setq created (list process-name buffer program startfile switches))
                        buffer))
-                    ((symbol-function 'pop-to-buffer)
+                    ((symbol-function 'display-buffer)
                      (lambda (buffer &rest _) (setq displayed buffer))))
             (agentd-shell root))
           (let ((buffer (get-buffer name)))
@@ -265,7 +265,7 @@ BODY can refer to `root' and `process'."
         (when (buffer-live-p buffer)
           (kill-buffer buffer))))))
 
-(ert-deftest agentd-shell-switches-to-a-live-buffer ()
+(ert-deftest agentd-shell-displays-a-live-buffer ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (buffer (get-buffer-create
                   (format "*agentd shell: %s*" (abbreviate-file-name root))))
@@ -275,7 +275,7 @@ BODY can refer to `root' and `process'."
           (cl-letf (((symbol-function 'comint-check-proc) (lambda (&optional _) t))
                     ((symbol-function 'make-comint-in-buffer)
                      (lambda (&rest _) (error "Started a second shell")))
-                    ((symbol-function 'pop-to-buffer)
+                    ((symbol-function 'display-buffer)
                      (lambda (buffer &rest _) (setq displayed buffer))))
             (agentd-shell root))
           (should (eq displayed buffer)))
