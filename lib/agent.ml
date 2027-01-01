@@ -73,14 +73,12 @@ let usage_has_values (u : Types.usage) =
   u.input <> None || u.output <> None || u.cached <> None || u.cache_write <> None || u.cost <> None
 
 (* Load the session a run will continue, if any. A request that asks to continue attaches to
-   the directory's newest session, so a missing one is an error rather than a fresh start.
+   the directory's newest session when there is one, and otherwise starts a new session, so
+   clients never have to know whether a session exists yet.
    [inherited_session_id] carries the daemon's continuation between consecutive runs in a
    directory; if that file disappeared, the run starts a new session. *)
 let load_existing ~cwd ~resume ~inherited_session_id =
-  if resume then
-    match Session.newest ~cwd with
-    | Some loaded -> Ok (Some loaded)
-    | None -> Error "no session to continue for this directory"
+  if resume then Ok (Session.newest ~cwd)
   else
     match inherited_session_id with
     | None -> Ok None

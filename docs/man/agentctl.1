@@ -72,7 +72,7 @@ and administers running daemons and their recorded state.
 runs one prompt to completion and exits; with
 .Fl c
 it continues the most recent session for the current directory instead of
-starting a new one.
+starting a new one, and starts a new session when the directory has none.
 .Cm agentctl shell
 .Pq alias Cm repl
 runs an interactive read-eval-print loop.
@@ -200,6 +200,10 @@ With
 .Cm do ,
 continue the directory's newest session instead of starting a new one with the
 prompt.
+When the directory has no session yet, the prompt starts one, so a client can
+pass
+.Fl c
+without knowing whether the directory already has a session.
 Without a prompt,
 .Cm do
 already continues the newest session when one exists.

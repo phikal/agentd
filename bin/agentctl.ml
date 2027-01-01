@@ -495,9 +495,8 @@ let run_once ~resume ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~prom
 (* ---- Interactive REPL ---- *)
 
 type repl_state = {
-  (* The first prompt starts a fresh session; later prompts continue the directory's, so the
-     REPL never needs to name a session. *)
-  mutable resume : bool;
+  (* Prompts continue the directory's newest session when it has one, so the REPL never needs
+     to name a session or track whether one exists. *)
   mutable selection : Selection.t;
   credentials : credentials;
   mutable pending_context : Repl.shell_run list;
@@ -572,9 +571,6 @@ let follow_repl_run ~env ~socket ~cwd ~run_id ~(state : repl_state) ~style ~verb
         flush stdout;
         pending_notice := ""
       end;
-      (match Jsonu.get_string "session_id" result with
-      | Some id when id <> "" -> state.resume <- true
-      | _ -> ());
       (match Jsonu.get_string "provider" result with
       | Some p when p <> "" ->
           state.selection <-
@@ -617,7 +613,7 @@ let run_repl_prompt ~env ~cwd ~new_daemon ~auto_spawn ~(state : repl_state) ~sty
   let sandbox = if no_sandbox then Some "off" else None in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox ~no_compact
-      ~resume:state.resume ~credentials:state.credentials
+      ~resume:true ~credentials:state.credentials
   in
   match
     Client.with_daemon ~new_daemon ~auto_spawn ~env ~cwd (fun conn daemon ->
@@ -813,25 +809,16 @@ let handle_shell_escape ~env ~cwd ~cfg ~(state : repl_state) (escape : Repl.shel
             state.pending_context @ [ { Repl.command = escape.command; output; status } ]
         end
 
-let repl ~model_hint ~env ~cwd ~(opts : opts) ~selection ~credentials ~resume =
+let repl ~model_hint ~env ~cwd ~(opts : opts) ~selection ~credentials =
   let cfg = Config.load () in
   let style = Style.for_interactive cfg in
-  let state =
-    {
-      (* An existing session for the directory is continued, as 'agentctl do --continue'
-         would; the shell only starts a new one when the directory has none. *)
-      resume;
-      selection;
-      credentials;
-      pending_context = [];
-    }
-  in
+  let state = { selection; credentials; pending_context = [] } in
   let resolved =
     match
       Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:(not opts.in_process) ~env ~cwd
         (fun conn _ ->
           resolve_selection ~model_hint ~env conn ~cwd ~selection
-            ~sandbox:(sandbox_of_opts opts) ~no_compact:(no_compact_of_opts opts) ~resume
+            ~sandbox:(sandbox_of_opts opts) ~no_compact:(no_compact_of_opts opts) ~resume:true
             ~credentials)
     with
     | Error message -> Error message
@@ -1274,9 +1261,9 @@ let selection_from_opts ~env ~cwd ~cfg ~(opts : opts) ~resuming =
   let model_hint = if opts.model = None then hint else None in
   (Selection.normalize { provider; model; effort = opts.effort }, model_hint)
 
-(* Run prompts in the daemon. [opts.continue_session] continues the directory's newest
-   session; 'agentctl do' with no prompt continues it too, while a prompt without it starts a
-   new session. *)
+(* Run prompts in the daemon. [opts.continue_session] continues the directory's newest session
+   when there is one, and starts a new one otherwise; 'agentctl do' with no prompt continues it
+   too, while a prompt without either starts a new session. *)
 let do_main opts rest =
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
@@ -1288,10 +1275,9 @@ let do_main opts rest =
     if Unix.isatty Unix.stdin then "" else read_all_stdin ()
   in
   let has_prompt = String.trim args_text <> "" || String.trim stdin_text <> "" in
-  let resume =
-    opts.continue_session || ((not has_prompt) && Session.newest ~cwd <> None)
-  in
-  if (not has_prompt) && not resume then begin
+  let has_session = Session.newest ~cwd <> None in
+  let resume = opts.continue_session || ((not has_prompt) && has_session) in
+  if (not has_prompt) && not has_session then begin
     prerr_endline
       (Printf.sprintf
          "%sno prompt provided; try 'agentctl do \"your prompt\"', pipe text to 'agentctl \
@@ -1365,8 +1351,7 @@ let in_process_root ~cwd ~new_daemon =
    auto-spawning disabled so no separate daemon process can appear behind its back. On exit the
    daemon is stopped and awaited before the process returns, so a normal exit releases the
    socket and registry entry, while a killed shell takes the daemon with it. *)
-let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint ~credentials
-    ~resume =
+let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint ~credentials =
   let root = in_process_root ~cwd ~new_daemon:opts.new_daemon in
   (* The in-process daemon must be the daemon serving [cwd]; without --new that is the closest
      daemon, which may be rooted at an ancestor of [root] and would otherwise be shadowed.
@@ -1404,8 +1389,7 @@ let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint
               match Eio.Promise.await finished with
               | Ok () -> ()
               | Error message -> prerr_plain_line (error_prefix ^ message))
-            (fun () ->
-              repl ~model_hint ~env ~cwd ~opts ~selection ~credentials ~resume))
+            (fun () -> repl ~model_hint ~env ~cwd ~opts ~selection ~credentials))
 
 (* Interactive line-oriented REPL. *)
 let shell_main opts =
@@ -1414,14 +1398,14 @@ let shell_main opts =
   let cfg = Config.load () in
   let cwd = Paths.canonical (Sys.getcwd ()) in
   let cfg = with_daemon_selection ~env ~cwd ~new_daemon:opts.new_daemon cfg in
-  (* The shell continues the directory's newest session when there is one, so a conversation
-     picks up where the previous run, or the previous shell, stopped. *)
-  let resume = Session.newest ~cwd <> None in
+  (* A session the shell continues fixes the selection, so a new conversation may still take
+     the program-name suggestion or the configured model. *)
+  let resuming = Session.newest ~cwd <> None in
   let selection, model_hint =
-    selection_from_opts ~env ~cwd ~cfg ~opts ~resuming:resume
+    selection_from_opts ~env ~cwd ~cfg ~opts ~resuming
   in
   match
-    Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume
+    Agent.resolve_cheap ~cfg ~requested:selection ~cwd ~resume:true
       ~inherited_session_id:None
   with
   | Error e ->
@@ -1430,8 +1414,8 @@ let shell_main opts =
   | Ok local_resolved ->
       let credentials = credentials_of_resolution ~cfg local_resolved in
       if opts.in_process then
-        shell_with_in_process_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials ~resume
-      else repl ~model_hint ~env ~cwd ~opts ~selection ~credentials ~resume
+        shell_with_in_process_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials
+      else repl ~model_hint ~env ~cwd ~opts ~selection ~credentials
 
 (* 'agentctl stop' / 'agentctl kill': stop the closest daemon and its sub-daemons, children
    first. [action] is "stop" (graceful) or "kill" (forceful). With [--json], write one object
@@ -1577,7 +1561,7 @@ let no_compact_doc =
 
 let continue_doc =
   "With 'do', continue the directory's newest session instead of starting a new one with the \
-   prompt."
+   prompt. When the directory has no session yet, the prompt starts one."
 
 let provider_doc = "Select the provider for this prompt."
 

@@ -2130,16 +2130,27 @@ let test_e2e_closed_stdout () =
 
 (* Errors that name a missing input or provider also point at the next command to try. *)
 let test_e2e_actionable_errors () =
-  with_integration ~script_text:"text hi\nend-turn\n" "actionable-errors" (fun t ->
+  with_integration
+    ~script_text:"text hi\nend-turn\ntext hi\nend-turn\n"
+    "actionable-errors" (fun t ->
       let no_prompt = agentd_do t [] [] in
       check int "a missing prompt exits 2" 2 (exit_code no_prompt);
       check bool "the missing prompt names a way forward" true
         (contains_substring ~sub:"no prompt provided" no_prompt.stderr
         && contains_substring ~sub:"agentctl shell" no_prompt.stderr);
-      let no_session = agentd_do t [ "--provider"; "mock"; "--continue"; "hi" ] [] in
-      check int "--continue without a session exits 1" 1 (exit_code no_session);
-      check bool "the missing session is named" true
-        (contains_substring ~sub:"no session to continue" no_session.stderr);
+      (* --continue on a directory without a session starts one instead of failing, so
+         clients never have to track whether a session exists. *)
+      let continued = agentd_do t [ "--provider"; "mock"; "--continue"; "--json"; "hi" ] [] in
+      check int "--continue without a session exits 0" 0 (exit_code continued);
+      let continued_result =
+        List.find
+          (fun j -> Jsonu.get_string "type" j = Some "result")
+          (json_lines continued.stdout)
+      in
+      check (option string) "--continue without a session completes" (Some "complete")
+        (Jsonu.get_string "outcome" continued_result);
+      check bool "--continue without a session starts one" true
+        (Option.is_some (Jsonu.get_string "session_id" continued_result));
       let no_provider = agentd_do t [ "hi" ] [] in
       check int "a missing provider exits 1" 1 (exit_code no_provider);
       check bool "the missing provider names the variables" true
