@@ -18,9 +18,10 @@ python3 -m http.server -d website/www 8000
 ```
 
 The rendered `www/man/*.1.html` pages are generated and not committed (they are ignored by
-git). `.github/workflows/pages.yml` fetches `docs/man/` from `master`, renders the manual
-pages into a staging directory, and deploys the site on every push to `website` (or when
-dispatched by hand).
+git). `.github/workflows/pages.yml` builds the site in an Alpine container, fetching
+`docs/man/` from `master` and rendering the manual pages into a staging directory, sets the
+repository's Pages source to GitHub Actions, and deploys the site on every push to `website`
+(or when dispatched by hand).
 
 The manual pages are the documentation as well as the installed reference: install,
 providers, sessions, tools, the sandbox, daemons, scripting, and the file and

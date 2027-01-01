@@ -2,12 +2,13 @@
 #
 # The website lives on this branch only: the prose pages in www/ are hand-written HTML5 using
 # www/style.css, and the manual pages under www/man/ are rendered from docs/man/*.1, whose
-# sources stay on master. The workflow fetches docs/man/ from master and renders the manual
-# pages into a staging directory at deploy time, so the site cannot drift from the manual
-# pages and no generated HTML is committed.
+# sources stay on master. The workflow builds the site in an Alpine container, fetches
+# docs/man/ from master, and renders the manual pages into a staging directory at deploy time,
+# so the site cannot drift from the manual pages and no generated HTML is committed.
 #
-# One-time setup: in the repository settings, set Pages -> Build and deployment -> Source to
-# "GitHub Actions". The site then appears at https://phikal.github.io/agentd/.
+# It also sets the repository's Pages source to GitHub Actions: the legacy branch builder would
+# otherwise publish README.md through Jekyll and overwrite a deployed site whenever it runs.
+# The site then appears at https://phikal.github.io/agentd/.
 
 name: pages
 
@@ -32,55 +33,51 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # actions/checkout fetches by commit hash, which GitHub cannot resolve for a
-      # SHA-256 repository, so fetch by ref and abort (successfully) when none is available.
-      - id: checkout
-        name: Check out by ref (SHA-256 object format)
+      # The legacy branch builder would serve README.md through Jekyll and can overwrite the
+      # built site on every rerun, so make GitHub Actions the only Pages source first.
+      - name: Set the Pages source to GitHub Actions
         run: |
           set -euo pipefail
-          ref="${GITHUB_REF:-}"
-          if [ -z "$ref" ]; then
-            echo "::notice::No git ref available; skipping checkout."
-            echo "checked_out=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git init --object-format=sha256 .
-          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          if ! git fetch --depth=1 origin "$ref"; then
-            echo "::notice::Ref $ref is not available on origin; skipping checkout."
-            echo "checked_out=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git checkout -f FETCH_HEAD
-          echo "checked_out=true" >> "$GITHUB_OUTPUT"
+          curl -fsS -X PUT \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${{ github.api_url }}/repos/${{ github.repository }}/pages" \
+            --data '{"build_type":"workflow"}'
 
-      # The manual page sources are not part of this branch; render them from master.
-      - name: Fetch the manual page sources from master
-        if: steps.checkout.outputs.checked_out == 'true'
+      # The website branch uses SHA-256 objects, which actions/checkout cannot fetch by commit
+      # hash, so fetch the branch by ref inside the container. The Pages actions themselves
+      # run on the runner because their Node.js runtime does not work in Alpine.
+      - name: Build the site in Alpine
         run: |
+          docker run --rm \
+            -e GITHUB_REF="$GITHUB_REF" \
+            -e GITHUB_SERVER_URL="$GITHUB_SERVER_URL" \
+            -e GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -w /work \
+            alpine:latest sh -s <<'EOF'
           set -euo pipefail
+          apk add --no-cache git mandoc tar
+          export HOME=/root
+          git config --global --add safe.directory /work
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_REF"
+          git checkout -q -f FETCH_HEAD
+          # The manual page sources are not part of this branch; render them from master.
           git fetch --depth=1 origin refs/heads/master
           git archive FETCH_HEAD docs/man | tar -x
-
-      - name: Install mandoc
-        if: steps.checkout.outputs.checked_out == 'true'
-        run: sudo apt-get update && sudo apt-get install -y mandoc
-
-      - name: Render the manual pages into a staging directory
-        if: steps.checkout.outputs.checked_out == 'true'
-        run: |
-          rm -rf "$RUNNER_TEMP/site"
-          cp -R www "$RUNNER_TEMP/site"
-          ./scripts/build-site.sh "$RUNNER_TEMP/site"
+          rm -rf _site
+          cp -R www _site
+          MAN_DIR=/work/docs/man ./scripts/build-site.sh /work/_site
+          EOF
 
       - uses: actions/configure-pages@v5
-        if: steps.checkout.outputs.checked_out == 'true'
 
       - uses: actions/upload-pages-artifact@v3
-        if: steps.checkout.outputs.checked_out == 'true'
         with:
-          path: ${{ runner.temp }}/site
+          path: _site
 
       - id: deployment
-        if: steps.checkout.outputs.checked_out == 'true'
         uses: actions/deploy-pages@v4
