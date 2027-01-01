@@ -435,24 +435,12 @@ Return nil when no daemon answers; nothing is recorded then."
     (agentd--set-activity (car status) (cdr status))
     (car status)))
 
-(defun agentd--refresh-daemons ()
-  "Update the activity of every known root from its daemon.
-`agentd-mode' runs this while Emacs is idle, so that runs other clients
-start and finish show up in the mode lines."
-  (let (roots)
-    (maphash (lambda (root _state) (push root roots)) agentd--states)
-    (dolist (root roots)
-      (agentd--set-activity root (cdr (agentd--daemon-status root))))))
-
 (defun agentd--lighter ()
   "Return the mode-line lighter for `agentd-mode'."
   (when (bound-and-true-p agentd-mode)
     (when-let* ((root (agentd--buffer-root))
                 (state (agentd--state root)))
       (agentd--state-lighter state))))
-
-(defvar agentd--timer nil
-  "Idle timer refreshing the daemons while `agentd-mode' is on.")
 
 ;;;###autoload
 (define-minor-mode agentd-mode
@@ -468,12 +456,6 @@ files the agent edits are made read-only (see `agentd-lock-file-buffers'),
 and turning the mode off releases the locks this client holds."
   :global t
   :lighter (:eval (agentd--lighter))
-  (when agentd--timer
-    (cancel-timer agentd--timer)
-    (setq agentd--timer nil))
-  (when agentd-mode
-    (setq agentd--timer
-          (run-with-idle-timer 1 t #'agentd--refresh-daemons)))
   (unless agentd-mode
     (agentd--unlock-buffers))
   (force-mode-line-update t))

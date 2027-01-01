@@ -456,40 +456,6 @@ BODY can refer to `root' and `process'."
         (kill-buffer buffer)
         (delete-directory sub t)))))
 
-(ert-deftest agentd-refresh-daemons-reports-other-clients ()
-  (let ((root (agentd--canonical temporary-file-directory))
-        (agentd--states (make-hash-table :test #'equal))
-        (agentd--roots-version 0)
-        (agentd-mode t)
-        (activity "running")
-        (calls 0)
-        (buffer (generate-new-buffer " *agentd-test-buffer*")))
-    (unwind-protect
-        (with-current-buffer buffer
-          (setq default-directory root)
-          (cl-letf (((symbol-function 'call-process)
-                     (lambda (&rest _)
-                       (setq calls (1+ calls))
-                       (insert (if activity
-                                   (format (concat "{\"daemon\":{\"root\":\"%s\"},"
-                                                   "\"activity\":\"%s\"}\n")
-                                           root activity)
-                                 (format "{\"daemon\":{\"root\":\"%s\"}}\n"
-                                         root)))
-                       0)))
-            (should (equal " agentd:running" (agentd--lighter)))
-            (should (= 1 calls))
-            ;; The daemon is asked while Emacs is idle, so a run another
-            ;; client finishes clears the lighter.
-            (setq activity "queued")
-            (agentd--refresh-daemons)
-            (should (= 2 calls))
-            (should (equal " agentd:queued" (agentd--lighter)))
-            (setq activity nil)
-            (agentd--refresh-daemons)
-            (should (null (agentd--lighter)))))
-      (kill-buffer buffer))))
-
 (ert-deftest agentd-buffer-root-caches-the-lookup-key ()
   (let* ((root (agentd--canonical temporary-file-directory))
          (inner (agentd--canonical (expand-file-name "inner/" root)))
