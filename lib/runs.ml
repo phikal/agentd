@@ -149,13 +149,13 @@ let next registry ~cwd : [ `Run of run | `Idle ] =
         | Some (id :: rest) -> (
             match Hashtbl.find_opt registry.runs id with
             | Some run ->
-                if rest = [] then Hashtbl.remove registry.queues cwd
+                if List.is_empty rest then Hashtbl.remove registry.queues cwd
                 else Hashtbl.replace registry.queues cwd rest;
                 Eio.Mutex.use_rw ~protect:false run.mutex (fun () -> run.status <- Running);
                 Hashtbl.replace registry.active cwd id;
                 `Run run
             | None ->
-                if rest = [] then Hashtbl.remove registry.queues cwd
+                if List.is_empty rest then Hashtbl.remove registry.queues cwd
                 else Hashtbl.replace registry.queues cwd rest;
                 pop ())
         | _ ->
@@ -175,7 +175,7 @@ let take_queued_locked registry ~id =
   | [] -> None
   | (cwd, ids) :: _ ->
       let remaining = List.filter (fun existing -> existing <> id) ids in
-      if remaining = [] then Hashtbl.remove registry.queues cwd
+      if List.is_empty remaining then Hashtbl.remove registry.queues cwd
       else Hashtbl.replace registry.queues cwd remaining;
       Eio.Condition.broadcast registry.cond;
       Hashtbl.find_opt registry.runs id

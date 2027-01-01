@@ -21,7 +21,7 @@ let find_agentd_binary () =
 (* Child-process environments: inherit the daemon environment with [overrides] replacing
    inherited values. *)
 let env_with_overrides overrides =
-  if overrides = [] then Unix.environment ()
+  if List.is_empty overrides then Unix.environment ()
   else
     let overridden = List.map fst overrides in
     let inherited =

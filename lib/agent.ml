@@ -508,7 +508,7 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(cfg : Config.t) ~(tasks : Task.regis
                                   | _ -> None)
                                 assembled
                             in
-                            if calls = [] then begin
+                            if List.is_empty calls then begin
                               let texts =
                                 List.filter_map
                                   (function

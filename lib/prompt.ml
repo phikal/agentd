@@ -294,7 +294,7 @@ let discover_skills ~cwd =
 
 let skills_section ~cwd =
   let skills = discover_skills ~cwd in
-  if skills = [] then ""
+  if List.is_empty skills then ""
   else
     let buf = Buffer.create 512 in
     Buffer.add_string buf

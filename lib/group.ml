@@ -88,7 +88,7 @@ let resolve_target ~(members : member list) ~sender_id ~to_ =
       if trimmed = "" then Error "missing recipient"
       else if trimmed = "all" || trimmed = "*" then
         let others = List.filter (fun (m : member) -> m.id <> sender_id) members in
-        if others = [] then Error "no other agents in this group" else Ok others
+        if List.is_empty others then Error "no other agents in this group" else Ok others
       else if trimmed = "parent" then (
         match sender.parent_id with
         | None -> Error "the group leader has no parent agent"

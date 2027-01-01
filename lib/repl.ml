@@ -51,7 +51,7 @@ let format_run run =
   Printf.sprintf "$ %s\n%s%s" run.command body status
 
 let with_context ~prompt runs =
-  if runs = [] then prompt
+  if List.is_empty runs then prompt
   else
     let blocks = String.concat "\n\n" (List.map format_run runs) in
     prompt ^ "\n\nShell commands run in the REPL, provided as context:\n\n" ^ blocks
@@ -90,7 +90,7 @@ let read_detached_runs () =
 let write_detached_runs runs =
   try
     let path = detached_runs_path () in
-    if runs = [] then (try Sys.remove path with Sys_error _ -> ())
+    if List.is_empty runs then (try Sys.remove path with Sys_error _ -> ())
     else begin
       Paths.mkdir_p (Filename.dirname path);
       let content =

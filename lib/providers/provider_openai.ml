@@ -34,7 +34,7 @@ let build_messages (request : Llm.request) =
           else Jsonu.field "content" `Null
         in
         let calls_field =
-          if calls = [] then []
+          if List.is_empty calls then []
           else
             [
               Jsonu.field "tool_calls"
@@ -109,7 +109,7 @@ let build_json (request : Llm.request) ~model (def : Config.provider_def) =
     | _ -> []
   in
   let tools =
-    if request.Llm.tools = [] then []
+    if List.is_empty request.Llm.tools then []
     else
       [
         Jsonu.field "tools"

@@ -97,8 +97,11 @@ let interrupt t =
     t.has_text <- false;
     append_item t (Types.Assistant { text; origin = Some Types.Interrupted })
   end
-  else if t.items_rev = [] || (match t.items_rev with Types.Assistant _ :: _ -> false | _ -> true)
-  then append_item t (Types.Assistant { text = "[interrupted]"; origin = Some Types.Interrupted });
+  else if
+    List.is_empty t.items_rev
+    || (match t.items_rev with Types.Assistant _ :: _ -> false | _ -> true)
+  then
+    append_item t (Types.Assistant { text = "[interrupted]"; origin = Some Types.Interrupted });
   Hashtbl.clear t.pending;
   t.order <- [];
   (* Stored reasoning from a cut attempt would mislead a resumed model; drop it. *)

@@ -86,7 +86,7 @@ let build_json (request : Llm.request) ~model =
         Jsonu.field "messages" (`List (build_messages request));
         Jsonu.field "stream" (`Bool true);
       ]
-    @ (if request.Llm.tools = [] then []
+    @ (if List.is_empty request.Llm.tools then []
        else
          [
            Jsonu.field "tools"

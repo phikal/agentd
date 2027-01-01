@@ -86,7 +86,7 @@ let choose_model ~family_score (ids : string list) =
 let hint_score hint id =
   let words = model_tokens hint and tokens = model_tokens id in
   let compact = String.concat "" in
-  if words = [] then 0
+  if List.is_empty words then 0
   else if compact words = compact tokens then 3
   else if List.for_all (fun word -> List.mem word tokens) words then 2
   else if List.for_all (fun word -> List.exists (String.starts_with ~prefix:word) tokens) words

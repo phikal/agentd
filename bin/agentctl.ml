@@ -937,7 +937,7 @@ let list_command ~(opts : opts) rest =
       let daemons = Registry.list () in
       if opts.json then
         List.iter (fun (d : Registry.daemon) -> print_record ~mode:Json (Registry.to_json d)) daemons
-      else if daemons = [] then print_endline "no daemons running"
+      else if List.is_empty daemons then print_endline "no daemons running"
       else
         List.iter
           (fun (d : Registry.daemon) ->
@@ -1067,7 +1067,7 @@ let queue_command ~(opts : opts) rest =
           let runs = Option.value (Jsonu.get_list "runs" result) ~default:[] in
           if opts.json then
             List.iter (fun (run : Jsonu.t) -> print_record ~mode:Json run) runs
-          else if runs = [] then print_plain_line "no runs for this directory"
+          else if List.is_empty runs then print_plain_line "no runs for this directory"
           else List.iter print_run_summary runs;
           0)
   | _ ->
@@ -1175,7 +1175,7 @@ let argv0_hint =
   let name = String.lowercase_ascii program_name in
   match name with
   | "agentctl" -> None
-  | _ -> if Model_catalog.model_tokens name = [] then None else Some name
+  | _ -> if List.is_empty (Model_catalog.model_tokens name) then None else Some name
 
 (* Consult the bounded run journals, not conversation contents. A stale socket
    must not hold up a prompt, and looking for hints must never start a daemon. *)
@@ -1743,7 +1743,7 @@ let run (opts : opts) =
         | Ok () -> (
             match subcommand with
             | "do" -> do_main opts rest
-            | "shell" when rest = [] -> shell_main opts
+            | "shell" when List.is_empty rest -> shell_main opts
             | "shell" ->
                 prerr_endline "agentctl: shell takes no arguments";
                 2

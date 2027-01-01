@@ -974,7 +974,7 @@ let handle_status (st : state) conn ~id =
     Runs.list st.runs () |> List.filter (fun (run : Runs.summary) -> run.status <> Runs.Finished)
   in
   let activity =
-    if runs = [] then None
+    if List.is_empty runs then None
     else if List.exists (fun (run : Runs.summary) -> run.status = Runs.Running) runs then
       Some "running"
     else Some "queued"
