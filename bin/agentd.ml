@@ -99,7 +99,15 @@ let run provider model effort no_sandbox no_compact root =
 
 let cmd =
   let doc = "line-oriented multi-agent coding assistant server" in
-  let info = Cmd.info "agentd" ~version:Version.version ~doc in
+  let info =
+    Cmd.info "agentd" ~version:Version.version ~doc
+      ~man:
+        [
+          `S Manpage.s_see_also;
+          `P "agentctl(1)";
+          `P "The project's website is at https://phikal.github.io/agentd/.";
+        ]
+  in
   Cmd.v info
     Term.(
       const run $ provider_term $ model_term $ effort_term $ no_sandbox_term $ no_compact_term

@@ -1,7 +1,8 @@
 # Philosophy
 
 agentd is a minimalist coding agent: small line-oriented CLI clients and a per-directory
-daemon, written in memory-safe OCaml 5 with a small dependency set.
+daemon, written in memory-safe OCaml 5 with a small dependency set. The project's website is
+<https://phikal.github.io/agentd/>.
 
 ## General approach
 

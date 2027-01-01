@@ -71,14 +71,15 @@ built on `agentctl do --json`. Each branch holds its example's files at the bran
 can be checked out on its own; `make examples` blends them into this checkout as git worktrees
 under `etc/` (Git ignores them), and `make example-<name>` checks out one.
 
-The website published to GitHub Pages is kept on the `website` branch rather than in this
-tree: it holds the hand-written HTML5 pages in `www/`, the `scripts/build-site.sh` renderer,
-and the `.github/workflows/pages.yml` deploy workflow, and its README records the site's
-conventions. `make website` checks that branch out as a git worktree at `website/` inside this
-checkout (Git ignores it) and `make site` renders the manual pages into it from `docs/man/`.
+The website published to GitHub Pages (<https://phikal.github.io/agentd/>) is kept on the
+`website` branch rather than in this tree: it holds the hand-written HTML5 pages in `www/`, the
+`scripts/build-site.sh` renderer, and the `.github/workflows/pages.yml` deploy workflow, and
+its README records the site's conventions. `make website` checks that branch out as a git
+worktree at `website/` inside this checkout (Git ignores it) and `make site` renders the manual
+pages into it from `docs/man/`.
 
 The manual page sources in `docs/man/` are written in mdoc's semantic macros (`Fl`, `Cm`, `Ev`,
-`Pa`, `Ar`, `Op`, `Sy`, `Xr`, `Sx`) and never with font escapes.
+`Pa`, `Ar`, `Op`, `Sy`, `Xr`, `Sx`, `Lk`) and never with font escapes.
 
 Keep protocol translation and state machines pure where practical so unit tests do not need a
 socket or TTY. The canonical conversation state is the `Types.item` list owned by a session; model

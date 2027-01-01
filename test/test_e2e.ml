@@ -2876,6 +2876,8 @@ let test_e2e_cli_usage () =
       let long = agentctl t [ "--help" ] [] in
       check int "--help exits 0" 0 (exit_code long);
       check bool "--help prints the same text as -h" true (long.stdout = short.stdout);
+      check bool "help links the website" true
+        (contains_substring ~sub:"https://phikal.github.io/agentd/" long.stdout);
       let bogus = agentd_do t [ "--bogus"; "hi" ] [] in
       check int "unknown option exits 2" 2 (exit_code bogus);
       (* There is no 'help' subcommand; the unknown command message points at --help.
@@ -2894,6 +2896,8 @@ let test_e2e_cli_usage () =
       check bool "agentd --help prints the agentd manual" true
         (if manual then contains_substring ~sub:"SANDBOX" agentd_help.stdout
          else contains_substring ~sub:"agentd - line-oriented" agentd_help.stdout);
+      check bool "agentd --help links the website" true
+        (contains_substring ~sub:"https://phikal.github.io/agentd/" agentd_help.stdout);
       let do_help = agentd_do t [ "--help" ] [] in
       check int "agentctl do help exits 0" 0 (exit_code do_help);
       check bool "agentctl do help names the subcommand" true

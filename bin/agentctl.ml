@@ -1834,6 +1834,7 @@ let cmd =
              'kill' shut down a daemon tree.";
           `S Manpage.s_see_also;
           `P "agentd(1)";
+          `P "The project's website is at https://phikal.github.io/agentd/.";
         ]
   in
   let opts_term =
