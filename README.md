@@ -2,8 +2,8 @@
 
 `agentd.el` is a small Emacs client for agentd built on the same `agentctl do --json` (with
 `--continue` for follow-up prompts) and JSONL records as the terminal (`examples/tui`) and
-web (`examples/web`) front ends. It submits prompts and shows the queue they wait in; it keeps
-no transcript or REPL of its own, so use `agentctl shell` to follow a conversation.
+web (`examples/web`) front ends. It submits prompts and starts `agentctl shell` in a comint
+buffer for following a conversation directly.
 
 It is a single file that requires only Emacs 28.1 or newer and `project`.
 
@@ -16,42 +16,46 @@ Add the directory to `load-path`, require the feature, and turn on the global mi
 (require 'agentd)
 (agentd-mode 1)
 (global-set-key (kbd "C-c a d") #'agentd-do)
-(global-set-key (kbd "C-c a q") #'agentd-queue)
+(global-set-key (kbd "C-c a s") #'agentd-shell)
 ```
 
 The library installs no global keys: the keys above are suggestions for placing the commands
-under a prefix of your own. `agentd-queue` buffers bind their own keys.
-`agentd-do-program` names the executable that runs prompts (`agentctl do`) and defaults to
-`agentctl` on `exec-path`. Session, configuration, and daemon state are the user's usual XDG
-directories, so the daemon it starts is shared with the other clients for that directory. The
-client is local: it talks to daemons on the same machine and does not support Tramp
-directories.
+under a prefix of your own. `agentd-do-program` names the executable that runs prompts
+(`agentctl do`) and `agentd-shell-program` the one that starts the shell (`agentctl shell`);
+both default to `agentctl` on `exec-path`. Session, configuration, and daemon state are the
+user's usual XDG directories, so the daemon it starts is shared with the other clients for
+that directory. The client is local: it talks to daemons on the same machine and does not
+support Tramp directories.
 
 ## Commands
 
 | Command | Suggested key | Action |
 | --- | --- | --- |
 | `agentd-do` | `d` | submit a prompt from the minibuffer with the active region as context, queuing it while a prompt is running |
-| `agentd-queue` | `q` | show the pending prompt queue |
-| `agentd-kill-entry` | `k` in queue | delete the queue entry at point |
+| `agentd-shell` | `s` | start `agentctl shell` in a comint buffer, or switch to its existing buffer |
 | `agentd-mode` | | global minor mode showing agentd status in the mode line |
 
-`agentd-do` and `agentd-queue` use the current project's root, else `default-directory`; with
+`agentd-do` and `agentd-shell` use the current project's root, else `default-directory`; with
 a prefix argument they prompt for a project. When the region is active, `agentd-do` reads the
 prompt from the minibuffer and sends the selected text alongside it as context, naming the
 visited file or buffer, the line range, the major mode, and whether the buffer has unsaved
-changes. A queued prompt keeps the context it was submitted with. In a queue buffer, `q`
-closes the window, as in any `special-mode` buffer.
+changes. A queued prompt keeps the context it was submitted with.
+
+## Shell
+
+`agentd-shell` starts `agentctl shell` for the project root in a comint buffer named
+`*agentd shell: DIR*`. Running the command again in the same project switches to that buffer
+while its shell is live; once the shell exits it starts a new one. Comint does the line
+editing, so the REPL is not re-executed under rlwrap and prints no prompt decoration of its
+own beyond the bare `> ` prompt it uses for interactive input.
 
 ## Queueing
 
-While a prompt is in flight, submitted prompts are appended to the conversation's pending list
-and shown in the tabulated queue buffer; they start in that order as the current prompt
-finishes, each continuing the directory's session so the whole conversation stays one agentd
-session. Each prompt is one `agentctl do` process — the first prompt of the directory's
-session, `--continue` afterwards — with the region context piped to it on standard input. The
-queue buffer's ID column names each entry, and `k` deletes the entry at point without
-submitting it.
+While a prompt is in flight, submitted prompts are appended to the conversation's pending list;
+they start in that order as the current prompt finishes, each continuing the directory's
+session so the whole conversation stays one agentd session. Each prompt is one `agentctl do`
+process — the first prompt of the directory's session, `--continue` afterwards — with the
+region context piped to it on standard input.
 
 ## Mode line and file locking
 

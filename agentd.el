@@ -26,10 +26,11 @@
 ;; (https://phikal.github.io/agentd/).
 ;;
 ;; `agentd-do' submits or queues a prompt through `agentctl do' and
-;; `agentd-queue' shows the pending prompts.  When the region is active,
-;; `agentd-do' sends the selected text along with a reference to the
-;; visited file or buffer as prompt context.  `agentd-lock-file-buffers'
-;; makes visited file buffers read-only while the agent edits them.
+;; `agentd-shell' starts `agentctl shell' in a comint buffer.  When the
+;; region is active, `agentd-do' sends the selected text along with a
+;; reference to the visited file or buffer as prompt context.
+;; `agentd-lock-file-buffers' makes visited file buffers read-only while
+;; the agent edits them.
 ;;
 ;; `agentd-mode' is a global minor mode whose mode-line lighter shows the
 ;; status of the project's agentd conversation.
@@ -37,10 +38,10 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'comint)
 (require 'json)
 (require 'project)
 (require 'subr-x)
-(require 'tabulated-list)
 
 (defgroup agentd nil
   "Emacs client for the agentd daemon."
@@ -49,6 +50,10 @@
 
 (defcustom agentd-do-program "agentctl"
   "Executable used to submit prompts; it is invoked with the `do' subcommand."
+  :type 'string)
+
+(defcustom agentd-shell-program "agentctl"
+  "Executable used to start the shell; it is invoked with the `shell' subcommand."
   :type 'string)
 
 (defcustom agentd-lock-file-buffers t
@@ -85,29 +90,25 @@ Otherwise prefer the current project's root, then DIRECTORY itself."
 
 (cl-defstruct (agentd--entry (:constructor agentd--make-entry))
   "A prompt waiting in a conversation's queue.
-ID names the entry in the queue buffer, PROMPT is the text to submit, and
-CONTEXT is the optional prompt context sent alongside it."
-  id
+PROMPT is the text to submit and CONTEXT the optional prompt context sent
+alongside it."
   prompt
   context)
 
 (cl-defstruct (agentd--conversation (:constructor agentd--make-conversation))
   "An agentd conversation rooted at ROOT.
-ROOT is a canonical directory name with a trailing slash.  QUEUE-BUFFER
-is the tabulated prompt queue.  SESSION holds the session id from the
-last agentd record.  PROCESS is the running client process, QUEUED is
-non-nil while the daemon has queued that process behind another run,
-PENDING is an ordered list of `agentd--entry' queue entries,
-NEXT-QUEUE-ID the next queue id, STDERR accumulates diagnostics, OUTCOME
+ROOT is a canonical directory name with a trailing slash.  SESSION holds
+the session id from the last agentd record.  PROCESS is the running
+client process, QUEUED is non-nil while the daemon has queued that
+process behind another run, PENDING is an ordered list of
+`agentd--entry' queue entries, STDERR accumulates diagnostics, OUTCOME
 and ERROR hold the last result, and LOCKS records the file buffers locked
 while the agent edits them."
   root
-  (queue-buffer nil)
   (session nil)
   (process nil)
   (queued nil)
   (pending nil)
-  (next-queue-id 0)
   (stderr "")
   (outcome nil)
   (error nil)
@@ -398,37 +399,15 @@ When CONTEXT is non-nil, pass it to the model as prompt context."
 
 ;;;; Queue
 
-(defun agentd--queue-entries ()
-  "Return `tabulated-list-entries' for the current queue buffer.
-A multi-line prompt is shown on one line so it stays in its table row."
-  (mapcar (lambda (entry)
-            (list (agentd--entry-id entry)
-                  (vector (number-to-string (agentd--entry-id entry))
-                          (replace-regexp-in-string
-                           "[ \t]*\n[ \t]*" " " (agentd--entry-prompt entry)))))
-          (agentd--conversation-pending (agentd--conversation))))
-
-(defun agentd--queue-refresh (conversation)
-  "Redraw CONVERSATION's pending queue in its queue buffer."
-  (let ((buffer (agentd--conversation-queue-buffer conversation)))
-    (when (buffer-live-p buffer)
-      (with-current-buffer buffer
-        (tabulated-list-print t))))
-  (force-mode-line-update t))
-
 (defun agentd--enqueue (conversation prompt &optional context)
-  "Append PROMPT to CONVERSATION's queue and return its id.
+  "Append PROMPT to CONVERSATION's queue.
 When CONTEXT is non-nil, keep it with PROMPT and send it to the model
 when the prompt starts."
-  (let ((id (1+ (agentd--conversation-next-queue-id conversation))))
-    (setf (agentd--conversation-next-queue-id conversation) id
-          (agentd--conversation-pending conversation)
-          (append (agentd--conversation-pending conversation)
-                  (list (agentd--make-entry :id id :prompt prompt
-                                            :context context))))
-    (agentd--queue-refresh conversation)
-    (message "agentd: prompt queued")
-    id))
+  (setf (agentd--conversation-pending conversation)
+        (append (agentd--conversation-pending conversation)
+                (list (agentd--make-entry :prompt prompt :context context))))
+  (force-mode-line-update t)
+  (message "agentd: prompt queued"))
 
 (defun agentd--start-next (conversation)
   "Start the first pending queue entry of CONVERSATION when idle."
@@ -441,7 +420,7 @@ when the prompt starts."
                      (agentd--conversation-pending conversation)))
            (entry (car pending)))
       (setf (agentd--conversation-pending conversation) (cdr pending))
-      (agentd--queue-refresh conversation)
+      (force-mode-line-update t)
       (when entry
         (agentd--start-run conversation
                            (agentd--entry-prompt entry)
@@ -455,52 +434,6 @@ When CONTEXT is non-nil, send it to the model alongside the prompt."
   (if (process-live-p (agentd--conversation-process conversation))
       (agentd--enqueue conversation prompt context)
     (agentd--start-run conversation prompt context)))
-
-(defvar agentd-queue-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "k") #'agentd-kill-entry)
-    map)
-  "Keymap for `agentd-queue-mode'.")
-
-(define-derived-mode agentd-queue-mode tabulated-list-mode "Agentd-Queue"
-  "Prompt queue of an agentd conversation.
-Entries are stored in the conversation and displayed with `tabulated-list-mode'.
-The ID column names an entry; `agentd-kill-entry' deletes the entry at point.
-\\{agentd-queue-mode-map}"
-  :interactive nil
-  (setq tabulated-list-format [("ID" 4 t) ("Prompt" 0 nil)]
-        tabulated-list-entries #'agentd--queue-entries
-        tabulated-list-padding 0)
-  (tabulated-list-init-header))
-
-(defun agentd-kill-entry ()
-  "Delete the queued prompt on the current line without submitting it."
-  (declare (modes agentd-queue-mode))
-  (interactive)
-  (let* ((conversation (agentd--conversation))
-         (id (tabulated-list-get-id))
-         (pending (and conversation
-                       (agentd--conversation-pending conversation)))
-         (entry (and id pending
-                     (cl-find-if (lambda (entry)
-                                   (eql id (agentd--entry-id entry)))
-                                 pending))))
-    (unless entry (user-error "No queue entry at point"))
-    (setf (agentd--conversation-pending conversation)
-          (delq entry (agentd--conversation-pending conversation)))
-    (agentd--queue-refresh conversation)))
-
-(defun agentd--make-queue-buffer (conversation)
-  "Create and initialize CONVERSATION's queue buffer."
-  (let ((buffer (get-buffer-create
-                 (generate-new-buffer-name
-                  (agentd--buffer-name
-                   (agentd--conversation-root conversation) " queue")))))
-    (with-current-buffer buffer
-      (agentd-queue-mode)
-      (setq default-directory (agentd--conversation-root conversation)))
-    buffer))
-
 
 ;;;; Mode line indication
 
@@ -600,18 +533,33 @@ changes.  Without a prefix argument use the current project's root, else
     (agentd--submit conversation prompt context)))
 
 ;;;###autoload
-(defun agentd-queue (&optional directory)
-  "Show the pending prompt queue for DIRECTORY.
-Interactively, use the current project's root, else `default-directory'.
-With a prefix argument, prompt for a project."
+(defun agentd-shell (&optional directory)
+  "Start an `agentctl shell' for DIRECTORY in a comint buffer.
+If the directory's shell buffer already holds a live process, switch to
+it instead of starting another shell.  Interactively, use the current
+project's root, else `default-directory'.  With a prefix argument, prompt
+for a project."
   (interactive (list (agentd--default-root nil current-prefix-arg)))
   (let* ((root (agentd--canonical (or directory (agentd--default-root))))
-         (conversation (agentd--conversation root t)))
-    (unless (buffer-live-p (agentd--conversation-queue-buffer conversation))
-      (setf (agentd--conversation-queue-buffer conversation)
-            (agentd--make-queue-buffer conversation)))
-    (agentd--queue-refresh conversation)
-    (display-buffer (agentd--conversation-queue-buffer conversation))))
+         (buffer (get-buffer-create (agentd--buffer-name root " shell"))))
+    (unless (comint-check-proc buffer)
+      (with-current-buffer buffer
+        (unless (derived-mode-p 'comint-mode)
+          (comint-mode))
+        (setq-local default-directory root
+                    comint-prompt-regexp "^> "
+                    ;; Comint does its own line editing; keep the REPL from
+                    ;; re-executing itself under rlwrap when the terminal
+                    ;; description would otherwise allow it.
+                    process-environment
+                    (cons "AGENTD_SHELL_RLWRAP=1"
+                          (cl-remove-if
+                           (lambda (entry)
+                             (string-prefix-p "AGENTD_SHELL_RLWRAP=" entry))
+                           process-environment))))
+      (make-comint-in-buffer (format "agentd:%s" root)
+                             buffer agentd-shell-program nil "shell"))
+    (pop-to-buffer buffer)))
 
 (provide 'agentd)
 ;;; agentd.el ends here
