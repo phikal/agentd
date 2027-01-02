@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 """A small terminal front end for agentd.
 
 It opens a transcript for the current directory: the first prompt starts a
