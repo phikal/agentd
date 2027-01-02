@@ -631,8 +631,15 @@ class App:
             screen.addnstr(top + offset, 0, text, width - 1)
         prefix = "edit> " if self.editing_queue_id is not None else "> "
         prompt = prefix + self.prompt
-        screen.addnstr(height - 2, 0, prompt[-max(1, width - 1):], width - 1)
+        visible_prompt = prompt[-max(1, width - 1):]
+        screen.addnstr(height - 2, 0, visible_prompt, width - 1)
         screen.addnstr(height - 1, 0, self.status_line(width), width - 1)
+        # Park the cursor at the end of the typed input instead of where the status
+        # line left it in the bottom-right corner.
+        try:
+            screen.move(height - 2, max(0, min(len(visible_prompt), width - 1)))
+        except curses.error:
+            pass
         screen.refresh()
 
     # ---- keys ----
