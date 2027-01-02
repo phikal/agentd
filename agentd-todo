@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 """agentd-todo: process TODO notes under the current directory and watch for changes.
 
 Scans TODO files and TODO comments, submits new or changed notes to
