@@ -7,9 +7,11 @@ session and later prompts continue the directory's newest one with
 `--continue`.  A prompt is one `agentctl do --json` process whose record
 stream is rendered directly; prompts typed while another prompt is running are
 queued and can be edited, reordered, started, or deleted before they run.  The
-transcript uses plain text and semantic markers (`> `, `[tool] `, tab-indented
-tool output) instead of terminal attributes or backgrounds.  Plain curses and
-the standard library only.
+transcript carries its structure in plain-text semantic markers (`> `, `[tool] `,
+tab-indented tool output) and adds matching terminal attributes (bold prompts,
+dim tool output, coloured annotations, warnings, and errors) on top of them, so
+it still reads in a terminal without colour.  Plain curses and the standard
+library only.
 """
 
 import curses
@@ -23,6 +25,35 @@ import threading
 import time
 
 HISTORY_LIMIT = 100
+
+# Colour pair numbers, one per semantic role.  The roles and colours match the
+# ones agentctl's REPL uses (lib/style.ml): assistant text bold cyan, tool
+# annotations cyan, warnings yellow, and errors red.
+PAIR_ANNOTATION = 1
+PAIR_ASSISTANT = 2
+PAIR_WARNING = 3
+PAIR_ERROR = 4
+
+
+def getenv(name):
+    """An environment variable's value, or None when it is unset or empty."""
+    value = os.environ.get(name)
+    return value if value else None
+
+
+def color_enabled():
+    """Whether to use colour, following agentctl's environment rules.
+
+    NO_COLOR, CLICOLOR=0, and TERM=dumb turn colour off; CLICOLOR_FORCE and
+    FORCE_COLOR turn it on.  Bold and dim attributes are used either way, so
+    the transcript keeps its structure without colour.
+    """
+    if getenv("NO_COLOR") is not None:
+        return False
+    forced = getenv("CLICOLOR_FORCE") or getenv("FORCE_COLOR")
+    if forced is not None and forced != "0":
+        return True
+    return getenv("CLICOLOR") != "0" and getenv("TERM") != "dumb"
 
 
 class App:
@@ -51,6 +82,10 @@ class App:
         self.local_prompt = None
         self.stderr = []
         self.fold_tool_output = True
+        # Curses attributes per transcript kind, filled in by init_styles once
+        # curses has taken over the terminal.
+        self.styles = {}
+        self.annotation = 0
         self.scroll = 0
         self.inbox = queue.Queue()
 
@@ -555,12 +590,46 @@ class App:
             rows.append(raw)
         return rows or [""]
 
+    def init_styles(self):
+        """Pick the curses attributes for each transcript kind.
+
+        Bold and dim carry the structure on their own, so a terminal without
+        colour -- or one where NO_COLOR is set -- still tells the roles apart.
+        """
+        self.styles = {
+            "user": curses.A_BOLD,
+            "assistant": curses.A_BOLD,
+            "tool_call": curses.A_DIM,
+            "tool_result": curses.A_DIM,
+            "notice": 0,
+            "warning": 0,
+            "error": curses.A_BOLD,
+        }
+        self.annotation = curses.A_BOLD
+        if not color_enabled() or not curses.has_colors():
+            return
+        try:
+            curses.init_pair(PAIR_ANNOTATION, curses.COLOR_CYAN, -1)
+            curses.init_pair(PAIR_ASSISTANT, curses.COLOR_CYAN, -1)
+            curses.init_pair(PAIR_WARNING, curses.COLOR_YELLOW, -1)
+            curses.init_pair(PAIR_ERROR, curses.COLOR_RED, -1)
+        except curses.error:
+            return
+        self.annotation = curses.color_pair(PAIR_ANNOTATION)
+        self.styles.update({
+            "assistant": curses.A_BOLD | curses.color_pair(PAIR_ASSISTANT),
+            "notice": curses.color_pair(PAIR_WARNING),
+            "warning": curses.color_pair(PAIR_WARNING),
+            "error": curses.A_BOLD | curses.color_pair(PAIR_ERROR),
+        })
+
     def visual_lines(self, width):
         rows = []
         for kind, text in self.entries:
             if self.fold_tool_output and kind == "tool_result":
                 continue
-            rows.extend(self.wrap(text, width))
+            for line in self.wrap(text, width):
+                rows.append((kind, line))
         return rows
 
     def queue_lines(self, height):
@@ -610,6 +679,24 @@ class App:
         gap = max(0, width - len(suffix) - len(left))
         return left + " " * gap + suffix
 
+    def draw_transcript_row(self, screen, row, kind, text, width):
+        """Draw one transcript row with the attributes of its kind.
+
+        A tool call highlights only its `[tool]` annotation; the detail and the
+        tab-indented output below it stay dim.
+        """
+        attr = self.styles.get(kind, 0)
+        if kind == "tool_call" and text.startswith("["):
+            end = text.find("]")
+            if 0 < end:
+                label = text[:end + 1]
+                screen.addnstr(row, 0, label, width - 1, self.annotation)
+                rest = text[len(label):]
+                if rest and len(label) < width - 1:
+                    screen.addnstr(row, len(label), rest, width - 1 - len(label), attr)
+                return
+        screen.addnstr(row, 0, text, width - 1, attr)
+
     def draw(self, screen):
         height, width = screen.getmaxyx()
         if self.picker is not None:
@@ -624,16 +711,25 @@ class App:
         end = len(visual) - self.scroll
         start = max(0, end - body_height)
         screen.erase()
-        for row, text in enumerate(visual[start:end]):
-            screen.addnstr(row, 0, text, width - 1)
+        for row, (kind, text) in enumerate(visual[start:end]):
+            self.draw_transcript_row(screen, row, kind, text, width)
         top = height - 2 - len(overlay)
         for offset, text in enumerate(overlay):
-            screen.addnstr(top + offset, 0, text, width - 1)
+            # The `> ` marker doubles as the selection mark in the pickers and
+            # the queue view, so bold it along with its prompt or option.
+            attr = curses.A_BOLD if text.startswith("> ") else 0
+            screen.addnstr(top + offset, 0, text, width - 1, attr)
         prefix = "edit> " if self.editing_queue_id is not None else "> "
         prompt = prefix + self.prompt
         visible_prompt = prompt[-max(1, width - 1):]
-        screen.addnstr(height - 2, 0, visible_prompt, width - 1)
-        screen.addnstr(height - 1, 0, self.status_line(width), width - 1)
+        if visible_prompt.startswith(prefix):
+            screen.addnstr(height - 2, 0, prefix, width - 1, self.styles["user"])
+            typed = visible_prompt[len(prefix):]
+            if typed:
+                screen.addnstr(height - 2, len(prefix), typed, width - 1 - len(prefix))
+        else:
+            screen.addnstr(height - 2, 0, visible_prompt, width - 1)
+        screen.addnstr(height - 1, 0, self.status_line(width), width - 1, curses.A_DIM)
         # Park the cursor at the end of the typed input instead of where the status
         # line left it in the bottom-right corner.
         try:
@@ -742,6 +838,7 @@ class App:
         screen.nodelay(True)
         # Raw input so C-c and C-d reach the key loop instead of signalling the process.
         curses.raw()
+        self.init_styles()
         try:
             while True:
                 self.drain()

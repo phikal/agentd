@@ -7,10 +7,16 @@ another prompt is running are queued and can be edited, reordered, started, or d
 they run, each continuing the same directory session. The first prompt starts a session with
 `do`; later prompts continue the directory's newest session with `do --continue`.
 
-The transcript is plain text. Semantic markers carry the structure like `agentctl shell` and the
+The transcript carries its structure in plain-text semantic markers like `agentctl shell` and the
 Emacs transcript — `> ` for user prompts, `[tool] detail` for tool calls, tab-indented tool
-output, and bracketed notices and errors — rather than terminal attributes, colours, or a dark
-background that would override the terminal's preferences.
+output, and bracketed notices and errors — and highlights the same roles with terminal attributes
+on top: prompts and assistant text are bold, tool calls and their output dim (with the `[tool]`
+label in cyan when colour is on), notices and warnings yellow, and errors bold red. Bold and
+dim stay in place without colour, so the markers remain the primary structure, and the terminal's
+own foreground and background are left alone.
+
+Colour follows the same environment rules as `agentctl`'s REPL: `NO_COLOR`, `CLICOLOR=0`, and
+`TERM=dumb` turn it off, and `CLICOLOR_FORCE` and `FORCE_COLOR` turn it on.
 
 The script is Python 3 with the standard library only (`curses`, `json`, `subprocess`); agentd
 itself and its dependencies are unchanged.
