@@ -921,8 +921,8 @@ PAGE = """<!DOCTYPE html>
     display: flex;
     gap: .5rem;
   }
-  /* One line of input and the buttons beside it are the same height; only the textarea
-     grows beyond that. */
+  /* In the stacked layout one line of input and the buttons beside it are the same height;
+     only the textarea grows beyond that. The wide layout has room for several lines. */
   form button { height: var(--field-height); }
   textarea {
     flex: 1;
@@ -958,7 +958,9 @@ PAGE = """<!DOCTYPE html>
       border-top: 0;
       border-left: 1px solid var(--border);
     }
-    textarea { flex: none; }
+    /* Four lines plus padding and border: the side panel is tall enough to show a
+       multi-line prompt, and Ctrl+Enter breaks lines in it. */
+    form textarea { flex: none; min-height: calc(4 * 1.45em + .9rem + 2px); }
     .actions { justify-content: flex-end; }
     .actions button { flex: 1; }
   }
@@ -1348,7 +1350,7 @@ PAGE = """<!DOCTYPE html>
         box.value = item.prompt;
         box.setAttribute("aria-label", "Edit queued prompt");
         box.addEventListener("keydown", function (event) {
-          if (event.key === "Enter" && !event.shiftKey) {
+          if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
             event.preventDefault();
             commitEdit(tab, item.id, box.value);
           } else if (event.key === "Escape") {
@@ -1527,7 +1529,8 @@ PAGE = """<!DOCTYPE html>
     submitPrompt();
   });
   promptBox.addEventListener("keydown", function (event) {
-    if (event.key === "Enter" && !event.shiftKey) {
+    // Enter sends the prompt; Ctrl+Enter (or Cmd+Enter) breaks the line instead.
+    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       submitPrompt();
     } else if (event.key === "ArrowUp" && (promptBox.value === "" || historyPos !== null)) {

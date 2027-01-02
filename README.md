@@ -44,16 +44,18 @@ for any directory that is neither a daemon root nor an open tab.
 Prompts typed while a run is in flight are queued and shown above the input box, with the queue
 depth in the status line. When the current run finishes the next queued prompt starts. Each
 queued prompt has `↑`/`↓` buttons to move it earlier or later in the queue, `edit` to change its
-text in place (<kbd>Enter</kbd> saves, <kbd>Escape</kbd> cancels) before it runs, and `drop` to
-remove it; the `clear` button beside the count drops the whole queue at once. Typing
-<kbd>Enter</kbd> sends, <kbd>Shift+Enter</kbd> inserts a newline, <kbd>Up</kbd>/<kbd>Down</kbd>
-recall earlier prompts while the input is empty, and `Interrupt` sends `SIGINT` to the running
-`agentctl do` process, which cancels the run in the daemon and reports it as `[interrupted]`.
+text in place (<kbd>Enter</kbd> saves, <kbd>Ctrl+Enter</kbd> inserts a newline, <kbd>Escape</kbd>
+cancels) before it runs, and `drop` to remove it; the `clear` button beside the count drops the
+whole queue at once. Typing <kbd>Enter</kbd> sends, <kbd>Ctrl+Enter</kbd> inserts a newline,
+<kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts while the input is empty, and `Interrupt`
+sends `SIGINT` to the running `agentctl do` process, which cancels the run in the daemon and
+reports it as `[interrupted]`.
 
 A single line of input is the same height as the buttons beside it; longer prompts grow the
 box upward, one line at a time, up to twelve lines, while the buttons keep their height. On
 windows wide enough for two columns the input panel sits beside the transcript with its buttons
-below the box, and the transcript stays scrolled to the bottom while the box grows.
+below the box, the box is four lines high to leave room for a multi-line prompt, and the
+transcript stays scrolled to the bottom while the box grows.
 
 The page polls `/api/state?since=SEQ&dir=DIR` for the active tab's new transcript entries and
 queue state, and `/api/daemons` for the tab list; the JSON
