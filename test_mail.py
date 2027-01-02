@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 """End-to-end test for agentd-mail.
 
 Runs the poller against a fake IMAP server and a fake SMTP server, with the
