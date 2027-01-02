@@ -188,6 +188,10 @@ def main():
             "text tool said **done**\n"
             "usage in=8 out=2\n"
             "end-turn\n"
+            "delay 2000\n"
+            "text queue owner answer\n"
+            "usage in=9 out=2\n"
+            "end-turn\n"
         )
     config_dir = os.path.join(config, "agentd")
     os.makedirs(config_dir, exist_ok=True)
@@ -320,6 +324,53 @@ def main():
             "assistant text carries rendered Markdown HTML",
         )
 
+        # Queue control: a prompt behind the running one can be reordered, edited, or
+        # cleared before it starts, and a cleared prompt never reaches the transcript.
+        api.post("/api/prompt", {"prompt": "hold the queue"})
+        wait_for(api, lambda s: s["status"] == "working")
+        api.post("/api/prompt", {"prompt": "alpha"})
+        api.post("/api/prompt", {"prompt": "beta"})
+        queued = wait_for(
+            api,
+            lambda s: s if [item["prompt"] for item in s["queue"]] == ["alpha", "beta"] else None,
+        )
+        check(queued is not None, "two prompts are queued behind the running one")
+        alpha, beta = queued["queue"]
+        status, response = api.post("/api/move", {"id": beta["id"], "delta": -1})
+        check(
+            status == 200
+            and [item["prompt"] for item in response["state"]["queue"]] == ["beta", "alpha"],
+            "a queued prompt can be moved up",
+        )
+        status, response = api.post("/api/edit", {"id": alpha["id"], "prompt": "alpha edited"})
+        check(
+            status == 200
+            and response["ok"]
+            and [item["prompt"] for item in response["state"]["queue"]]
+            == ["beta", "alpha edited"],
+            "a queued prompt can be edited before it runs",
+        )
+        status, _ = api.post("/api/edit", {"id": alpha["id"], "prompt": "   "})
+        check(status == 400, "an empty edit is rejected")
+        status, _ = api.post("/api/move", {"id": beta["id"], "delta": "up"})
+        check(status == 400, "a non-integer move is rejected")
+        status, response = api.post("/api/clear", {})
+        check(
+            status == 200 and response["dropped"] == 2 and response["state"]["queue"] == [],
+            "the whole queue can be cleared",
+        )
+        state = wait_for(
+            api,
+            lambda s: s["status"] == "idle" and has_text(s, "queue owner answer"),
+        )
+        check(state is not None, "the running prompt finishes after the queue is cleared")
+        check(
+            not any(
+                "alpha" in event["text"] or "beta" in event["text"] for event in state["events"]
+            ),
+            "cleared prompts add no transcript line",
+        )
+
         # Provider and model selection: agentctl provides the catalog without a daemon
         # round-trip, and the selection feeds the next agentctl do prompt.
         providers = api.get("/api/providers")["providers"]
@@ -369,8 +420,10 @@ def main():
         with open(files[0], encoding="utf-8") as handle:
             content = handle.read()
         check(
-            content.count('"kind":"user"') == 6
+            content.count('"kind":"user"') == 7
             and "dropped" not in content
+            and "alpha" not in content
+            and "beta" not in content
             and "resumed answer" in content,
             "the session has one user item per executed prompt",
         )

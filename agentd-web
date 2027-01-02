@@ -97,6 +97,13 @@ class Conversation:
             self.cond.notify_all()
             return item
 
+    def find(self, item_id):
+        """The queue index of an item, or None.  The caller holds the lock."""
+        for index, item in enumerate(self.queue):
+            if item["id"] == item_id:
+                return index
+        return None
+
     def drop(self, item_id=None):
         with self.cond:
             if not self.queue:
@@ -104,11 +111,42 @@ class Conversation:
             if item_id is None:
                 self.queue.pop()
                 return True
-            for index, item in enumerate(self.queue):
-                if item["id"] == item_id:
-                    del self.queue[index]
-                    return True
+            index = self.find(item_id)
+            if index is None:
+                return False
+            del self.queue[index]
+            return True
+
+    def move(self, item_id, delta):
+        """Move a queued prompt [delta] places (negative is earlier), clamped to the ends."""
+        with self.cond:
+            index = self.find(item_id)
+            if index is None:
+                return False
+            target = max(0, min(len(self.queue) - 1, index + delta))
+            if target == index:
+                return False
+            self.queue.insert(target, self.queue.pop(index))
+            return True
+
+    def edit(self, item_id, prompt):
+        """Replace the text of a queued prompt before it runs."""
+        prompt = prompt.strip()
+        if not prompt:
             return False
+        with self.cond:
+            index = self.find(item_id)
+            if index is None or self.queue[index]["prompt"] == prompt:
+                return False
+            self.queue[index]["prompt"] = prompt
+            return True
+
+    def clear(self):
+        """Drop every queued prompt and report how many were dropped."""
+        with self.cond:
+            dropped = len(self.queue)
+            del self.queue[:]
+            return dropped
 
     def interrupt(self):
         with self.lock:
@@ -657,9 +695,26 @@ PAGE = """<!DOCTYPE html>
     color: var(--muted);
     font-size: .9rem;
   }
+  .queue-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: .5rem;
+  }
   #queue ul { list-style: none; margin: .2rem 0 0; padding: 0; }
   #queue li { display: flex; gap: .5rem; align-items: baseline; }
   #queue li span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #queue .queue-edit {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    color: var(--fg);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: .1rem .3rem;
+    resize: vertical;
+  }
   button {
     font: inherit;
     color: var(--fg);
@@ -743,7 +798,10 @@ PAGE = """<!DOCTYPE html>
   </div>
   <section id="transcript" aria-live="polite"></section>
   <section id="queue" hidden>
-    <div>queued</div>
+    <div class="queue-head">
+      <span id="queue-count">queued</span>
+      <button type="button" id="clear-queue" title="Drop every queued prompt">clear</button>
+    </div>
     <ul id="queue-list"></ul>
   </section>
   <form id="composer">
@@ -769,6 +827,7 @@ PAGE = """<!DOCTYPE html>
   var interruptButton = document.getElementById("interrupt");
   var queueSection = document.getElementById("queue");
   var queueList = document.getElementById("queue-list");
+  var queueCount = document.getElementById("queue-count");
   var statusNode = document.getElementById("status");
   var providerSelect = document.getElementById("provider-select");
   var modelSelect = document.getElementById("model-select");
@@ -778,6 +837,9 @@ PAGE = """<!DOCTYPE html>
   var folds = {};
   var lastHeight = null;
   var resizeFrame = null;
+  var queue = [];
+  var queueKey = null;
+  var editing = null;
 
   function fillSelect(select, options, value) {
     // Rebuilding the <option> nodes closes an open dropdown, and refresh() calls this on
@@ -911,27 +973,102 @@ PAGE = """<!DOCTYPE html>
   }
 
   function renderQueue(items) {
-    queueList.textContent = "";
-    if (!items.length) {
-      queueSection.hidden = true;
+    queue = items;
+    // Rebuilding the list on every poll would wipe out an edit in progress, so leave it
+    // alone while the entry being edited is still queued, and rebuild once it leaves.
+    if (editing !== null && items.some(function (item) { return item.id === editing; })) {
       return;
     }
-    queueSection.hidden = false;
-    items.forEach(function (item) {
+    editing = null;
+    var key = JSON.stringify(items);
+    if (key === queueKey) return;
+    queueKey = key;
+    drawQueue();
+  }
+
+  function queueButton(label, title, action) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.title = title;
+    button.addEventListener("click", action);
+    return button;
+  }
+
+  function drawQueue() {
+    queueList.textContent = "";
+    queueSection.hidden = !queue.length;
+    queueCount.textContent = queue.length ? "queued (" + queue.length + ")" : "queued";
+    if (!queue.length) return;
+    queue.forEach(function (item, index) {
       var li = document.createElement("li");
+      if (item.id === editing) {
+        var box = document.createElement("textarea");
+        box.className = "queue-edit";
+        box.rows = 1;
+        box.value = item.prompt;
+        box.setAttribute("aria-label", "Edit queued prompt");
+        box.addEventListener("keydown", function (event) {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            commitEdit(item.id, box.value);
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            endEdit();
+          }
+        });
+        li.appendChild(box);
+        li.appendChild(queueButton("save", "Save this prompt", function () {
+          commitEdit(item.id, box.value);
+        }));
+        li.appendChild(queueButton("cancel", "Leave this prompt unchanged", endEdit));
+        queueList.appendChild(li);
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
+        return;
+      }
       var text = document.createElement("span");
       text.textContent = item.prompt;
-      var drop = document.createElement("button");
-      drop.type = "button";
-      drop.textContent = "drop";
-      drop.title = "Drop this queued prompt";
-      drop.addEventListener("click", function () {
+      var up = queueButton("↑", "Move this prompt up", function () {
+        post("/api/move", { id: item.id, delta: -1 });
+      });
+      up.disabled = index === 0;
+      var down = queueButton("↓", "Move this prompt down", function () {
+        post("/api/move", { id: item.id, delta: 1 });
+      });
+      down.disabled = index === queue.length - 1;
+      var edit = queueButton("edit", "Edit this prompt before it runs", function () {
+        editing = item.id;
+        queueKey = null;
+        drawQueue();
+      });
+      var drop = queueButton("drop", "Drop this prompt", function () {
         post("/api/drop", { id: item.id });
       });
       li.appendChild(text);
+      li.appendChild(up);
+      li.appendChild(down);
+      li.appendChild(edit);
       li.appendChild(drop);
       queueList.appendChild(li);
     });
+  }
+
+  function endEdit() {
+    editing = null;
+    queueKey = null;
+    drawQueue();
+  }
+
+  function commitEdit(id, text) {
+    var prompt = text.trim();
+    if (!prompt) {
+      endEdit();
+      return;
+    }
+    editing = null;
+    queueKey = null;
+    post("/api/edit", { id: id, prompt: prompt });
   }
 
   function renderState(state) {
@@ -1059,6 +1196,9 @@ PAGE = """<!DOCTYPE html>
     });
   });
   interruptButton.addEventListener("click", function () { post("/api/interrupt", {}); });
+  document.getElementById("clear-queue").addEventListener("click", function () {
+    post("/api/clear", {});
+  });
 
   loadProviders();
   refresh();
@@ -1135,16 +1275,39 @@ class Handler(BaseHTTPRequestHandler):
             item = conversation.submit(prompt)
             self.send_json(200, {"ok": True, "item": item, "state": conversation.snapshot()})
             return
-        if parsed.path == "/api/drop":
-            item_id = payload.get("id")
-            if item_id is not None:
-                try:
-                    item_id = int(item_id)
-                except (TypeError, ValueError):
-                    self.send_json(400, {"error": "id must be an integer"})
+        if parsed.path in ("/api/drop", "/api/move", "/api/edit"):
+            item_id, error = self.item_id(payload)
+            if error:
+                self.send_json(400, {"error": error})
+                return
+            if parsed.path == "/api/drop":
+                dropped = conversation.drop(item_id)
+                self.send_json(200, {"ok": dropped, "state": conversation.snapshot()})
+                return
+            if item_id is None:
+                self.send_json(400, {"error": "id is required"})
+                return
+            if parsed.path == "/api/move":
+                delta = payload.get("delta")
+                if isinstance(delta, bool) or not isinstance(delta, int):
+                    self.send_json(400, {"error": "delta must be an integer"})
                     return
-            dropped = conversation.drop(item_id)
-            self.send_json(200, {"ok": dropped, "state": conversation.snapshot()})
+                moved = conversation.move(item_id, delta)
+                self.send_json(200, {"ok": moved, "state": conversation.snapshot()})
+                return
+            prompt = payload.get("prompt")
+            if not isinstance(prompt, str) or not prompt.strip():
+                self.send_json(400, {"error": "prompt is required"})
+                return
+            edited = conversation.edit(item_id, prompt)
+            self.send_json(200, {"ok": edited, "state": conversation.snapshot()})
+            return
+        if parsed.path == "/api/clear":
+            dropped = conversation.clear()
+            self.send_json(
+                200,
+                {"ok": True, "dropped": dropped, "state": conversation.snapshot()},
+            )
             return
         if parsed.path == "/api/interrupt":
             conversation.interrupt()
@@ -1163,6 +1326,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True, "selection": selected, "state": conversation.snapshot()})
             return
         self.send_json(404, {"error": "not found"})
+
+    @staticmethod
+    def item_id(payload):
+        """Read a queue item id from a payload: (id, None), (None, None) when absent."""
+        value = payload.get("id")
+        if value is None:
+            return None, None
+        if isinstance(value, bool):
+            return None, "id must be an integer"
+        try:
+            return int(value), None
+        except (TypeError, ValueError):
+            return None, "id must be an integer"
 
     def read_json(self):
         try:

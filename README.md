@@ -30,11 +30,13 @@ Provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read 
 ## Queueing and controls
 
 Prompts typed while a run is in flight are queued and shown above the input box, with the queue
-depth in the status line. When the current run finishes the next queued prompt starts; the
-`drop` button beside a queued prompt removes it before it runs. Typing <kbd>Enter</kbd> sends,
-<kbd>Shift+Enter</kbd> inserts a newline, <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier prompts
-while the input is empty, and `Interrupt` sends `SIGINT` to the running `agentctl do` process, which
-cancels the run in the daemon and reports it as `[interrupted]`.
+depth in the status line. When the current run finishes the next queued prompt starts. Each
+queued prompt has `↑`/`↓` buttons to move it earlier or later in the queue, `edit` to change its
+text in place (<kbd>Enter</kbd> saves, <kbd>Escape</kbd> cancels) before it runs, and `drop` to
+remove it; the `clear` button beside the count drops the whole queue at once. Typing
+<kbd>Enter</kbd> sends, <kbd>Shift+Enter</kbd> inserts a newline, <kbd>Up</kbd>/<kbd>Down</kbd>
+recall earlier prompts while the input is empty, and `Interrupt` sends `SIGINT` to the running
+`agentctl do` process, which cancels the run in the daemon and reports it as `[interrupted]`.
 
 A single line of input is the same height as the buttons beside it; longer prompts grow the
 box upward, one line at a time, up to twelve lines, while the buttons keep their height. On
@@ -52,6 +54,9 @@ API is:
 | `GET /api/models?provider=ID` | model ids from `agentctl models --json` (default: the selected provider) |
 | `POST /api/prompt` | `{"prompt": "..."}`; starts or queues a prompt |
 | `POST /api/drop` | `{"id": N}` drops a queued prompt (no id: the newest) |
+| `POST /api/move` | `{"id": N, "delta": D}` moves a queued prompt `D` places, clamped to the ends |
+| `POST /api/edit` | `{"id": N, "prompt": "..."}` replaces a queued prompt's text |
+| `POST /api/clear` | drops every queued prompt and reports how many |
 | `POST /api/interrupt` | cancels the running prompt |
 | `POST /api/selection` | `{"provider": "...", "model": "..."}` sets the next prompt's selection |
 
