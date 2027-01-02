@@ -47,6 +47,7 @@ same way as in the Emacs client.
 | `Esc` | cancel a prompt picker or a queued-prompt edit |
 | `C-c` | interrupt the running turn; quit when the agent is idle |
 | `C-d` | quit when idle with an empty input line and no queued prompts |
+| `/quit` | quit, interrupting a running prompt |
 | `PgUp`, `PgDn` | scroll the transcript |
 
 ## Provider, model, and effort selection
@@ -62,6 +63,9 @@ directly. `/effort` opens a picker of `default`, `low`, `medium`, `high`, and `m
 The selection is passed to the next prompt as `--provider`/`--model`/`--effort`, and changing
 the provider resets the model to `auto` so a model id from the old provider is not carried over. The status line shows the pending selection before the last reported provider,
 model, and effort.
+
+`/quit` exits the front end; a prompt that is still running is interrupted on the way out, as
+with `C-c` or `C-d`.
 
 ## Queueing
 

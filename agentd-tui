@@ -82,6 +82,7 @@ class App:
         self.local_prompt = None
         self.stderr = []
         self.fold_tool_output = True
+        self.quit_requested = False  # set by /quit, checked after submit
         # Curses attributes per transcript kind, filled in by init_styles once
         # curses has taken over the terminal.
         self.styles = {}
@@ -392,9 +393,13 @@ class App:
                 self.open_effort_picker()
         elif name == "queue":
             self.open_queue_view()
+        elif name == "quit":
+            # Leave through the same exit as C-c/C-d, so a running prompt is
+            # interrupted in the loop's cleanup.
+            self.quit_requested = True
         else:
             self.entries.append(("notice", "unknown command /%s; try /provider, "
-                                 "/model, /effort, or /queue" % name))
+                                 "/model, /effort, /queue, or /quit" % name))
 
     def open_provider_picker(self):
         providers, error = self.agentctl_json(["providers", "--json"])
@@ -787,6 +792,8 @@ class App:
     def handle_main_key(self, screen, key):
         if key in (curses.KEY_ENTER, 10, 13):
             self.submit()
+            if self.quit_requested:
+                return False
         elif key in (curses.KEY_BACKSPACE, 8, 127):
             self.prompt = self.prompt[:-1]
             self.history_pos = None
@@ -883,7 +890,8 @@ def main():
               "when idle.\n\n"
               "/provider opens a provider picker (or /provider ID selects one), /model opens a\n"
               "model picker for the provider (or /model ID selects one; /model auto\n"
-              "infers a model from /models), and /effort chooses the reasoning effort.")
+              "infers a model from /models), and /effort chooses the reasoning effort.\n"
+              "/quit exits.")
         return 0
     agentctl = os.environ.get("AGENTD_TUI_AGENTCTL", "agentctl")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
