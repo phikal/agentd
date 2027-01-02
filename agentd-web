@@ -547,20 +547,26 @@ PAGE = """<!DOCTYPE html>
   var modelsLoadedFor = null;
 
   function fillSelect(select, options, value) {
-    select.textContent = "";
-    options.forEach(function (option) {
-      var node = document.createElement("option");
-      node.value = option.value;
-      node.textContent = option.label;
-      select.appendChild(node);
-    });
-    if (value && !options.some(function (option) { return option.value === value; })) {
-      var extra = document.createElement("option");
-      extra.value = value;
-      extra.textContent = value;
-      select.appendChild(extra);
+    // Rebuilding the <option> nodes closes an open dropdown, and refresh() calls this on
+    // every poll.  Only touch the DOM when the option list or the selection changes.
+    var all = options.slice();
+    if (value && !all.some(function (option) { return option.value === value; })) {
+      all.push({ value: value, label: value });
     }
-    select.value = value || "";
+    var key = JSON.stringify(all);
+    if (select.dataset.rendered !== key) {
+      select.textContent = "";
+      all.forEach(function (option) {
+        var node = document.createElement("option");
+        node.value = option.value;
+        node.textContent = option.label;
+        select.appendChild(node);
+      });
+      select.dataset.rendered = key;
+    }
+    if (select.value !== (value || "")) {
+      select.value = value || "";
+    }
   }
 
   function loadProviders() {
