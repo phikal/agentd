@@ -24,7 +24,7 @@
 
 <p>
 <img style="float: right; max-width: 80px; padding-left: 1ch" src="https://upload.wikimedia.org/wikipedia/commons/0/06/AGPLv3_Logo.svg">
-agentd is a coding assistant you run from the shell.  A small daemon inhabits a
+Agentd is a coding assistant you run from the shell.  A small daemon inhabits a
 directory tree and the <code>agentctl</code> client drives it from anywhere inside that
 tree: <code>agentctl do</code> runs one prompt (continuing the directory's conversation with
 <code>--continue</code>), <code>agentctl shell</code> is the interactive REPL, and the
@@ -36,7 +36,7 @@ It is published under <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-
 
 <p>
 <small>
-agentd started out as a LLM-driven rewrite of the coding agent
+Agentd started out as a LLM-driven rewrite of the coding agent
 <a href="https://usehax.dev/">hax</a> from C to OCaml.  No hax source
 code remains, but the structure is the foundation and inspiration for
 this program.
@@ -95,6 +95,34 @@ agentd to integrate into an existing Unix system.  Some example front ends
 that build on the CLI interface are described <a href="./examples/">here</a>.
 
 </dl>
+
+<h2 id="install">Installation</h2>
+
+<p>
+Like any normal software, you install the dependencies on your system
+and then build the program locally:
+
+<p>
+Agentd is written on <a href="https://ocaml.org/">OCaml</a> and
+requires the <a href="https://opam.ocaml.org/">opam</a> package
+manager and the <a href="https://dune.build/">dune</a> build system to
+be compiled.  For the sake of convenience, the development also comes
+with a Makefile.  On a <a href="https://www.debian.org/">Debian
+system</a>, the recommended installation of agentd would proceed as
+follows:
+
+<pre>
+<samp>$ </samp><kbd>apt install ocaml opam ocaml-dune <abbr title="Improved line-editing via GNU readline">rlwrap</abbr> <abbr title="Sandboxing support">bubblewrap</abbr></kbd>
+<samp>$ </samp><kbd>git clone https://github.com/phikal/agentd</kbd>
+<samp>$ </samp><kbd>make -C agentd install</kbd>
+</pre>
+</p>
+
+<p>
+This will install the executables <code>agentd</code>
+and <code>agentctl</code> and their respective man pages.  You can
+reverse this via <code>make uninstall</code>.
+</p>
 
 </main>
 </body>
