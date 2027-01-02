@@ -277,6 +277,12 @@ os.write(fd, b"reopened\r")
 print("reopened-answer=%s" % wait_for("first answer"))
 os.write(fd, b"\x04")
 print("second-exit=%s" % finish())
+# /quit leaves the front end from the input line, without a running prompt.
+out = b""
+spawn()
+pump(1.2)
+os.write(fd, b"/quit\r")
+print("quit-exit=%s" % finish())
 |};
           let result =
             run_proc ~timeout:60. ~prog:python
@@ -287,7 +293,7 @@ print("second-exit=%s" % finish())
           let has line = contains_substring ~sub:line out in
           check int "tui exits 0" 0 (exit_code result);
           check bool "the driver reports clean exits" true
-            (has "exit=0" && has "second-exit=0");
+            (has "exit=0" && has "second-exit=0" && has "quit-exit=0");
           check bool "each prompt was answered" true
             (has "first-answer=True" && has "second-answer=True" && has "recalled-answer=True");
           check bool "the edited queued prompt reached the transcript" true
