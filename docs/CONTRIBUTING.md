@@ -48,12 +48,11 @@ documentation, so update `docs/man/` first; the Pages workflow on the website br
 `docs/man/` from `master` and deploys the site.
 
 The example front ends are not part of this branch either: each lives on its own branch
-(`examples/mail`, `examples/tui`, `examples/web`, `examples/irc`, `examples/emacs`,
-`examples/todo`) with its files at the branch root, so the branch can be checked out directly.
-`make examples` blends
-them into this checkout as git worktrees under `etc/` (Git ignores them), and `make
-example-<name>` checks out just one; `make examples` also fetches missing `examples/*` branches
-from `origin`:
+(`examples/mail`, `examples/tui`, `examples/web`, `examples/acp`, `examples/irc`,
+`examples/emacs`, `examples/todo`) with its files at the branch root, so the branch can be
+checked out directly. `make examples` blends them into this checkout as git worktrees under
+`etc/` (Git ignores them), and `make example-<name>` checks out just one; `make examples` also
+fetches missing `examples/*` branches from `origin`:
 
 ```sh
 make examples                               # check out every example worktree (once)

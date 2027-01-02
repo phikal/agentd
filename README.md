@@ -36,8 +36,9 @@ Examples
 ========
 
 Optional front ends built on the `agentctl do --json` interface live on their own branches:
-`examples/mail`, `examples/tui`, `examples/web`, `examples/irc`, `examples/todo`, and
-`examples/emacs`. `make examples` checks them out as git worktrees under `etc/`. Example
+`examples/mail`, `examples/tui`, `examples/web`, `examples/acp`, `examples/irc`,
+`examples/todo`, and `examples/emacs`. `make examples` checks them out as git worktrees under
+`etc/`. Example
 sessions are on the [examples page](https://phikal.github.io/agentd/examples/).
 
 Install
