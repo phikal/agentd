@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Pure-OCaml HTTP/HTTPS client built on cohttp-eio and tls-eio. Connections are released as
    soon as a request completes, and cancellation interrupts a pending connect or body read. *)

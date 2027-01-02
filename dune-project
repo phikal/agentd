@@ -7,7 +7,7 @@
  (synopsis "line-oriented multi-agent coding assistant")
  (description
   "A minimalist line-oriented coding assistant with a per-directory daemon (agentd) and a command-line client (agentctl) for prompts and administration.")
- (license AGPL-3.0-or-later)
+ (license GPL-3.0-or-later)
  (depends
   ocaml
   eio

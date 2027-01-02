@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Conversation compaction: summarize the current context window into a seed message. The
    daemon compacts automatically before a model request when estimated context usage crosses

@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* The agentd server: inhabits a directory tree, serves clients over a Unix socket, executes
    prompts and tools, and forwards work across daemons when another daemon inhabits the target

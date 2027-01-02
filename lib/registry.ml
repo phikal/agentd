@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Daemon registry: which directory each agentd inhabits, where its socket lives, and how
    requests resolve to the closest inhabiting daemon. Residence is determined by the longest

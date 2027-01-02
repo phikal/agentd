@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Tool definitions and local execution: read, write, edit, bash, wait, subagent, message,
    messages, and agents.

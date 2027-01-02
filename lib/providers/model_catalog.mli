@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Pure model catalog ranking: which listed model a provider should use by default or for a
    remembered hint. [family_score] is the provider's own preference for model families (larger

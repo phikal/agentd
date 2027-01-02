@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* The agent turn loop: session loading, provider resolution, provider round-trips, tool
    dispatch, compaction, and event emission. The daemon owns the Eio environment; this module

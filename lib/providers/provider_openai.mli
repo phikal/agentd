@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* OpenAI Chat Completions adapter, shared by OpenAI and every OpenAI-compatible endpoint. *)
 

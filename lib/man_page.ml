@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* The manual pages live only in docs/man/ and are embedded here at build time, so '--help'
    shows the same text as 'man'. Rendering is left to man(1), which pages, colors, and folds the

@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Provider-independent conversation records and usage accounting. The canonical conversation is a
    flat list of items; compaction appends a seed and model requests use [context_window], which

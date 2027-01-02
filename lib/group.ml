@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Message mailboxes shared by every daemon in one group. A group is the containment tree of
    daemons rooted at the topmost daemon; the leader daemon holds the mailboxes and delivers

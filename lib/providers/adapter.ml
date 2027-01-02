@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* The interface a provider wire adapter implements for one provider kind, and the catalog
    helpers its implementations share. Provider dispatch, retries, and model resolution live in

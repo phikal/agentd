@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Newline-delimited JSON protocol over Unix sockets, shared by client/server and
    server/server communication.

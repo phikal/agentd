@@ -64,11 +64,11 @@ installing to load it through your distribution's bash-completion package.
 License
 =======
 
-New code is licensed under the [GNU Affero General Public License],
-version 3 or later. Portions derived from [hax] remain available under
-the [MIT License]; see [docs/NOTICE] and [LICENSE].
+New code is licensed under the [GNU General Public License], version 3
+or later. Portions derived from [hax] remain available under the [MIT
+License]; see [docs/NOTICE] and [LICENSE].
 
-[GNU Affero General Public License]: https://www.gnu.org/licenses/agpl-3.0.html
+[GNU General Public License]: https://www.gnu.org/licenses/gpl-3.0.html
 [hax]: https://github.com/OleksandrChekhovskyi/hax
 [MIT License]: https://opensource.org/license/mit
 [docs/NOTICE]: docs/NOTICE

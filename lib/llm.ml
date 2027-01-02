@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Provider-independent streaming protocol. Provider adapters translate their native wire format
    into these events; the turn state machine owns everything downstream. *)

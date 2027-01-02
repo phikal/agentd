@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Daemon-side run journals and per-directory queues. A prompt run outlives the connection that
    started it: its events are appended with monotonically increasing sequence numbers and its

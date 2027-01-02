@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Configuration settings and provider definitions. Options come from environment variables.
    A shell script at ~/.config/agentd/config.sh (or $XDG_CONFIG_HOME/agentd/config.sh), when

@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Cooperative cancellation flag shared by a running agent turn. Fibers check it at natural
    points and raise [Cancelled], which the run handler turns into an interrupted outcome. *)

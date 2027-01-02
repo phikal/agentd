@@ -28,7 +28,7 @@ agentctl list
 model-facing conversation, and `AGENTD_MOCK_SCRIPT=path` drives the scripted provider (see the
 directive list in `lib/providers/provider_mock.ml`).
 
-Source files use SPDX headers with `AGPL-3.0-or-later`. Code or text derived from the earlier
+Source files use SPDX headers with `GPL-3.0-or-later`. Code or text derived from the earlier
 MIT-licensed hax project remains available under the MIT License as described in `docs/NOTICE`.
 
 The website at <https://phikal.github.io/agentd/> is not part of this branch: `www/`,

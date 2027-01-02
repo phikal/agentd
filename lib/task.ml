@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Background shell tasks. Each task runs a command in its own process group and collects
    combined stdout/stderr. Tasks are owned by the daemon and bound to the session that started

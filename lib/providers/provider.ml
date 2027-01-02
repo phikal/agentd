@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Provider dispatch: retry policy around the per-wire adapters, which implement [Adapter.S].
    Effort is forwarded as [reasoning_effort] on OpenAI-shaped requests; Anthropic requests do not

@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Optional diagnostics: wire trace and model-facing transcript logs. Both append to the path
    named by AGENTD_TRACE / AGENTD_TRANSCRIPT (or the matching config keys). *)

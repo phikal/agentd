@@ -1,7 +1,7 @@
 agentd is a rewrite of hax (https://github.com/OleksandrChekhovskyi/hax) in OCaml 5.
 
-New code in this repository is licensed under the GNU Affero General Public
-License, version 3 or later (see LICENSE).
+New code in this repository is licensed under the GNU General Public License,
+version 3 or later (see LICENSE).
 
 Portions derived from hax - including the base system prompt, tool
 descriptions, and configuration and session format conventions - remain

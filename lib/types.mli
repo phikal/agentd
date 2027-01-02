@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Provider-independent conversation records and usage accounting. See types.ml for the
    canonical description of each item kind, origin marker, and the JSON shape. *)

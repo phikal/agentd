@@ -89,7 +89,7 @@ newest user prompt verbatim.
 ## Conventions
 
 - OCaml 5, kernel-inspired naming (`snake_case`, no abbreviations that obscure meaning).
-- Every source file starts with `(* SPDX-License-Identifier: AGPL-3.0-or-later *)`.
+- Every source file starts with `(* SPDX-License-Identifier: GPL-3.0-or-later *)`.
 - Use plain `Stdlib` buffering and `Eio` for concurrency; never block the daemon event loop in a
   way that prevents other clients from being served.
 - Keep user output strictly line-oriented: complete plain text lines, no cursor movement or raw

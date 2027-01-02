@@ -1,4 +1,4 @@
-(* SPDX-License-Identifier: AGPL-3.0-or-later *)
+(* SPDX-License-Identifier: GPL-3.0-or-later *)
 
 (* Temporary subagents spawned by a daemon. Each handle names a daemon rooted at a
    subdirectory, the delegated prompt, and the eventual result, so a parent model can wait on
