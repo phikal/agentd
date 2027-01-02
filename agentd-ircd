@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 """A localhost IRC server whose channels are agentd sessions.
 
 Any IRC client can connect to 127.0.0.1:6667 and join a channel.  The server
