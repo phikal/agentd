@@ -152,11 +152,40 @@ def has_text(state, text):
     return any(event["text"] == text for event in state["events"])
 
 
+def check_page(page):
+    """The page's inline script has to be JavaScript the browser can parse."""
+    start = page.index("<script>") + len("<script>")
+    end = page.index("</script>", start)
+    script = page[start:end]
+    index, length = 0, len(script)
+    while index < length:
+        char = script[index]
+        if char == "/" and index + 1 < length and script[index + 1] == "/":
+            while index < length and script[index] != "\n":
+                index += 1
+        elif char in "\"'":
+            opening, index = char, index + 1
+            while index < length and script[index] != opening:
+                if script[index] == "\\":
+                    index += 1
+                elif script[index] == "\n":
+                    raise SystemExit("web page: newline inside a JavaScript string literal")
+                index += 1
+            if index >= length:
+                raise SystemExit("web page: unterminated JavaScript string literal")
+            index += 1
+        else:
+            index += 1
+    check('join("\\n")' in script, "the page's JavaScript keeps its string escapes")
+
+
 def main():
     for binary in (AGENTCTL, AGENTD):
         if not os.path.exists(binary):
             raise SystemExit(f"missing {binary}; run `make` first")
-    check_markdown(load_script().render_markdown)
+    module = load_script()
+    check_markdown(module.render_markdown)
+    check_page(module.PAGE)
     temp = os.path.realpath(tempfile.mkdtemp(prefix="agentd-web-test-"))
     home = os.path.join(temp, "home")
     config = os.path.join(temp, "config")

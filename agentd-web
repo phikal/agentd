@@ -677,7 +677,9 @@ def render_markdown(text):
     return "".join(out)
 
 
-PAGE = """<!DOCTYPE html>
+# Raw: the embedded script writes JavaScript escapes such as "\n" that Python must not
+# interpret while importing this file.
+PAGE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
