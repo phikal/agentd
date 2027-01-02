@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 """End-to-end checks for agentd-web.
 
 Runs the local web server with the real `agentctl` client and the scripted
