@@ -23,22 +23,18 @@
 ;;; Commentary:
 
 ;; This is the Emacs integration for the agentd coding assistant
-;; (https://phikal.github.io/agentd/).
+;; (https://phikal.github.io/agentd/).  This package adds useful
+;; integration of client-side functionality to Emacs, but the user is
+;; still expected to shell out to "agentctl" where it makes sense.
 ;;
-;; `agentd-do' submits a prompt through `agentctl do' and
-;; `agentd-shell' starts `agentctl shell' in a comint buffer.  The
-;; daemon queues prompts that overlap within a directory, so
-;; submitting while the agent is busy is enough.  When the region is
-;; active, `agentd-do' sends the selected text along with a reference
-;; to the visited file or buffer as prompt context.
-;; `agentd-lock-file-buffers' makes visited file buffers read-only
-;; while the agent edits them, as long as `agentd-mode' is on.  For all
-;; other functionality, use agentctl directly.
-;;
-;; `agentd-mode' is a global minor mode whose mode-line lighter shows the
-;; activity of the project's daemon, `idle' or busy with a prompt,
-;; including prompts started by other clients.  It also governs file
-;; locking.
+;; The main entry points of this package are `agentd-do' (send a
+;; single prompt to the daemon, which can include a selected region),
+;; `agentd-shell' (a comint-based REPL session) and `agentd-mode'
+;; (agentd state indicator in lighter and ability to "lock" buffers if
+;; the agent is modifying it; the latter feature can be disabled via
+;; the `agentd-lock-file-buffers' user option), which see.  By
+;; default, these commands will start the daemon in the project root,
+;; if no other daemon is found in a dominating directory.
 
 ;;; Code:
 
