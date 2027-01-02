@@ -2,9 +2,9 @@
 
 `agentd-web` is a small local web interface for agentd, built on the same
 `agentctl do --json` records (with `--continue` for follow-up prompts) as the terminal front
-end (`examples/tui`). It serves one
-conversation for the directory it was started in: the transcript, an input box, an
-interrupt button, and the prompt queue are all updated in the browser as runs progress. An
+end (`examples/tui`). It serves one tab per daemon: the directory it was started in plus the
+root of every daemon on the machine, so each daemon's transcript, input box, interrupt
+button, and prompt queue are reachable from the same page. An
 example session is on the [web example](https://phikal.github.io/agentd/examples/web.html).
 
 It is Python 3 with the standard library only (`http.server`, `json`, `urllib`, `subprocess`);
@@ -23,9 +23,21 @@ loopback. `AGENTD_WEB_AGENTCTL` overrides the `agentctl` executable (default `ag
 `AGENTD_WEB_PORT` sets the default port.
 
 The first prompt starts a session with `agentctl do --json`; each later prompt runs
-`agentctl do --continue --json` in the same directory, so the whole page is one conversation.
+`agentctl do --continue --json` in the same directory, so each tab is one conversation.
 Provider selection, credentials, `AGENTD_MOCK_SCRIPT`, and `config.sh` are read by
 `agentctl` as usual.
+
+## Daemon tabs
+
+A row of tabs above the transcript lists the server's working directory followed by the root
+of every daemon `agentctl list --json` reports, refreshed every two seconds. Each tab is a
+directory, and the daemon that inhabits it is shown in the tooltip (`●` when a daemon is
+running, `○` when not, accented while it is answering a prompt). Selecting a tab switches to
+that directory's transcript, queue, provider and model selection, and session; switching saves
+the text typed in the composer, so drafts stay with their daemon. A prompt sent in a tab runs
+`agentctl do` in that tab's directory, which starts a daemon there if none is running yet. A
+tab whose daemon stops stays open while its conversation does, and the page refuses requests
+for any directory that is neither a daemon root nor an open tab.
 
 ## Queueing and controls
 
@@ -43,12 +55,15 @@ box upward, one line at a time, up to twelve lines, while the buttons keep their
 windows wide enough for two columns the input panel sits beside the transcript with its buttons
 below the box, and the transcript stays scrolled to the bottom while the box grows.
 
-The page polls `/api/state?since=SEQ` for new transcript entries and queue state; the JSON
-API is:
+The page polls `/api/state?since=SEQ&dir=DIR` for the active tab's new transcript entries and
+queue state, and `/api/daemons` for the tab list; the JSON
+API is (every request after `/` and `/api/daemons` takes an optional `dir`, defaulting to the
+server's directory and refused with a 400 when it is not a tab):
 
 | Request | Meaning |
 | --- | --- |
 | `GET /` | the single-page interface |
+| `GET /api/daemons` | the tabs: each directory, its label, its daemon, whether it is working, and which one is the start directory |
 | `GET /api/state?since=N` | state and events after sequence number `N` |
 | `GET /api/providers` | configured providers from `agentctl providers --json` |
 | `GET /api/models?provider=ID` | model ids from `agentctl models --json` (default: the selected provider) |
@@ -79,7 +94,8 @@ dropdowns above the transcript read these endpoints and pass `--provider`/`--mod
 ## Security
 
 Like the other front ends, `agentd-web` has no authentication and no encryption, and it gives
-whoever can reach the port the agent's tools and permissions. It listens on `127.0.0.1` only
+whoever can reach the port the tools and permissions of every daemon on the machine. It listens
+on `127.0.0.1` only
 and is meant for local, single-user use; do not put it in front of an untrusted network. Keep
 the directory it runs in a project workspace, and use the sandbox documented in
 [`docs/man/agentd.1`](https://github.com/phikal/agentd/blob/master/docs/man/agentd.1) as a guardrail.
@@ -95,4 +111,5 @@ The test finds the `agentctl` binary in a build tree above this checkout
 
 The end-to-end test drives the real `agentctl` client with the scripted mock provider through
 the HTTP API and checks queueing, dropping a queued prompt, answers arriving in order,
-interruption, continuing after an interrupt, and the single shared session.
+interruption, continuing after an interrupt, the single shared session, and a second daemon
+rooted in another directory appearing as its own tab with its own transcript and session.

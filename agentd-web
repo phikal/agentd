@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A small local web interface for agentd.
 
-The server keeps one conversation for the current directory.  The first
-prompt runs ``agentctl do --json`` and later prompts run ``agentctl do
---continue --json`` in the same directory; their JSON records are appended to
-a transcript the browser polls for.  Prompts
+The server keeps one conversation per tab: the directory it was started in
+plus the root of every daemon ``agentctl list`` reports, so the page can show
+and drive every daemon on the machine.  The first prompt of a tab runs
+``agentctl do --json`` and later prompts run ``agentctl do --continue --json``
+in that directory; their JSON records are appended to a transcript the browser
+polls for.  Prompts
 sent while a run is working are queued and started one at a time when the run
 before them finishes, like ``agentd-tui`` in the TUI example.  It listens on loopback and
 uses only the Python standard library.
@@ -20,12 +22,15 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 
 DEFAULT_PORT = 8000
 RESULT_LINES = 8
+# How long the daemon registry listing is reused before agentctl list is run again.
+DAEMON_REFRESH_SECONDS = 2.0
 
 
 def log(message):
@@ -54,6 +59,159 @@ class Config:
         self.agentctl = setting("AGENTD_WEB_AGENTCTL", "agentctl")
         self.port = args.port if args.port is not None else int_setting("AGENTD_WEB_PORT", DEFAULT_PORT)
         self.verbose = args.verbose
+
+
+def agentctl_json(agentctl, args, cwd):
+    """Run agentctl with [args] and parse its --json output as a record list."""
+    try:
+        result = subprocess.run(
+            [agentctl] + args,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return [], str(error)
+    if result.returncode != 0:
+        return [], result.stderr.strip() or "agentctl %s exited %d" % (args[0], result.returncode)
+    records = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            pass
+    return records, None
+
+
+def canonical_dir(path):
+    """The canonical path of a tab directory, or "" for an empty or unset one."""
+    if not path:
+        return ""
+    return os.path.realpath(path)
+
+
+def inhabiting(daemons, directory):
+    """The daemon that inhabits [directory]: the one rooted deepest above it, if any."""
+    directory = canonical_dir(directory)
+    best = None
+    best_root = ""
+    for daemon in daemons:
+        root = canonical_dir(daemon.get("root"))
+        if root and (directory == root or directory.startswith(root.rstrip("/") + "/")):
+            if best is None or len(root) > len(best_root):
+                best, best_root = daemon, root
+    return best
+
+
+def short_dir(path):
+    """A label for a tab: the directory with the home directory abbreviated."""
+    home = os.path.expanduser("~")
+    if home and home != "/" and (path == home or path.startswith(home + os.sep)):
+        return "~" + path[len(home):]
+    return path
+
+
+class Workspace:
+    """The conversations the page can reach: one per directory tab.
+
+    Tabs are the directory the server was started in and the root of every daemon the
+    registry lists.  A tab outlives its daemon if the directory has a conversation in
+    progress, so a transcript does not vanish when a daemon stops; the next prompt in it
+    starts a daemon again."""
+
+    def __init__(self, agentctl, start_dir, verbose=False):
+        self.agentctl = agentctl
+        self.start_dir = start_dir
+        self.verbose = verbose
+        self.lock = threading.Lock()
+        self.conversations = {}
+        self.daemons = []
+        self.daemon_error = None
+        self.daemon_at = None
+
+    def refresh_daemons(self, force=False):
+        """Re-read the daemon registry when the cached listing is old."""
+        with self.lock:
+            now = time.monotonic()
+            if (
+                not force
+                and self.daemon_at is not None
+                and now - self.daemon_at < DAEMON_REFRESH_SECONDS
+            ):
+                return
+        daemons, error = agentctl_json(self.agentctl, ["list", "--json"], self.start_dir)
+        with self.lock:
+            self.daemon_at = time.monotonic()
+            self.daemon_error = error
+            if error is None:
+                self.daemons = daemons
+
+    def dirs(self):
+        """The tab directories, in page order: the start directory, then daemon roots."""
+        self.refresh_daemons()
+        with self.lock:
+            directories = [self.start_dir]
+            for daemon in self.daemons:
+                root = canonical_dir(daemon.get("root"))
+                if root and root not in directories:
+                    directories.append(root)
+            # Keep a tab whose conversation is still in progress after its daemon went away.
+            for directory in self.conversations:
+                if directory not in directories:
+                    directories.append(directory)
+            return directories
+
+    def tabs(self):
+        """The tab list for the page: each directory, its daemon, and whether it is working."""
+        self.refresh_daemons()
+        directories = self.dirs()
+        with self.lock:
+            daemons = list(self.daemons)
+            conversations = dict(self.conversations)
+            error = self.daemon_error
+        tabs = []
+        for directory in directories:
+            conversation = conversations.get(directory)
+            tabs.append(
+                {
+                    "dir": directory,
+                    "label": short_dir(directory),
+                    "daemon": inhabiting(daemons, directory),
+                    "status": conversation.status() if conversation else "idle",
+                    "start": directory == self.start_dir,
+                }
+            )
+        return {"start": self.start_dir, "tabs": tabs, "error": error}
+
+    def conversation_for(self, directory):
+        """The conversation of a tab directory, created on first use; None if unknown."""
+        directory = canonical_dir(directory)
+        with self.lock:
+            known = self.conversations.get(directory)
+        if known is not None:
+            return known
+        if directory not in self.dirs():
+            return None
+        with self.lock:
+            conversation = self.conversations.get(directory)
+            if conversation is None:
+                conversation = Conversation(
+                    self.agentctl, directory, verbose=self.verbose
+                )
+                self.conversations[directory] = conversation
+            return conversation
+
+    def stop(self):
+        with self.lock:
+            conversations = list(self.conversations.values())
+        for conversation in conversations:
+            conversation.stop()
 
 
 class Conversation:
@@ -155,12 +313,17 @@ class Conversation:
         if proc is not None:
             self.send_signal(proc, signal.SIGINT)
 
+    def status(self):
+        """Whether a run is in flight, without copying the transcript."""
+        with self.lock:
+            return "working" if self.running else "idle"
+
     def snapshot(self, since=0):
         with self.lock:
             return {
                 "seq": self.seq,
                 "events": [event for event in self.events if event["seq"] > since],
-                "status": "working" if self.running else "idle",
+                "status": self.status(),
                 "provider": self.provider,
                 "model": self.model,
                 "selected_provider": self.selected_provider,
@@ -198,30 +361,7 @@ class Conversation:
         return self.agentctl_json(args)
 
     def agentctl_json(self, args):
-        try:
-            result = subprocess.run(
-                [self.agentctl] + args,
-                cwd=self.cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=10,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            return [], str(error)
-        if result.returncode != 0:
-            return [], result.stderr.strip() or "agentctl %s exited %d" % (args[0], result.returncode)
-        records = []
-        for line in result.stdout.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                records.append(json.loads(line))
-            except ValueError:
-                pass
-        return records, None
+        return agentctl_json(self.agentctl, args, self.cwd)
 
     def stop(self):
         with self.lock:
@@ -575,12 +715,12 @@ PAGE = """<!DOCTYPE html>
   }
   main {
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
     grid-template-areas:
       "header"
+      "tabs"
       "controls"
-      "transcript"
-      "queue"
+      "panes"
       "composer";
     height: 100vh;
     max-width: 900px;
@@ -599,6 +739,49 @@ PAGE = """<!DOCTYPE html>
   header h1 {
     margin: 0;
     font-size: 1.1rem;
+  }
+  #tabs {
+    grid-area: tabs;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    padding: .35rem 0 0;
+    border-bottom: 1px solid var(--border);
+    font-size: .85rem;
+  }
+  #tabs button {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+    max-width: 18rem;
+    padding: .2rem .55rem;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 4px 4px 0 0;
+    background: none;
+    color: var(--muted);
+  }
+  #tabs button:hover { border-color: var(--border); }
+  #tabs button.active {
+    border-color: var(--border);
+    background: var(--panel);
+    color: var(--fg);
+  }
+  #tabs button .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #tabs button .dot { font-size: .7rem; line-height: 1; color: var(--muted); }
+  /* A tab whose daemon is answering a prompt: a filled accent dot. */
+  #tabs button.busy .dot { color: var(--accent); }
+  #panes {
+    grid-area: panes;
+    display: flex;
+    min-height: 0;
+  }
+  .pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
   }
   #status {
     color: var(--muted);
@@ -630,8 +813,8 @@ PAGE = """<!DOCTYPE html>
     padding: .15rem .3rem;
     max-width: 18rem;
   }
-  #transcript {
-    grid-area: transcript;
+  .transcript {
+    flex: 1;
     min-height: 0;
     overflow-y: auto;
     padding: .75rem 0;
@@ -688,8 +871,7 @@ PAGE = """<!DOCTYPE html>
     border-left: 2px solid var(--border);
   }
   details.fold .fold-body .entry { white-space: pre-wrap; }
-  #queue {
-    grid-area: queue;
+  .queue {
     border-top: 1px solid var(--border);
     padding: .4rem 0;
     color: var(--muted);
@@ -701,10 +883,10 @@ PAGE = """<!DOCTYPE html>
     align-items: baseline;
     gap: .5rem;
   }
-  #queue ul { list-style: none; margin: .2rem 0 0; padding: 0; }
-  #queue li { display: flex; gap: .5rem; align-items: baseline; }
-  #queue li span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
-  #queue .queue-edit {
+  .queue ul { list-style: none; margin: .2rem 0 0; padding: 0; }
+  .queue li { display: flex; gap: .5rem; align-items: baseline; }
+  .queue li span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .queue .queue-edit {
     flex: 1;
     min-width: 0;
     font: inherit;
@@ -726,7 +908,7 @@ PAGE = """<!DOCTYPE html>
   }
   button:hover:not(:disabled) { border-color: var(--accent); }
   button:disabled { opacity: .45; cursor: default; }
-  #queue button { padding: .1rem .45rem; font-size: .8rem; }
+  .queue button { padding: .1rem .45rem; font-size: .8rem; }
   form {
     grid-area: composer;
     display: flex;
@@ -761,12 +943,12 @@ PAGE = """<!DOCTYPE html>
     main {
       max-width: 72rem;
       grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
-      grid-template-rows: auto auto minmax(0, 1fr) auto;
+      grid-template-rows: auto auto auto minmax(0, 1fr);
       grid-template-areas:
         "header header"
+        "tabs tabs"
         "controls controls"
-        "transcript composer"
-        "queue composer";
+        "panes composer";
     }
     form {
       flex-direction: column;
@@ -788,6 +970,7 @@ PAGE = """<!DOCTYPE html>
     <h1>agentd</h1>
     <div id="status" aria-live="polite">loading…</div>
   </header>
+  <nav id="tabs" role="tablist" aria-label="Daemons"></nav>
   <div class="controls">
     <label>provider
       <select id="provider-select" aria-label="Provider"><option value="">auto</option></select>
@@ -796,14 +979,7 @@ PAGE = """<!DOCTYPE html>
       <select id="model-select" aria-label="Model"><option value="">auto</option></select>
     </label>
   </div>
-  <section id="transcript" aria-live="polite"></section>
-  <section id="queue" hidden>
-    <div class="queue-head">
-      <span id="queue-count">queued</span>
-      <button type="button" id="clear-queue" title="Drop every queued prompt">clear</button>
-    </div>
-    <ul id="queue-list"></ul>
-  </section>
+  <div id="panes"></div>
   <form id="composer">
     <textarea id="prompt" rows="1" placeholder="Message agentd…" autofocus></textarea>
     <div class="actions">
@@ -815,31 +991,192 @@ PAGE = """<!DOCTYPE html>
 <script>
 (function () {
   "use strict";
-  var seq = 0;
-  var lastState = null;
   var history = [];
   var historyPos = null;
   var refreshTimer = null;
+  var daemonTimer = null;
   var sending = false;
-  var transcript = document.getElementById("transcript");
   var promptBox = document.getElementById("prompt");
   var sendButton = document.getElementById("send");
   var interruptButton = document.getElementById("interrupt");
-  var queueSection = document.getElementById("queue");
-  var queueList = document.getElementById("queue-list");
-  var queueCount = document.getElementById("queue-count");
   var statusNode = document.getElementById("status");
+  var tabsNode = document.getElementById("tabs");
+  var panesNode = document.getElementById("panes");
   var providerSelect = document.getElementById("provider-select");
   var modelSelect = document.getElementById("model-select");
-  var providersLoaded = false;
-  var providerKey = null;
-  var modelsLoadedFor = null;
-  var folds = {};
+  var providerOptions = null;
+  var modelsByProvider = {};
   var lastHeight = null;
   var resizeFrame = null;
-  var queue = [];
-  var queueKey = null;
-  var editing = null;
+  // One tab per directory, keyed by the directory of a daemon (or of the server itself).
+  // Each tab owns its pane, transcript, queue, selection, and sequence counter.
+  var tabs = {};
+  var tabOrder = [];
+  var active = null;
+
+  function makeTab(dir) {
+    var pane = document.createElement("section");
+    pane.className = "pane";
+    pane.dataset.dir = dir;
+    pane.hidden = true;
+    var transcript = document.createElement("section");
+    transcript.className = "transcript";
+    transcript.setAttribute("aria-live", "polite");
+    var queueSection = document.createElement("section");
+    queueSection.className = "queue";
+    queueSection.hidden = true;
+    var head = document.createElement("div");
+    head.className = "queue-head";
+    var count = document.createElement("span");
+    count.textContent = "queued";
+    var clear = document.createElement("button");
+    clear.type = "button";
+    clear.textContent = "clear";
+    clear.title = "Drop every queued prompt";
+    clear.addEventListener("click", function () {
+      post("/api/clear", { dir: dir });
+    });
+    head.appendChild(count);
+    head.appendChild(clear);
+    var list = document.createElement("ul");
+    queueSection.appendChild(head);
+    queueSection.appendChild(list);
+    pane.appendChild(transcript);
+    pane.appendChild(queueSection);
+    panesNode.appendChild(pane);
+
+    var button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", "false");
+    var dot = document.createElement("span");
+    dot.className = "dot";
+    var label = document.createElement("span");
+    label.className = "label";
+    button.appendChild(dot);
+    button.appendChild(label);
+    button.addEventListener("click", function () { selectTab(dir); });
+
+    var tab = {
+      dir: dir,
+      label: dir,
+      daemon: null,
+      status: "idle",
+      start: false,
+      draft: "",
+      seq: 0,
+      pane: pane,
+      transcript: transcript,
+      queueSection: queueSection,
+      queueList: list,
+      queueCount: count,
+      folds: {},
+      lastState: null,
+      queue: [],
+      queueKey: null,
+      editing: null,
+      button: button,
+      dot: dot,
+      labelNode: label
+    };
+    tabs[dir] = tab;
+    return tab;
+  }
+
+  function updateTabButton(tab) {
+    var on = tab === active;
+    var working = tab.status === "working";
+    tab.button.classList.toggle("active", on);
+    tab.button.classList.toggle("busy", working);
+    tab.button.setAttribute("aria-selected", on ? "true" : "false");
+    tab.button.title =
+      tab.dir +
+      (tab.daemon ? " — daemon " + tab.daemon.id + ", pid " + tab.daemon.pid : " — no daemon running") +
+      (working ? " — working" : "");
+    tab.dot.textContent = tab.daemon ? "●" : "○";
+    tab.labelNode.textContent = tab.label || tab.dir;
+  }
+
+  function renderTabBar() {
+    var key = tabOrder.join("\n");
+    if (tabsNode.dataset.order !== key) {
+      tabsNode.textContent = "";
+      tabOrder.forEach(function (dir) { tabsNode.appendChild(tabs[dir].button); });
+      tabsNode.dataset.order = key;
+    }
+    tabOrder.forEach(function (dir) { updateTabButton(tabs[dir]); });
+  }
+
+  function applyTabs(list, start) {
+    var seen = {};
+    var previous = tabOrder.join("\n");
+    tabOrder = [];
+    list.forEach(function (info) {
+      seen[info.dir] = true;
+      var tab = tabs[info.dir] || makeTab(info.dir);
+      tab.daemon = info.daemon || null;
+      tab.status = info.status || "idle";
+      tab.label = info.label || info.dir;
+      tab.start = !!info.start || info.dir === start;
+      tabOrder.push(info.dir);
+    });
+    Object.keys(tabs).forEach(function (dir) {
+      if (seen[dir]) return;
+      // The server dropped this tab: its daemon is gone and it has no conversation open.
+      var tab = tabs[dir];
+      if (tab.button.parentNode) tab.button.parentNode.removeChild(tab.button);
+      if (tab.pane.parentNode) tab.pane.parentNode.removeChild(tab.pane);
+      delete tabs[dir];
+    });
+    renderTabBar();
+    if (!active || !tabs[active.dir]) {
+      selectTab(tabOrder.length ? tabOrder[0] : null);
+    } else if (previous !== tabOrder.join("\n")) {
+      // Order changed only; keep the reader's tab.
+      tabOrder.forEach(function (dir) { updateTabButton(tabs[dir]); });
+    }
+  }
+
+  function statusText(state) {
+    var parts = [state.provider || "-", state.model || "-", state.status];
+    if (state.queue.length) {
+      parts.push("queued " + state.queue.length);
+    }
+    return parts.join(" | ");
+  }
+
+  function selectTab(dir) {
+    if (dir === null || !tabs[dir]) return;
+    // Keep the prompt typed for one daemon out of the composer of another.
+    if (active && active !== tabs[dir]) active.draft = promptBox.value;
+    active = tabs[dir];
+    Object.keys(tabs).forEach(function (key) {
+      var tab = tabs[key];
+      var on = tab === active;
+      tab.pane.hidden = !on;
+      updateTabButton(tab);
+    });
+    promptBox.value = active.draft || "";
+    resize();
+    syncSelectors(active.lastState);
+    statusNode.textContent = active.lastState ? statusText(active.lastState) : "loading…";
+    interruptButton.disabled = !active.lastState || active.lastState.status !== "working";
+    refresh();
+  }
+
+  function refreshDaemons() {
+    fetch("/api/daemons", { cache: "no-store" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (data) {
+        applyTabs(data.tabs || [], data.start);
+      })
+      .catch(function () {
+        // Keep the tabs the page already has; the next poll tries again.
+      });
+  }
 
   function fillSelect(select, options, value) {
     // Rebuilding the <option> nodes closes an open dropdown, and refresh() calls this on
@@ -878,17 +1215,18 @@ PAGE = """<!DOCTYPE html>
           if (!provider.available) label += " — " + (provider.reason || "unavailable");
           options.push({ value: provider.id, label: label });
         });
-        providerSelect.dataset.options = JSON.stringify(options);
-        providersLoaded = true;
-        syncSelectors();
+        providerOptions = options;
+        syncSelectors(active ? active.lastState : null);
       })
-      .catch(function () { providersLoaded = true; });
+      .catch(function () { providerOptions = [{ value: "", label: "auto" }]; });
   }
 
   function loadModels(provider) {
-    if (modelsLoadedFor === provider) return;
-    modelsLoadedFor = provider;
-    var query = provider ? "?provider=" + encodeURIComponent(provider) : "";
+    if (Object.prototype.hasOwnProperty.call(modelsByProvider, provider)) return;
+    // null marks the request as in flight so the poll does not repeat it.
+    modelsByProvider[provider] = null;
+    var query = "?provider=" + encodeURIComponent(provider);
+    if (active) query += "&dir=" + encodeURIComponent(active.dir);
     fetch("/api/models" + query, { cache: "no-store" })
       .then(function (response) {
         if (!response.ok) throw new Error("HTTP " + response.status);
@@ -899,25 +1237,24 @@ PAGE = """<!DOCTYPE html>
         (data.models || []).forEach(function (model) {
           options.push({ value: model, label: model });
         });
-        modelSelect.dataset.options = JSON.stringify(options);
-        modelSelect.dataset.for = provider;
-        syncSelectors();
+        modelsByProvider[provider] = options;
+        syncSelectors(active ? active.lastState : null);
       })
-      .catch(function () { modelsLoadedFor = provider; });
+      .catch(function () { modelsByProvider[provider] = [{ value: "", label: "auto" }]; });
   }
 
   function syncSelectors(state) {
-    state = state || lastState;
     var selectedProvider = state ? state.selected_provider || "" : "";
     var selectedModel = state ? state.selected_model || "" : "";
-    if (providersLoaded && providerSelect.dataset.options) {
-      fillSelect(providerSelect, JSON.parse(providerSelect.dataset.options), selectedProvider);
+    if (providerOptions) {
+      fillSelect(providerSelect, providerOptions, selectedProvider);
     }
     var provider = selectedProvider || (state ? state.provider || "" : "") || "";
-    if (modelsLoadedFor !== provider) {
+    var models = modelsByProvider[provider];
+    if (!models) {
       loadModels(provider);
-    } else if (modelSelect.dataset.options && modelSelect.dataset.for === provider) {
-      fillSelect(modelSelect, JSON.parse(modelSelect.dataset.options), selectedModel);
+    } else {
+      fillSelect(modelSelect, models, selectedModel);
     }
   }
 
@@ -925,7 +1262,6 @@ PAGE = """<!DOCTYPE html>
     // Changing the provider resets the model: an id from the old provider rarely exists on
     // the new one, so let the new provider's picker (or /models inference) choose.
     post("/api/selection", { provider: providerSelect.value, model: "" }).then(function () {
-      modelsLoadedFor = null;
       loadModels(providerSelect.value);
     });
   });
@@ -933,7 +1269,8 @@ PAGE = """<!DOCTYPE html>
     post("/api/selection", { model: modelSelect.value });
   });
 
-  function nearBottom() {
+  function nearBottom(tab) {
+    var transcript = tab.transcript;
     return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
   }
 
@@ -949,7 +1286,7 @@ PAGE = """<!DOCTYPE html>
     parent.appendChild(row);
   }
 
-  function appendEvent(event) {
+  function appendEvent(tab, event) {
     if (event.tag === "tool") {
       // A tool summary opens a fold; the output events that carry the same call id are
       // appended inside it as they stream in.
@@ -961,29 +1298,29 @@ PAGE = """<!DOCTYPE html>
       body.className = "fold-body";
       details.appendChild(summary);
       details.appendChild(body);
-      transcript.appendChild(details);
-      if (event.call) folds[event.call] = body;
+      tab.transcript.appendChild(details);
+      if (event.call) tab.folds[event.call] = body;
       return;
     }
-    if (event.call && folds[event.call]) {
-      appendEntry(folds[event.call], event.tag, event);
+    if (event.call && tab.folds[event.call]) {
+      appendEntry(tab.folds[event.call], event.tag, event);
       return;
     }
-    appendEntry(transcript, event.tag, event);
+    appendEntry(tab.transcript, event.tag, event);
   }
 
-  function renderQueue(items) {
-    queue = items;
+  function renderQueue(tab, items) {
+    tab.queue = items;
     // Rebuilding the list on every poll would wipe out an edit in progress, so leave it
     // alone while the entry being edited is still queued, and rebuild once it leaves.
-    if (editing !== null && items.some(function (item) { return item.id === editing; })) {
+    if (tab.editing !== null && items.some(function (item) { return item.id === tab.editing; })) {
       return;
     }
-    editing = null;
+    tab.editing = null;
     var key = JSON.stringify(items);
-    if (key === queueKey) return;
-    queueKey = key;
-    drawQueue();
+    if (key === tab.queueKey) return;
+    tab.queueKey = key;
+    drawQueue(tab);
   }
 
   function queueButton(label, title, action) {
@@ -995,14 +1332,16 @@ PAGE = """<!DOCTYPE html>
     return button;
   }
 
-  function drawQueue() {
-    queueList.textContent = "";
-    queueSection.hidden = !queue.length;
-    queueCount.textContent = queue.length ? "queued (" + queue.length + ")" : "queued";
+  function drawQueue(tab) {
+    var queue = tab.queue;
+    var dir = tab.dir;
+    tab.queueList.textContent = "";
+    tab.queueSection.hidden = !queue.length;
+    tab.queueCount.textContent = queue.length ? "queued (" + queue.length + ")" : "queued";
     if (!queue.length) return;
     queue.forEach(function (item, index) {
       var li = document.createElement("li");
-      if (item.id === editing) {
+      if (item.id === tab.editing) {
         var box = document.createElement("textarea");
         box.className = "queue-edit";
         box.rows = 1;
@@ -1011,18 +1350,20 @@ PAGE = """<!DOCTYPE html>
         box.addEventListener("keydown", function (event) {
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
-            commitEdit(item.id, box.value);
+            commitEdit(tab, item.id, box.value);
           } else if (event.key === "Escape") {
             event.preventDefault();
-            endEdit();
+            endEdit(tab);
           }
         });
         li.appendChild(box);
         li.appendChild(queueButton("save", "Save this prompt", function () {
-          commitEdit(item.id, box.value);
+          commitEdit(tab, item.id, box.value);
         }));
-        li.appendChild(queueButton("cancel", "Leave this prompt unchanged", endEdit));
-        queueList.appendChild(li);
+        li.appendChild(queueButton("cancel", "Leave this prompt unchanged", function () {
+          endEdit(tab);
+        }));
+        tab.queueList.appendChild(li);
         box.focus();
         box.setSelectionRange(box.value.length, box.value.length);
         return;
@@ -1030,84 +1371,95 @@ PAGE = """<!DOCTYPE html>
       var text = document.createElement("span");
       text.textContent = item.prompt;
       var up = queueButton("↑", "Move this prompt up", function () {
-        post("/api/move", { id: item.id, delta: -1 });
+        post("/api/move", { dir: dir, id: item.id, delta: -1 });
       });
       up.disabled = index === 0;
       var down = queueButton("↓", "Move this prompt down", function () {
-        post("/api/move", { id: item.id, delta: 1 });
+        post("/api/move", { dir: dir, id: item.id, delta: 1 });
       });
       down.disabled = index === queue.length - 1;
       var edit = queueButton("edit", "Edit this prompt before it runs", function () {
-        editing = item.id;
-        queueKey = null;
-        drawQueue();
+        tab.editing = item.id;
+        tab.queueKey = null;
+        drawQueue(tab);
       });
       var drop = queueButton("drop", "Drop this prompt", function () {
-        post("/api/drop", { id: item.id });
+        post("/api/drop", { dir: dir, id: item.id });
       });
       li.appendChild(text);
       li.appendChild(up);
       li.appendChild(down);
       li.appendChild(edit);
       li.appendChild(drop);
-      queueList.appendChild(li);
+      tab.queueList.appendChild(li);
     });
   }
 
-  function endEdit() {
-    editing = null;
-    queueKey = null;
-    drawQueue();
+  function endEdit(tab) {
+    tab.editing = null;
+    tab.queueKey = null;
+    drawQueue(tab);
   }
 
-  function commitEdit(id, text) {
+  function commitEdit(tab, id, text) {
     var prompt = text.trim();
     if (!prompt) {
-      endEdit();
+      endEdit(tab);
       return;
     }
-    editing = null;
-    queueKey = null;
-    post("/api/edit", { id: id, prompt: prompt });
+    tab.editing = null;
+    tab.queueKey = null;
+    post("/api/edit", { dir: tab.dir, id: id, prompt: prompt });
   }
 
-  function renderState(state) {
-    lastState = state;
-    syncSelectors(state);
-    var parts = [state.provider || "-", state.model || "-", state.status];
-    if (state.queue.length) {
-      parts.push("queued " + state.queue.length);
+  function renderState(tab, state) {
+    tab.lastState = state;
+    if (tab.status !== state.status) {
+      tab.status = state.status;
+      updateTabButton(tab);
     }
-    statusNode.textContent = parts.join(" | ");
+    if (tab !== active) {
+      renderQueue(tab, state.queue);
+      return;
+    }
+    syncSelectors(state);
+    statusNode.textContent = statusText(state);
     interruptButton.disabled = state.status !== "working";
-    renderQueue(state.queue);
+    renderQueue(tab, state.queue);
   }
 
   function refresh() {
-    fetch("/api/state?since=" + encodeURIComponent(seq), { cache: "no-store" })
+    var tab = active;
+    if (!tab) return;
+    var url =
+      "/api/state?since=" + encodeURIComponent(tab.seq) +
+      "&dir=" + encodeURIComponent(tab.dir);
+    fetch(url, { cache: "no-store" })
       .then(function (response) {
         if (!response.ok) throw new Error("HTTP " + response.status);
         return response.json();
       })
       .then(function (state) {
-        var stick = nearBottom();
-        state.events.forEach(appendEvent);
-        if (state.events.length || state.seq !== seq) {
-          seq = state.seq;
+        var stick = nearBottom(tab);
+        state.events.forEach(function (event) { appendEvent(tab, event); });
+        if (state.events.length || state.seq !== tab.seq) {
+          tab.seq = state.seq;
         }
-        renderState(state);
-        if (stick) transcript.scrollTop = transcript.scrollHeight;
+        renderState(tab, state);
+        if (stick && tab === active) tab.transcript.scrollTop = tab.transcript.scrollHeight;
       })
       .catch(function () {
-        statusNode.textContent = "disconnected";
+        if (tab === active) statusNode.textContent = "disconnected";
       });
   }
 
   function post(path, body) {
+    var payload = body || {};
+    if (active && payload.dir === undefined) payload.dir = active.dir;
     return fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body || {})
+      body: JSON.stringify(payload)
     })
       .then(function (response) {
         return response.json().catch(function () { return {}; });
@@ -1120,7 +1472,8 @@ PAGE = """<!DOCTYPE html>
     // Measure from the CSS single-line height rather than "auto": the box never drops
     // below one line, so typing the first character moves nothing, and the intermediate
     // style change happens in the same task as the final one, so nothing flickers.
-    var stick = nearBottom();
+    var tab = active;
+    var stick = tab ? nearBottom(tab) : false;
     var style = getComputedStyle(promptBox);
     var borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
     var minHeight = Math.round(parseFloat(style.minHeight) || 0);
@@ -1132,13 +1485,13 @@ PAGE = """<!DOCTYPE html>
     promptBox.style.height = height === minHeight ? "" : height + "px";
     // Growing the input shrinks the log when they share a column; keep the log pinned to
     // its newest line if it was there.
-    if (stick && height !== lastHeight) transcript.scrollTop = transcript.scrollHeight;
+    if (tab && stick && height !== lastHeight) tab.transcript.scrollTop = tab.transcript.scrollHeight;
     lastHeight = height;
   }
 
   function submitPrompt() {
     var text = promptBox.value.trim();
-    if (!text || sending) return;
+    if (!text || sending || !active) return;
     sending = true;
     if (!history.length || history[history.length - 1] !== text) history.push(text);
     historyPos = null;
@@ -1196,14 +1549,15 @@ PAGE = """<!DOCTYPE html>
     });
   });
   interruptButton.addEventListener("click", function () { post("/api/interrupt", {}); });
-  document.getElementById("clear-queue").addEventListener("click", function () {
-    post("/api/clear", {});
-  });
 
   loadProviders();
-  refresh();
+  refreshDaemons();
   refreshTimer = setInterval(refresh, 250);
-  window.addEventListener("beforeunload", function () { clearInterval(refreshTimer); });
+  daemonTimer = setInterval(refreshDaemons, 2000);
+  window.addEventListener("beforeunload", function () {
+    clearInterval(refreshTimer);
+    clearInterval(daemonTimer);
+  });
 })();
 </script>
 </body>
@@ -1215,10 +1569,10 @@ class WebServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address, config, conversation):
+    def __init__(self, address, config, workspace):
         super().__init__(address, Handler)
         self.config = config
-        self.conversation = conversation
+        self.workspace = workspace
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1228,30 +1582,62 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.config.verbose:
             super().log_message(format, *args)
 
+    def conversation(self, directory):
+        """The conversation of the request's tab directory, or a 400 reply and None.
+
+        A tab is addressed by its directory: the server's working directory when none is
+        named, otherwise one of the daemon roots (or an already-open tab).  Anything else
+        is refused, so the API cannot be talked into running prompts in an arbitrary
+        directory."""
+        workspace = self.server.workspace
+        if directory is None:
+            directory = workspace.start_dir
+        if not isinstance(directory, str) or not directory:
+            self.send_json(400, {"error": "dir must be a string"})
+            return None
+        conversation = workspace.conversation_for(directory)
+        if conversation is None:
+            self.send_json(400, {"error": "unknown directory: %s" % directory})
+            return None
+        return conversation
+
     def do_GET(self):
         parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
         if parsed.path == "/":
             self.send_bytes(200, "text/html; charset=utf-8", PAGE.encode("utf-8"))
             return
+        if parsed.path == "/api/daemons":
+            self.send_json(200, self.server.workspace.tabs())
+            return
         if parsed.path == "/api/state":
-            query = parse_qs(parsed.query)
+            conversation = self.conversation(query.get("dir", [None])[0])
+            if conversation is None:
+                return
             try:
                 since = int(query.get("since", ["0"])[0])
             except ValueError:
                 since = 0
-            self.send_json(200, self.server.conversation.snapshot(max(0, since)))
+            state = conversation.snapshot(max(0, since))
+            state["dir"] = conversation.cwd
+            self.send_json(200, state)
             return
         if parsed.path == "/api/providers":
-            providers, error = self.server.conversation.providers()
+            conversation = self.conversation(query.get("dir", [None])[0])
+            if conversation is None:
+                return
+            providers, error = conversation.providers()
             if error:
                 self.send_json(502, {"error": error})
                 return
             self.send_json(200, {"providers": providers})
             return
         if parsed.path == "/api/models":
-            query = parse_qs(parsed.query)
-            provider = query.get("provider", [""])[0] or self.server.conversation.selected_provider
-            models, error = self.server.conversation.models(provider or None)
+            conversation = self.conversation(query.get("dir", [None])[0])
+            if conversation is None:
+                return
+            provider = query.get("provider", [""])[0] or conversation.selected_provider
+            models, error = conversation.models(provider or None)
             if error:
                 self.send_json(502, {"error": error})
                 return
@@ -1266,7 +1652,9 @@ class Handler(BaseHTTPRequestHandler):
         payload = self.read_json()
         if payload is None:
             return
-        conversation = self.server.conversation
+        conversation = self.conversation(payload.get("dir"))
+        if conversation is None:
+            return
         if parsed.path == "/api/prompt":
             prompt = payload.get("prompt")
             if not isinstance(prompt, str) or not prompt.strip():
@@ -1399,12 +1787,14 @@ def main(argv=None):
     if not 0 <= config.port <= 65535:
         log(f"AGENTD_WEB_PORT must be between 0 and 65535, got {config.port}")
         return 2
-    conversation = Conversation(config.agentctl, os.getcwd(), verbose=config.verbose)
+    workspace = Workspace(
+        config.agentctl, os.path.realpath(os.getcwd()), verbose=config.verbose
+    )
     try:
         # There is intentionally no --host option: this server is loopback-only.
-        server = WebServer(("127.0.0.1", config.port), config, conversation)
+        server = WebServer(("127.0.0.1", config.port), config, workspace)
     except OSError as error:
-        conversation.stop()
+        workspace.stop()
         log(str(error))
         return 1
     install_signal_handlers()
@@ -1415,7 +1805,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     finally:
-        conversation.stop()
+        workspace.stop()
         server.server_close()
     return 0
 

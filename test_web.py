@@ -4,7 +4,7 @@
 
 Runs the local web server with the real `agentctl` client and the scripted
 mock provider, drives its JSON API, and checks queueing, dropping, history,
-continuing a session, and interruption.
+continuing a session, interruption, and one tab per daemon.
 
 Usage: python3 test_web.py   (after building agentd with `make`, or with
 agentctl on PATH)
@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -84,6 +85,7 @@ def check_markdown(render):
 
 
 AGENTCTL = find_binary("agentctl")
+AGENTD = find_binary("agentd")
 
 
 def check(condition, message):
@@ -133,10 +135,13 @@ def start_server(env, cwd):
     return proc, line.rsplit(":", 1)[1]
 
 
-def wait_for(api, predicate, timeout=20, interval=0.1):
+def wait_for(api, predicate, directory=None, timeout=20, interval=0.1):
+    query = "/api/state?since=0"
+    if directory:
+        query += "&dir=" + urllib.parse.quote(directory, safe="")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        state = api.get("/api/state?since=0")
+        state = api.get(query)
         if predicate(state):
             return state
         time.sleep(interval)
@@ -148,17 +153,18 @@ def has_text(state, text):
 
 
 def main():
-    for binary in (AGENTCTL,):
+    for binary in (AGENTCTL, AGENTD):
         if not os.path.exists(binary):
             raise SystemExit(f"missing {binary}; run `make` first")
     check_markdown(load_script().render_markdown)
-    temp = tempfile.mkdtemp(prefix="agentd-web-test-")
+    temp = os.path.realpath(tempfile.mkdtemp(prefix="agentd-web-test-"))
     home = os.path.join(temp, "home")
     config = os.path.join(temp, "config")
     state = os.path.join(temp, "state")
     run = os.path.join(temp, "run")
     work = os.path.join(temp, "work")
-    for path in (home, config, state, run, work):
+    other = os.path.join(temp, "other")
+    for path in (home, config, state, run, work, other):
         os.makedirs(path, exist_ok=True)
     mock_script = os.path.join(temp, "mock.txt")
     with open(mock_script, "w", encoding="utf-8") as handle:
@@ -207,6 +213,7 @@ def main():
         "AGENTD_WEB_AGENTCTL": AGENTCTL,
     }
     server = None
+    other_daemon = None
     try:
         server, port = start_server(env, work)
         api = Api(f"http://127.0.0.1:{port}")
@@ -220,6 +227,15 @@ def main():
 
         initial = api.get("/api/state?since=0")
         check(initial["status"] == "idle" and initial["events"] == [], "the server starts idle")
+
+        listing = api.get("/api/daemons")
+        check(
+            listing["start"] == work
+            and [tab["dir"] for tab in listing["tabs"]] == [work]
+            and listing["tabs"][0]["start"]
+            and listing["tabs"][0]["daemon"] is None,
+            "the page starts with one tab for the server's directory",
+        )
 
         status, _ = api.post("/api/prompt", {"prompt": "one"})
         check(status == 200, "the first prompt is accepted")
@@ -433,6 +449,78 @@ def main():
             and state["model"] == "mock",
             "status reports provider, model, and session",
         )
+
+        # Tabs: the page lists every daemon on the machine, with its own transcript,
+        # queue, and session.  The daemon rooted at `work` is already up from the prompts
+        # above; start a second one rooted at `other` and check that both tabs appear.
+        other_daemon = subprocess.Popen(
+            [AGENTD, other],
+            cwd=other,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+        def both_tabs():
+            data = api.get("/api/daemons")
+            by_dir = {tab["dir"]: tab for tab in data["tabs"]}
+            if work in by_dir and other in by_dir:
+                if by_dir[work]["daemon"] and by_dir[other]["daemon"]:
+                    return data
+            return None
+
+        deadline = time.monotonic() + 20
+        listing = None
+        while listing is None and time.monotonic() < deadline:
+            listing = both_tabs()
+            if listing is None:
+                time.sleep(0.1)
+        check(listing is not None, "the page lists a tab for every daemon on the machine")
+        tabs = listing["tabs"]
+        check(
+            [tab["dir"] for tab in tabs] == [work, other]
+            and tabs[0]["start"]
+            and not tabs[1]["start"]
+            and tabs[0]["daemon"]["pid"] != tabs[1]["daemon"]["pid"]
+            and tabs[0]["status"] == "idle",
+            "tabs keep the server's directory first, then the other daemon roots",
+        )
+
+        status, _ = api.post("/api/prompt", {"dir": other, "prompt": "other tab prompt"})
+        check(status == 200, "a prompt can be sent to another tab's daemon")
+        other_state = wait_for(
+            api,
+            lambda s: s["status"] == "idle" and has_text(s, "first answer"),
+            directory=other,
+        )
+        check(other_state is not None, "the other tab's run streams into its own transcript")
+        check(
+            other_state["dir"] == other
+            and has_text(other_state, "> other tab prompt")
+            and not has_text(other_state, "> hold the queue"),
+            "a tab's transcript holds only its own conversation",
+        )
+        work_state = api.get("/api/state?since=0")
+        check(
+            work_state["dir"] == work
+            and has_text(work_state, "> hold the queue")
+            and not has_text(work_state, "> other tab prompt")
+            and work_state["session"] != other_state["session"],
+            "each tab has its own session",
+        )
+        status, _ = api.post("/api/prompt", {"dir": os.path.join(temp, "nowhere"), "prompt": "x"})
+        check(status == 400, "an unknown tab directory is rejected")
+        status, _ = api.post(
+            "/api/prompt", {"dir": os.path.join(work, "nested"), "prompt": "x"}
+        )
+        check(status == 400, "a subdirectory of a daemon root is not a tab")
+        files = []
+        for dirpath, _dirnames, filenames in os.walk(os.path.join(env["XDG_STATE_HOME"], "agentd")):
+            files.extend(
+                os.path.join(dirpath, name) for name in filenames if name.endswith(".jsonl")
+            )
+        check(len(files) == 2, "each tab's conversation has its own session file")
     finally:
         if server is not None:
             server.terminate()
@@ -443,6 +531,13 @@ def main():
                 _out, err = server.communicate()
             if err.strip() and "--verbose" in sys.argv:
                 print("server stderr:\n" + err, file=sys.stderr)
+        if other_daemon is not None:
+            other_daemon.terminate()
+            try:
+                other_daemon.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                other_daemon.kill()
+                other_daemon.communicate()
         subprocess.run(
             [AGENTCTL, "stop", work],
             env=env,
