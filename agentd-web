@@ -515,6 +515,7 @@ PAGE = """<!DOCTYPE html>
     --border: #d0d0d0;
     --accent: #17548a;
     --error: #a01919;
+    --field-height: 2.5rem;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -535,14 +536,21 @@ PAGE = """<!DOCTYPE html>
     font: 15px/1.45 system-ui, sans-serif;
   }
   main {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "header"
+      "controls"
+      "transcript"
+      "queue"
+      "composer";
     height: 100vh;
     max-width: 900px;
     margin: 0 auto;
     padding: 0 1rem;
   }
   header {
+    grid-area: header;
     display: flex;
     justify-content: space-between;
     align-items: baseline;
@@ -560,6 +568,7 @@ PAGE = """<!DOCTYPE html>
     text-align: right;
   }
   .controls {
+    grid-area: controls;
     display: flex;
     justify-content: space-between;
     align-items: baseline;
@@ -584,7 +593,8 @@ PAGE = """<!DOCTYPE html>
     max-width: 18rem;
   }
   #transcript {
-    flex: 1;
+    grid-area: transcript;
+    min-height: 0;
     overflow-y: auto;
     padding: .75rem 0;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -641,6 +651,7 @@ PAGE = """<!DOCTYPE html>
   }
   details.fold .fold-body .entry { white-space: pre-wrap; }
   #queue {
+    grid-area: queue;
     border-top: 1px solid var(--border);
     padding: .4rem 0;
     color: var(--muted);
@@ -662,16 +673,24 @@ PAGE = """<!DOCTYPE html>
   button:disabled { opacity: .45; cursor: default; }
   #queue button { padding: .1rem .45rem; font-size: .8rem; }
   form {
+    grid-area: composer;
     display: flex;
     gap: .5rem;
     align-items: flex-end;
     padding: .75rem 0;
     border-top: 1px solid var(--border);
   }
+  .actions {
+    display: flex;
+    gap: .5rem;
+  }
+  /* One line of input and the buttons beside it are the same height; only the textarea
+     grows beyond that. */
+  form button { height: var(--field-height); }
   textarea {
     flex: 1;
     resize: none;
-    min-height: 2.5rem;
+    min-height: var(--field-height);
     max-height: 12rem;
     padding: .45rem .55rem;
     color: var(--fg);
@@ -682,6 +701,30 @@ PAGE = """<!DOCTYPE html>
   }
   textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   #interrupt { min-width: 5.5rem; }
+  /* Wide windows get the input panel beside the log, with the buttons under the input. */
+  @media (min-width: 60rem) {
+    main {
+      max-width: 72rem;
+      grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+      grid-template-rows: auto auto minmax(0, 1fr) auto;
+      grid-template-areas:
+        "header header"
+        "controls controls"
+        "transcript composer"
+        "queue composer";
+    }
+    form {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-end;
+      padding: .75rem 0 .75rem .75rem;
+      border-top: 0;
+      border-left: 1px solid var(--border);
+    }
+    textarea { flex: none; }
+    .actions { justify-content: flex-end; }
+    .actions button { flex: 1; }
+  }
 </style>
 </head>
 <body>
@@ -705,8 +748,10 @@ PAGE = """<!DOCTYPE html>
   </section>
   <form id="composer">
     <textarea id="prompt" rows="1" placeholder="Message agentd…" autofocus></textarea>
-    <button type="submit" id="send">Send</button>
-    <button type="button" id="interrupt" disabled>Interrupt</button>
+    <div class="actions">
+      <button type="submit" id="send">Send</button>
+      <button type="button" id="interrupt" disabled>Interrupt</button>
+    </div>
   </form>
 </main>
 <script>
@@ -731,6 +776,8 @@ PAGE = """<!DOCTYPE html>
   var providerKey = null;
   var modelsLoadedFor = null;
   var folds = {};
+  var lastHeight = null;
+  var resizeFrame = null;
 
   function fillSelect(select, options, value) {
     // Rebuilding the <option> nodes closes an open dropdown, and refresh() calls this on
@@ -933,8 +980,23 @@ PAGE = """<!DOCTYPE html>
   }
 
   function resize() {
-    promptBox.style.height = "auto";
-    promptBox.style.height = Math.min(promptBox.scrollHeight, 192) + "px";
+    // Measure from the CSS single-line height rather than "auto": the box never drops
+    // below one line, so typing the first character moves nothing, and the intermediate
+    // style change happens in the same task as the final one, so nothing flickers.
+    var stick = nearBottom();
+    var style = getComputedStyle(promptBox);
+    var borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+    var minHeight = Math.round(parseFloat(style.minHeight) || 0);
+    var maxHeight = parseFloat(style.maxHeight) || Infinity;
+    promptBox.style.height = "";
+    var height = Math.round(
+      Math.max(minHeight, Math.min(promptBox.scrollHeight + borders, maxHeight))
+    );
+    promptBox.style.height = height === minHeight ? "" : height + "px";
+    // Growing the input shrinks the log when they share a column; keep the log pinned to
+    // its newest line if it was there.
+    if (stick && height !== lastHeight) transcript.scrollTop = transcript.scrollHeight;
+    lastHeight = height;
   }
 
   function submitPrompt() {
@@ -987,6 +1049,15 @@ PAGE = """<!DOCTYPE html>
     }
   });
   promptBox.addEventListener("input", resize);
+  window.addEventListener("resize", function () {
+    // One resize pass per frame while the window is being dragged, so the box never
+    // jumps between sizes mid-layout.
+    if (resizeFrame !== null) return;
+    resizeFrame = requestAnimationFrame(function () {
+      resizeFrame = null;
+      resize();
+    });
+  });
   interruptButton.addEventListener("click", function () { post("/api/interrupt", {}); });
 
   loadProviders();

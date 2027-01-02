@@ -209,7 +209,10 @@ def main():
 
         with urllib.request.urlopen(api.base + "/", timeout=10) as response:
             page = response.read().decode("utf-8")
-        check("transcript" in page and "queued" in page, "the page serves the chat interface")
+        check(
+            "transcript" in page and "queued" in page and 'class="actions"' in page,
+            "the page serves the chat interface",
+        )
 
         initial = api.get("/api/state?since=0")
         check(initial["status"] == "idle" and initial["events"] == [], "the server starts idle")

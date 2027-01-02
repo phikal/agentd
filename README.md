@@ -36,6 +36,11 @@ depth in the status line. When the current run finishes the next queued prompt s
 while the input is empty, and `Interrupt` sends `SIGINT` to the running `agentctl do` process, which
 cancels the run in the daemon and reports it as `[interrupted]`.
 
+A single line of input is the same height as the buttons beside it; longer prompts grow the
+box upward, one line at a time, up to twelve lines, while the buttons keep their height. On
+windows wide enough for two columns the input panel sits beside the transcript with its buttons
+below the box, and the transcript stays scrolled to the bottom while the box grows.
+
 The page polls `/api/state?since=SEQ` for new transcript entries and queue state; the JSON
 API is:
 
