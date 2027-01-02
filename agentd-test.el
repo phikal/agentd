@@ -1,6 +1,6 @@
 ;;; agentd-test.el --- Tests for the agentd Emacs client  -*- lexical-binding: t; -*-
 
-;; SPDX-License-Identifier: AGPL-3.0-or-later
+;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
 (require 'agentd)
