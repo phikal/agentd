@@ -6,8 +6,13 @@ It opens a transcript for the current directory: the first prompt starts a
 session and later prompts continue the directory's newest one with
 `--continue`.  A prompt is one `agentctl do --json` process whose record
 stream is rendered directly; prompts typed while another prompt is running are
-queued and can be edited, reordered, started, or deleted before they run.  The
-transcript carries its structure in plain-text semantic markers (`> `, `[tool] `,
+queued and can be edited, reordered, started, or deleted before they run.
+Slash commands cover the rest of `agentctl`: the per-prompt options
+(`/new`, `/provider`, `/model`, `/effort`, `/sandbox`, `/network`, `/compact`,
+`/verbose`, and `/daemon`) and the administration subcommands (`/list`,
+`/status`, `/runs`, `/stop`, `/kill`, `/providers`, `/models`, and
+`/version`), whose output is transcribed like a notice.  The transcript
+carries its structure in plain-text semantic markers (`> `, `[tool] `,
 tab-indented tool output) and adds matching terminal attributes (bold prompts,
 dim tool output, coloured annotations, warnings, and errors) on top of them, so
 it still reads in a terminal without colour.  Plain curses and the standard
@@ -33,6 +38,35 @@ PAIR_ANNOTATION = 1
 PAIR_ASSISTANT = 2
 PAIR_WARNING = 3
 PAIR_ERROR = 4
+
+# Slash commands in the order /help prints them: the arguments the command
+# accepts, then what it does.
+COMMANDS = [
+    ("provider [ID]", "pick a provider, or select ID (auto goes back to the default)"),
+    ("model [ID]", "pick a model, or select ID (auto infers one from /models)"),
+    ("effort [LEVEL]", "pick a reasoning effort, or select LEVEL"),
+    ("new", "start a new session with the next prompt"),
+    ("sandbox [on|off]", "show or set the filesystem sandbox for the next prompt"),
+    ("network [on|off]", "show or set network access for the next prompt's tools"),
+    ("compact [on|off]", "show or set automatic compaction for the next prompt"),
+    ("verbose [on|off]", "show or set diagnostics on stderr for the next prompt"),
+    ("daemon [closest|new]", "show or set the daemon the next prompt runs in"),
+    ("queue", "edit, start, delete, or move the pending prompts"),
+    ("runs [DIR]", "list the directory's runs, or /runs delete ID to delete a queued one"),
+    ("status [DIR]", "show the daemon inhabiting the directory"),
+    ("list", "list running daemons"),
+    ("stop [DIR]", "gracefully stop the daemon tree"),
+    ("kill [DIR]", "forcefully stop the daemon tree"),
+    ("providers", "list configured providers"),
+    ("models [PROVIDER]", "list a provider's available models"),
+    ("version", "print the agentctl version"),
+    ("help", "show these commands"),
+    ("quit", "exit the front end"),
+]
+
+# The run options /sandbox, /network, /compact, and /verbose set, with the
+# value each takes when reset to its default with /NAME default.
+RUN_FLAG_DEFAULTS = {"sandbox": True, "network": True, "compact": True, "verbose": False}
 
 
 def getenv(name):
@@ -68,6 +102,13 @@ class App:
         self.selected_provider = ""
         self.selected_model = ""
         self.selected_effort = ""
+        # Run options for the next prompt, set by /sandbox, /network, /compact,
+        # /verbose, and /daemon; each maps to its `agentctl do` flag.
+        self.sandbox = True
+        self.network = True
+        self.compact = True
+        self.verbose = False
+        self.new_daemon = False
         self.picker = None
         self.queue_view = None  # {"index": n} while the pending queue is shown
         self.editing_queue_id = None
@@ -119,6 +160,25 @@ class App:
             except ValueError:
                 pass
         return records, None
+
+    def agentctl_text(self, args, timeout=10):
+        """Run an `agentctl` subcommand and return (output, error) of plain text."""
+        try:
+            result = subprocess.run(
+                [self.agentctl] + args,
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=timeout,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return "", str(error)
+        if result.returncode != 0:
+            message = result.stderr.strip() or "agentctl %s exited %d" % (args[0], result.returncode)
+            return "", message
+        return result.stdout.rstrip("\n"), None
 
     @property
     def busy(self):
@@ -189,8 +249,24 @@ class App:
             command += ["--model", self.selected_model]
         if self.selected_effort:
             command += ["--effort", self.selected_effort]
+        command += self.do_flags()
         command += ["--", prompt]
         self.launch(command, "do")
+
+    def do_flags(self):
+        """The flags for the run options set with /sandbox, /network, etc."""
+        flags = []
+        if not self.sandbox:
+            flags.append("--no-sandbox")
+        if not self.network:
+            flags.append("--no-network")
+        if not self.compact:
+            flags.append("--no-compact")
+        if self.verbose:
+            flags.append("--verbose")
+        if self.new_daemon:
+            flags.append("--new")
+        return flags
 
     # ---- applying what the prompt reported ----
 
@@ -391,15 +467,26 @@ class App:
                                      (self.selected_effort or "default")))
             else:
                 self.open_effort_picker()
+        elif name == "new":
+            self.new_session()
+        elif name in RUN_FLAG_DEFAULTS:
+            self.set_run_flag(name, argument)
+        elif name == "daemon":
+            self.set_daemon_choice(argument)
         elif name == "queue":
             self.open_queue_view()
+        elif name == "runs":
+            self.runs_command(argument)
+        elif name in ("list", "status", "stop", "kill", "providers", "models", "version"):
+            self.agentctl_command(name, argument)
+        elif name == "help":
+            self.show_help()
         elif name == "quit":
             # Leave through the same exit as C-c/C-d, so a running prompt is
             # interrupted in the loop's cleanup.
             self.quit_requested = True
         else:
-            self.entries.append(("notice", "unknown command /%s; try /provider, "
-                                 "/model, /effort, /queue, or /quit" % name))
+            self.entries.append(("notice", "unknown command /%s; try /help" % name))
 
     def open_provider_picker(self):
         providers, error = self.agentctl_json(["providers", "--json"])
@@ -475,6 +562,84 @@ class App:
         elif kind == "effort":
             self.selected_effort = "" if value == "" else value
             self.entries.append(("notice", "effort: %s" % (value or "default")))
+
+    # ---- new sessions and run options ----
+
+    def new_session(self):
+        """Start a new session with the next prompt instead of continuing this one."""
+        if self.busy or self.pending:
+            self.entries.append(("notice",
+                                 "cannot start a new session while a prompt is running"))
+            return
+        self.session = ""
+        self.entries.append(("notice", "session: next prompt starts a new session"))
+
+    def set_run_flag(self, name, argument):
+        """Show or set a run option set by /sandbox, /network, /compact, or /verbose."""
+        value = argument.lower()
+        if not value:
+            state = "on" if getattr(self, name) else "off"
+            self.entries.append(("notice", "%s: %s (try /%s on|off)" % (name, state, name)))
+            return
+        if value in ("auto", "default", "-"):
+            value = "on" if RUN_FLAG_DEFAULTS[name] else "off"
+        if value not in ("on", "off"):
+            self.entries.append(("notice", "usage: /%s on|off" % name))
+            return
+        setattr(self, name, value == "on")
+        self.entries.append(("notice", "%s: %s" % (name, value)))
+
+    def set_daemon_choice(self, argument):
+        """Show or set whether the next prompt runs in a new sub-agent daemon."""
+        value = argument.lower()
+        if not value:
+            state = "new" if self.new_daemon else "closest"
+            self.entries.append(("notice", "daemon: %s (try /daemon closest|new)" % state))
+            return
+        if value in ("auto", "default", "-"):
+            value = "closest"
+        if value not in ("closest", "new"):
+            self.entries.append(("notice", "usage: /daemon closest|new"))
+            return
+        self.new_daemon = value == "new"
+        self.entries.append(("notice", "daemon: %s" % value))
+
+    # ---- agentctl administration subcommands ----
+
+    def show_command(self, args, timeout=10):
+        """Run an administration subcommand and transcribe its output."""
+        output, error = self.agentctl_text(args, timeout)
+        self.scroll = 0
+        if error:
+            self.entries.append(("error", error))
+            return
+        for line in output.splitlines():
+            self.entries.append(("notice", line))
+
+    def agentctl_command(self, name, argument):
+        """Run the agentctl subcommand a slash command names, with its argument."""
+        if name == "models" and not argument:
+            argument = self.selected_provider or self.provider
+        # Stopping a tree waits for each daemon to leave, so give it longer
+        # than the inspection subcommands.
+        timeout = 30 if name in ("stop", "kill") else 10
+        self.show_command([name] + ([argument] if argument else []), timeout)
+
+    def runs_command(self, argument):
+        """/runs [DIR] lists the directory's runs; /runs delete ID deletes a queued one."""
+        words = argument.split()
+        if words and words[0] == "delete":
+            if len(words) != 2:
+                self.entries.append(("notice", "usage: /runs [DIR] or /runs delete ID"))
+                return
+            self.show_command(["queue", "delete", words[1]])
+        else:
+            self.show_command(["queue"] + ([argument] if argument else []))
+
+    def show_help(self):
+        self.scroll = 0
+        for command, description in COMMANDS:
+            self.entries.append(("notice", "/%s  %s" % (command, description)))
 
     # ---- the pending queue ----
 
@@ -676,6 +841,8 @@ class App:
         left = " %s | %s" % (provider, model)
         if effort:
             left += " | %s" % effort
+        for flag in self.do_flags():
+            left += " | %s" % flag[2:]
         left += " | %s" % ("running" if self.busy else "idle")
         right = []
         if self.pending:
@@ -891,7 +1058,12 @@ def main():
               "/provider opens a provider picker (or /provider ID selects one), /model opens a\n"
               "model picker for the provider (or /model ID selects one; /model auto\n"
               "infers a model from /models), and /effort chooses the reasoning effort.\n"
-              "/quit exits.")
+              "/new starts a new session, and /sandbox, /network, /compact, /verbose, and\n"
+              "/daemon set the matching agentctl do options for the next prompt.\n\n"
+              "/list, /status [DIR], /stop [DIR], /kill [DIR], /providers, /models [PROVIDER],\n"
+              "and /version run the agentctl subcommands of the same name and show their\n"
+              "output; /runs [DIR] lists a directory's runs and /runs delete ID deletes a\n"
+              "queued one (agentctl queue). /help lists every command and /quit exits.")
         return 0
     agentctl = os.environ.get("AGENTD_TUI_AGENTCTL", "agentctl")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):

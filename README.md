@@ -64,8 +64,40 @@ The selection is passed to the next prompt as `--provider`/`--model`/`--effort`,
 the provider resets the model to `auto` so a model id from the old provider is not carried over. The status line shows the pending selection before the last reported provider,
 model, and effort.
 
-`/quit` exits the front end; a prompt that is still running is interrupted on the way out, as
-with `C-c` or `C-d`.
+## Session and run options
+
+`/new` starts a fresh session with the next prompt instead of continuing the directory's
+newest one, keeping the transcript; like `C-d` it requires an idle front end. `/sandbox`,
+`/network`, and `/compact` turn the filesystem sandbox, network access for tools and
+background tasks, and automatic compaction on or off, and `/verbose` turns on agentctl's
+diagnostics; `/daemon new` runs the next prompt in a sub-agent rooted at the current
+directory instead of the closest inhabiting daemon, and `/daemon closest` switches back.
+Each takes `on` or `off` (or `closest`/`new`), also accepts `auto`, `default`, or `-` to
+return to its default, and reports its current setting when given no argument. The matching
+`--no-sandbox`, `--no-network`, `--no-compact`, `--verbose`, and `--new` flags are passed to
+the next `agentctl do`, and the non-default ones appear in the status line.
+
+## Daemon and run administration
+
+The remaining `agentctl` subcommands run from the front end; their output is transcribed as
+a notice, and a failure is shown like an error from a prompt.
+
+| Command | agentctl equivalent |
+| --- | --- |
+| `/list` | `agentctl list` |
+| `/status [DIR]` | `agentctl status [DIR]` |
+| `/runs [DIR]` | `agentctl queue [DIR]` |
+| `/runs delete ID` | `agentctl queue delete ID` |
+| `/providers` | `agentctl providers` |
+| `/models [PROVIDER]` | `agentctl models [PROVIDER]` |
+| `/stop [DIR]` | `agentctl stop [DIR]` |
+| `/kill [DIR]` | `agentctl kill [DIR]` |
+| `/version` | `agentctl version` |
+
+`/models` without a provider lists the models for the selected or last reported provider,
+and `/runs`, `/status`, `/stop`, and `/kill` default to the current directory. `/help`
+lists every slash command, and `/quit` exits the front end; a prompt that is still running
+is interrupted on the way out, as with `C-c` or `C-d`.
 
 ## Queueing
 
@@ -102,7 +134,8 @@ from this session.
 ## Environment
 
 `AGENTD_TUI_AGENTCTL` overrides the client executable (default `agentctl` on `PATH`), which runs
-prompts with `do` (and `--continue` for follow-up prompts) and provides `providers` and
-`models`. Session,
+prompts with `do` (and `--continue` for follow-up prompts) and provides `list`, `status`,
+`queue`, `providers`, `models`, `stop`, `kill`, and `version` for the slash commands and
+pickers. Session,
 configuration, and daemon state are the user's usual XDG directories, so the daemon it starts is
 shared with the other clients for that directory.
