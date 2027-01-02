@@ -181,8 +181,9 @@ let test_e2e_tui_front_end () =
       with_integration ~script_text:script "tui" (fun t ->
           let harness = Filename.concat t.root "drive.py" in
           write_file harness
-            {|import fcntl, os, pty, re, select, struct, sys, termios, time
+            {|import fcntl, os, pty, re, select, struct, subprocess, sys, termios, time
 tui, agentctl, cwd = sys.argv[1], sys.argv[2], sys.argv[3]
+root = os.path.realpath(cwd)
 os.chdir(cwd)
 os.environ["TERM"] = "xterm"
 os.environ["AGENTD_TUI_AGENTCTL"] = agentctl
@@ -211,6 +212,9 @@ def wait_for(sub, seconds=20):
     while time.time() < deadline and sub not in plain():
         pump(0.2)
     return sub in plain()
+def listed(text):
+    """Whether a line of the transcript consists of TEXT alone."""
+    return any(line.strip() == text for line in plain().splitlines())
 def finish(seconds=5):
     status = None
     deadline = time.time() + seconds
@@ -248,11 +252,12 @@ print("second-answer=%s" % wait_for("second answer"))
 text = plain()
 print("edited-prompt=%s" % ("> two-edited" in text))
 print("dropped-notice=%s" % ("dropped:" in text))
-# Up recalls the previous prompt; edit it, then send it.
+# Up recalls the previous prompt; edit it, then send it.  Curses redraws only
+# the changed cells, so only the typed text is sent, not the `> ` prefix.
 out = b""
 os.write(fd, b"\x1bOA")
 pump(0.2)
-print("recalled-input=%s" % ("> dropped-prompt" in plain()))
+print("recalled-input=%s" % ("dropped-prompt" in plain()))
 os.write(fd, b"\x7f" * 40 + b"recalled\r")
 print("recalled-answer=%s" % wait_for("recalled answer"))
 # A tool call's output stays folded until Tab reveals it.
@@ -275,6 +280,68 @@ print("reopened-empty=%s" % (not any(answer in plain()
         for answer in ("first answer", "second answer", "recalled answer", "after tool"))))
 os.write(fd, b"reopened\r")
 print("reopened-answer=%s" % wait_for("first answer"))
+pump(0.4)
+# The administration slash commands transcribe agentctl's output.
+out = b""
+os.write(fd, b"/version\r")
+print("version-listed=%s" % wait_for(subprocess.check_output(
+    [agentctl, "version"], text=True).strip()))
+out = b""
+os.write(fd, b"/providers\r")
+print("providers-listed=%s" % wait_for("mock  Mock  available"))
+out = b""
+os.write(fd, b"/models\r")
+deadline = time.time() + 10
+while time.time() < deadline and not listed("mock"):
+    pump(0.2)
+print("models-listed=%s" % listed("mock"))
+out = b""
+os.write(fd, b"/status\r")
+print("status-shown=%s" % wait_for("root: %s" % root))
+out = b""
+os.write(fd, b"/runs\r")
+print("runs-listed=%s" % wait_for("finished  mock/mock"))
+# Run options are reported and shown in the status line.
+out = b""
+os.write(fd, b"/sandbox off\r")
+pump(0.2)
+print("sandbox-off=%s" % ("sandbox: off" in plain() and "no-sandbox" in plain()))
+out = b""
+os.write(fd, b"/network off\r")
+pump(0.2)
+print("network-off=%s" % ("network: off" in plain() and "no-network" in plain()))
+out = b""
+os.write(fd, b"/compact off\r")
+pump(0.2)
+print("compact-off=%s" % ("compact: off" in plain() and "no-compact" in plain()))
+out = b""
+os.write(fd, b"/daemon new\r")
+pump(0.2)
+print("new-daemon=%s" % ("daemon: new" in plain()))
+out = b""
+os.write(fd, b"/help\r")
+pump(0.2)
+print("help-listed=%s" % ("/quit  exit the front end" in plain()))
+out = b""
+os.write(fd, b"/bogus\r")
+pump(0.2)
+print("unknown-command=%s" % ("unknown command /bogus; try /help" in plain()))
+# /new starts a session of its own with the next prompt, so the mock script
+# begins from its first turn again.
+out = b""
+os.write(fd, b"/new\r")
+pump(0.2)
+print("new-session=%s" % ("session: next prompt starts a new session" in plain()))
+out = b""
+os.write(fd, b"fresh\r")
+print("fresh-answer=%s" % wait_for("first answer"))
+# /stop stops the directory's daemon and /list reports that none is running.
+out = b""
+os.write(fd, b"/stop\r")
+print("stopped=%s" % wait_for("stopped daemon inhabiting %s" % root))
+out = b""
+os.write(fd, b"/list\r")
+print("list-empty=%s" % wait_for("no daemons running"))
 os.write(fd, b"\x04")
 print("second-exit=%s" % finish())
 # /quit leaves the front end from the input line, without a running prompt.
@@ -309,6 +376,18 @@ print("quit-exit=%s" % finish())
           check bool "reopening starts an empty transcript" true (has "reopened-empty=True");
           check bool "the reopened front end answers its prompt" true
             (has "reopened-answer=True");
+          check bool "the administration commands transcribe agentctl's output" true
+            (has "version-listed=True" && has "providers-listed=True"
+           && has "models-listed=True" && has "status-shown=True"
+           && has "runs-listed=True");
+          check bool "run options are reported and shown in the status line" true
+            (has "sandbox-off=True" && has "network-off=True" && has "compact-off=True"
+           && has "new-daemon=True");
+          check bool "/help lists the commands and an unknown one points to it" true
+            (has "help-listed=True" && has "unknown-command=True");
+          check bool "/new starts a new session and /stop stops the daemon" true
+            (has "new-session=True" && has "fresh-answer=True" && has "stopped=True"
+           && has "list-empty=True");
           let rec sessions path =
             if not (Sys.file_exists path) then []
             else if Sys.is_directory path then
@@ -318,7 +397,7 @@ print("quit-exit=%s" % finish())
             else []
           in
           let files = sessions (Filename.concat t.state "agentd") in
-          check int "each front end holds one session" 2 (List.length files);
+          check int "each transcript holds one session" 3 (List.length files);
           let count sub text =
             let rec count at n =
               if at + String.length sub > String.length text then n
@@ -332,8 +411,8 @@ print("quit-exit=%s" % finish())
           in
           check bool "four prompts resumed one session in the first transcript" true
             (List.mem 4 prompts);
-          check bool "the reopened transcript started a session of its own" true
-            (List.mem 1 prompts))
+          check bool "the reopened transcript and /new each started a session of their own" true
+            (List.length (List.filter (fun n -> n = 1) prompts) = 2))
   | _ -> ()
 
 (* A tool command runs with the default SIGPIPE disposition, so a pipeline whose consumer exits
