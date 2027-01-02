@@ -833,7 +833,12 @@ class App:
             curses.use_default_colors()
         except curses.error:
             pass
-        curses.curs_set(1)
+        # Not every terminal description can shape the cursor; the transcript
+        # does not depend on it.
+        try:
+            curses.curs_set(1)
+        except curses.error:
+            pass
         screen.keypad(True)
         screen.nodelay(True)
         # Raw input so C-c and C-d reach the key loop instead of signalling the process.
