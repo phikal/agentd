@@ -10,6 +10,8 @@ Usage: python3 test_web.py   (after building agentd with `make`, or with
 agentctl on PATH)
 """
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import shutil
@@ -37,6 +39,48 @@ def find_binary(name):
             break
         directory = parent
     return shutil.which(name.replace("_", "-")) or name
+
+
+def load_script():
+    """Import agentd-web as a module, to reach its Markdown renderer."""
+    loader = importlib.machinery.SourceFileLoader("agentd_web", SCRIPT)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True  # leave no __pycache__ beside the example
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+def check_markdown(render):
+    check(
+        render("**bold** and `a < b` and *em*")
+        == "<p><strong>bold</strong> and <code>a &lt; b</code> and <em>em</em></p>",
+        "inline Markdown renders to escaped HTML",
+    )
+    check(
+        render("# Head\n\n- one\n- two\n\n> quote")
+        == "<h1>Head</h1><ul><li>one</li><li>two</li></ul><blockquote><p>quote</p></blockquote>",
+        "headings, lists, and quotes render as HTML blocks",
+    )
+    check(
+        render("```sh\necho <hi>\n```")
+        == '<pre><code class="language-sh">echo &lt;hi&gt;</code></pre>',
+        "fenced code renders as a preformatted block",
+    )
+    check(
+        render("<script>alert(1)</script> [x](javascript:alert(1))")
+        == "<p>&lt;script&gt;alert(1)&lt;/script&gt; [x](javascript:alert(1))</p>",
+        "raw HTML and non-web links stay text",
+    )
+    check(
+        render("see [docs](https://example.com/a?b=1&c=2)")
+        == '<p>see <a href="https://example.com/a?b=1&amp;c=2" rel="noopener noreferrer">docs</a></p>',
+        "http links become anchors",
+    )
 
 
 AGENTCTL = find_binary("agentctl")
@@ -107,6 +151,7 @@ def main():
     for binary in (AGENTCTL,):
         if not os.path.exists(binary):
             raise SystemExit(f"missing {binary}; run `make` first")
+    check_markdown(load_script().render_markdown)
     temp = tempfile.mkdtemp(prefix="agentd-web-test-")
     home = os.path.join(temp, "home")
     config = os.path.join(temp, "config")
@@ -137,6 +182,11 @@ def main():
             "delay 300\n"
             "text resumed answer\n"
             "usage in=7 out=2\n"
+            "end-turn\n"
+            "tool bash {\"command\":\"echo folded line\"}\n"
+            "end-turn\n"
+            "text tool said **done**\n"
+            "usage in=8 out=2\n"
             "end-turn\n"
         )
     config_dir = os.path.join(config, "agentd")
@@ -235,6 +285,38 @@ def main():
             "incremental polling returns only new events",
         )
 
+        # Tool calls fold on the page: the summary and its output share a call id, and the
+        # assistant answer carries rendered Markdown HTML alongside its raw text.
+        api.post("/api/prompt", {"prompt": "run a tool"})
+        state = wait_for(
+            api,
+            lambda s: s["status"] == "idle" and has_text(s, "tool said **done**"),
+        )
+        check(state is not None, "a prompt whose answer calls a tool finishes")
+        tools = [event for event in state["events"] if event["tag"] == "tool"]
+        check(
+            len(tools) == 1
+            and tools[0]["text"] == "[bash] echo folded line"
+            and tools[0].get("call"),
+            "a tool call is announced as a foldable summary",
+        )
+        call = tools[0].get("call")
+        outputs = [
+            event
+            for event in state["events"]
+            if event.get("call") == call and event["tag"] == "output"
+        ]
+        check(
+            any(event["text"] == "  folded line" for event in outputs),
+            "tool output carries the call id of its tool call",
+        )
+        answers = [event for event in state["events"] if event["tag"] == "assistant"]
+        check(
+            answers[-1]["text"] == "tool said **done**"
+            and answers[-1].get("html") == "<p>tool said <strong>done</strong></p>",
+            "assistant text carries rendered Markdown HTML",
+        )
+
         # Provider and model selection: agentctl provides the catalog without a daemon
         # round-trip, and the selection feeds the next agentctl do prompt.
         providers = api.get("/api/providers")["providers"]
@@ -284,7 +366,7 @@ def main():
         with open(files[0], encoding="utf-8") as handle:
             content = handle.read()
         check(
-            content.count('"kind":"user"') == 5
+            content.count('"kind":"user"') == 6
             and "dropped" not in content
             and "resumed answer" in content,
             "the session has one user item per executed prompt",

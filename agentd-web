@@ -12,8 +12,10 @@ uses only the Python standard library.
 """
 
 import argparse
+import html
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -67,6 +69,7 @@ class Conversation:
         self.seq = 0
         self.queue = []
         self.next_id = 1
+        self.next_call = 1
         self.session = None
         self.provider = ""
         self.model = ""
@@ -286,10 +289,24 @@ class Conversation:
 
     # ---- transcript records ----
 
-    def add_event(self, tag, text):
+    def new_call(self):
+        """A grouping key for a tool summary whose records carry no call_id (task reports)."""
+        with self.lock:
+            call = "web-%d" % self.next_call
+            self.next_call += 1
+            return call
+
+    def add_event(self, tag, text, call=None, html_text=None):
         with self.cond:
             self.seq += 1
-            self.events.append({"seq": self.seq, "tag": tag, "text": text})
+            event = {"seq": self.seq, "tag": tag, "text": text}
+            # Events sharing a call id form one folded tool entry on the page: the tool
+            # summary opens it and the output lines below it belong to the summary.
+            if call:
+                event["call"] = call
+            if html_text is not None:
+                event["html"] = html_text
+            self.events.append(event)
             self.cond.notify_all()
 
     def record(self, record):
@@ -312,29 +329,36 @@ class Conversation:
             if outcome not in ("complete", "running", "interrupted"):
                 self.add_event("error", "[%s] %s" % (outcome, record.get("error", "")))
         elif kind == "assistant":
-            self.add_event("assistant", record.get("text", ""))
+            text = record.get("text", "")
+            self.add_event("assistant", text, html_text=render_markdown(text))
         elif kind == "tool_call":
-            self.add_event("tool", "[%s] %s" % (self.tool_name(record), self.tool_detail(record)))
+            call = record.get("call_id") or self.new_call()
+            self.add_event(
+                "tool",
+                "[%s] %s" % (self.tool_name(record), self.tool_detail(record)),
+                call=call,
+            )
         elif kind == "tool_result":
             output = record.get("output", "").rstrip()
             if output:
-                self.add_output(output)
+                self.add_output(output, record.get("call_id"))
         elif kind == "user" and record.get("origin") == "task_note":
             self.add_task_note(record.get("text", ""))
 
-    def add_output(self, output):
+    def add_output(self, output, call=None):
         lines = output.split("\n")
         for line in lines[:RESULT_LINES]:
-            self.add_event("output", "  " + line)
+            self.add_event("output", "  " + line, call=call)
         if len(lines) > RESULT_LINES:
-            self.add_event("notice", "  ... %d more lines" % (len(lines) - RESULT_LINES))
+            self.add_event("notice", "  ... %d more lines" % (len(lines) - RESULT_LINES), call=call)
 
     def add_task_note(self, text):
+        call = self.new_call()
         head, _separator, rest = text.partition("\n")
-        self.add_event("tool", "[task] " + head)
+        self.add_event("tool", "[task] " + head, call=call)
         if rest.strip():
             for line in rest.splitlines():
-                self.add_event("output", "  " + line)
+                self.add_event("output", "  " + line, call=call)
 
     @staticmethod
     def tool_name(record):
@@ -353,6 +377,126 @@ class Conversation:
                 if value:
                     return str(value).split("\n")[0]
         return arguments
+
+
+# ---- Markdown rendering ----
+#
+# Assistant text is Markdown, so the transcript gets HTML.  The renderer covers what models
+# actually write (paragraphs, headings, lists, quotes, rules, fenced code, inline code,
+# emphasis, links) and escapes every byte of the input before adding any of its own tags, so
+# the only HTML that can come out is the HTML built here.
+
+
+def inline_markdown(raw):
+    """Inline Markdown for one block: code spans, links, strong, emphasis, strikethrough."""
+    codes = []
+
+    def stash(match):
+        codes.append(match.group(1))
+        return "\x00%d\x00" % (len(codes) - 1)
+
+    text = re.sub(r"`([^`\n]+)`", stash, raw)
+    text = html.escape(text)
+
+    def link(match):
+        label, url = match.group(1), match.group(2)
+        if not re.match(r"^(https?://|mailto:|/)", url):
+            return match.group(0)
+        return '<a href="%s" rel="noopener noreferrer">%s</a>' % (url, label)
+
+    text = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", link, text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"\*([^*\s][^*]*)\*", r"<em>\1</em>", text)
+    text = re.sub(r"(?<!\w)_([^_]+)_(?!\w)", r"<em>\1</em>", text)
+    text = re.sub(r"~~([^~]+)~~", r"<del>\1</del>", text)
+
+    def restore(match):
+        return "<code>%s</code>" % html.escape(codes[int(match.group(1))])
+
+    return re.sub(r"\x00(\d+)\x00", restore, text)
+
+
+def inline_lines(text):
+    return "<br>".join(inline_markdown(line) for line in text.split("\n"))
+
+
+def block_start(line):
+    stripped = line.lstrip()
+    return (
+        stripped.startswith("```")
+        or re.match(r"^#{1,6}\s", stripped)
+        or re.match(r"^([-*_])(?:\s*\1){2,}\s*$", stripped)
+        or stripped.startswith(">")
+        or re.match(r"^([-*+]|\d+[.)])\s+", stripped)
+    )
+
+
+def render_markdown(text):
+    """Render one assistant message as HTML blocks for the transcript."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.lstrip().startswith("```"):
+            language = line.strip()[3:].strip()
+            code = []
+            i += 1
+            while i < len(lines) and not lines[i].lstrip().startswith("```"):
+                code.append(lines[i])
+                i += 1
+            i += 1  # the closing fence, or the end of the message
+            attr = ' class="language-%s"' % html.escape(language) if language else ""
+            out.append("<pre><code%s>%s</code></pre>" % (attr, html.escape("\n".join(code))))
+            continue
+        if not line.strip():
+            i += 1
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
+        if heading:
+            level = len(heading.group(1))
+            out.append("<h%d>%s</h%d>" % (level, inline_markdown(heading.group(2)), level))
+            i += 1
+            continue
+        if re.match(r"^\s*([-*_])(?:\s*\1){2,}\s*$", line):
+            out.append("<hr>")
+            i += 1
+            continue
+        if re.match(r"^\s*>", line):
+            quoted = []
+            while i < len(lines) and re.match(r"^\s*>", lines[i]):
+                quoted.append(re.sub(r"^\s*>\s?", "", lines[i]))
+                i += 1
+            out.append("<blockquote>%s</blockquote>" % render_markdown("\n".join(quoted)))
+            continue
+        item = re.match(r"^\s*([-*+]|\d+[.)])\s+(.*)$", line)
+        if item:
+            ordered = item.group(1)[0].isdigit()
+            items = []
+            while i < len(lines):
+                match = re.match(r"^\s*([-*+]|\d+[.)])\s+(.*)$", lines[i])
+                if not match or match.group(1)[0].isdigit() != ordered:
+                    break
+                parts = [match.group(2)]
+                i += 1
+                while (
+                    i < len(lines)
+                    and lines[i].strip()
+                    and lines[i].startswith((" ", "\t"))
+                    and not re.match(r"^\s*([-*+]|\d+[.)])\s+", lines[i])
+                ):
+                    parts.append(lines[i].strip())
+                    i += 1
+                items.append("<li>%s</li>" % inline_lines("\n".join(parts)))
+            tag = "ol" if ordered else "ul"
+            out.append("<%s>%s</%s>" % (tag, "".join(items), tag))
+            continue
+        paragraph = []
+        while i < len(lines) and lines[i].strip() and not block_start(lines[i]):
+            paragraph.append(lines[i].strip())
+            i += 1
+        out.append("<p>%s</p>" % inline_lines("\n".join(paragraph)))
+    return "".join(out)
 
 
 PAGE = """<!DOCTYPE html>
@@ -455,6 +599,47 @@ PAGE = """<!DOCTYPE html>
   .entry.output { color: var(--fg); }
   .entry.notice { color: var(--muted); }
   .entry.error { color: var(--error); font-weight: 600; }
+  .entry.assistant { white-space: normal; }
+  .entry.assistant p { margin: .4rem 0; }
+  .entry.assistant h1, .entry.assistant h2, .entry.assistant h3,
+  .entry.assistant h4, .entry.assistant h5, .entry.assistant h6 {
+    margin: .6rem 0 .3rem;
+    font-size: 1rem;
+  }
+  .entry.assistant h1 { font-size: 1.15rem; }
+  .entry.assistant h2 { font-size: 1.08rem; }
+  .entry.assistant ul, .entry.assistant ol { margin: .4rem 0; padding-left: 1.4rem; }
+  .entry.assistant li { margin: .1rem 0; }
+  .entry.assistant pre {
+    margin: .4rem 0;
+    padding: .45rem .55rem;
+    background: var(--panel);
+    border-radius: 4px;
+    overflow-x: auto;
+  }
+  .entry.assistant code {
+    background: var(--panel);
+    border-radius: 3px;
+    padding: 0 .2rem;
+  }
+  .entry.assistant pre code { background: none; padding: 0; }
+  .entry.assistant blockquote {
+    margin: .4rem 0;
+    padding-left: .6rem;
+    border-left: 2px solid var(--border);
+    color: var(--muted);
+  }
+  .entry.assistant a { color: var(--accent); }
+  .entry.assistant hr { border: 0; border-top: 1px solid var(--border); margin: .5rem 0; }
+  details.fold { white-space: normal; color: var(--muted); }
+  details.fold > summary { cursor: pointer; }
+  details.fold > summary:hover { color: var(--fg); }
+  details.fold .fold-body {
+    margin: .1rem 0 .3rem .7rem;
+    padding-left: .6rem;
+    border-left: 2px solid var(--border);
+  }
+  details.fold .fold-body .entry { white-space: pre-wrap; }
   #queue {
     border-top: 1px solid var(--border);
     padding: .4rem 0;
@@ -545,6 +730,7 @@ PAGE = """<!DOCTYPE html>
   var providersLoaded = false;
   var providerKey = null;
   var modelsLoadedFor = null;
+  var folds = {};
 
   function fillSelect(select, options, value) {
     // Rebuilding the <option> nodes closes an open dropdown, and refresh() calls this on
@@ -642,11 +828,39 @@ PAGE = """<!DOCTYPE html>
     return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
   }
 
-  function appendEvent(event) {
+  function appendEntry(parent, tag, event) {
     var row = document.createElement("div");
-    row.className = "entry " + event.tag;
-    row.textContent = event.text;
-    transcript.appendChild(row);
+    row.className = "entry " + tag;
+    // The server renders assistant Markdown to HTML with all of its input escaped.
+    if (event.html) {
+      row.innerHTML = event.html;
+    } else {
+      row.textContent = event.text;
+    }
+    parent.appendChild(row);
+  }
+
+  function appendEvent(event) {
+    if (event.tag === "tool") {
+      // A tool summary opens a fold; the output events that carry the same call id are
+      // appended inside it as they stream in.
+      var details = document.createElement("details");
+      details.className = "entry tool fold";
+      var summary = document.createElement("summary");
+      summary.textContent = event.text;
+      var body = document.createElement("div");
+      body.className = "fold-body";
+      details.appendChild(summary);
+      details.appendChild(body);
+      transcript.appendChild(details);
+      if (event.call) folds[event.call] = body;
+      return;
+    }
+    if (event.call && folds[event.call]) {
+      appendEntry(folds[event.call], event.tag, event);
+      return;
+    }
+    appendEntry(transcript, event.tag, event);
   }
 
   function renderQueue(items) {

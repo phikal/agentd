@@ -50,6 +50,16 @@ API is:
 | `POST /api/interrupt` | cancels the running prompt |
 | `POST /api/selection` | `{"provider": "...", "model": "..."}` sets the next prompt's selection |
 
+Transcript events are `{"seq": N, "tag": "...", "text": "..."}`. Assistant events also carry
+`html`: the message's Markdown rendered to HTML, with everything in the message escaped before
+any tag is added, so the page can set it directly. Tool summaries (`tag` `tool`) and the
+`output` lines that follow them share a `call` id — the `call_id` from the `agentctl do --json`
+records, or a synthetic one for a background task report — and the page turns each run into a
+`<details>` fold with the summary on the `<summary>` line and the output inside, collapsed
+until expanded. Assistant messages get the rendered Markdown (paragraphs, headings, lists,
+quotes, rules, fenced and inline code, emphasis, and `http`/`https`/`mailto`/root-relative
+links); prompts, notices, and tool output stay plain text.
+
 Selecting a provider resets the model to automatic, because a model id from the old provider
 rarely exists on the new one. Empty or `auto` selections return to the provider and model
 `agentctl` resolves from configuration and the continued session. The provider and model
