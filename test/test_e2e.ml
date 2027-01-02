@@ -968,6 +968,71 @@ let test_e2e_sandbox () =
           check int "run on a no-sandbox daemon exit 0" 0 (exit_code result);
           check int "a no-sandbox daemon serves unconfined runs" 0 (confined_runs transcript))
 
+(* --no-network denies shell commands and background tasks network access for the prompts a
+   client submits, and agentd --no-network for every prompt a daemon serves, without changing
+   configuration; the daemon's provider connections are unaffected. The model-facing transcript
+   records whether the serving configuration denies network access. *)
+let test_e2e_no_network () =
+  let denied_runs transcript =
+    match Paths.read_file_opt transcript with
+    | Some text ->
+        count_substring ~sub:"Network: unavailable to shell commands and background tasks" text
+    | None -> 0
+  in
+  with_integration ~script_text:"text done\nend-turn\n" "no-network-client" (fun t ->
+      let transcript = Filename.concat t.root "transcript.txt" in
+      let transcript_env = [ ("AGENTD_TRANSCRIPT", transcript) ] in
+      let result =
+        agentd_do t [ "--provider"; "mock"; "--json"; "--no-network"; "hello" ] transcript_env
+      in
+      check int "no-network run exit 0" 0 (exit_code result);
+      check int "a no-network run denies network access" 1 (denied_runs transcript);
+      let input = Filename.concat t.root "shell-input.txt" in
+      write_file input "hello\n";
+      let shell =
+        agentd_shell ~stdin_path:input t [ "--provider"; "mock"; "--no-network" ] transcript_env
+      in
+      check int "no-network shell exit 0" 0 (exit_code shell);
+      check int "a no-network shell denies network access" 2 (denied_runs transcript);
+      let open_run = agentd_do t [ "--provider"; "mock"; "--json"; "hello" ] transcript_env in
+      check int "open run exit 0" 0 (exit_code open_run);
+      check int "a run without the flag keeps network access" 2 (denied_runs transcript));
+  (* --no-network can be combined with --no-sandbox: files stay unconfined while the network
+     remains denied. *)
+  with_integration ~script_text:"text done\nend-turn\n" "no-network-no-sandbox" (fun t ->
+      let transcript = Filename.concat t.root "transcript.txt" in
+      let result =
+        agentd_do t
+          [ "--provider"; "mock"; "--json"; "--no-sandbox"; "--no-network"; "hello" ]
+          [ ("AGENTD_TRANSCRIPT", transcript) ]
+      in
+      check int "no-sandbox no-network run exit 0" 0 (exit_code result);
+      check bool "network stays denied with the filesystem sandbox off" true
+        (contains_substring ~sub:"Network: unavailable to shell commands and background tasks"
+           (Option.value (Paths.read_file_opt transcript) ~default:"")));
+  (* A daemon started with --no-network serves every run without network access, overriding
+     AGENTD_NO_NETWORK. *)
+  with_integration ~script_text:"text done\nend-turn\n" "no-network-daemon" (fun t ->
+      let transcript = Filename.concat t.root "transcript.txt" in
+      write_file (Filename.concat t.config "agentd/config.sh") "export AGENTD_NO_NETWORK=0\n";
+      let started =
+        run_proc ~prog:t.agentd
+          ~args:[ "--provider"; "mock"; "--no-network"; Paths.canonical t.proj ]
+          ~env:(env_of t [ ("AGENTD_DAEMONIZE", "1"); ("AGENTD_TRANSCRIPT", transcript) ])
+          ~cwd:t.proj ()
+      in
+      check int "daemon starts with --no-network" 0 (exit_code started);
+      with_env_var "XDG_RUNTIME_DIR" t.runtime (fun () ->
+          let socket = Registry.socket_for_root (Paths.canonical t.proj) in
+          check bool "daemon registers" true (wait_for_file socket 10.));
+      let result =
+        agentd_do t [ "--provider"; "mock"; "--json"; "hello" ]
+          [ ("AGENTD_TRANSCRIPT", transcript) ]
+      in
+      check int "run on a no-network daemon exit 0" 0 (exit_code result);
+      check int "a no-network daemon denies network access for every run" 1
+        (denied_runs transcript))
+
 (* Automatic compaction is disabled by --no-compact for the client's own runs, and by
    agentd --no-compact for every run a daemon serves, without changing configuration. A low
    threshold forces the decision on any history; a disabled compaction leaves the next script
@@ -2293,25 +2358,25 @@ let test_e2e_repl_piped_input () =
               check (list string) "arrow key bytes are removed from the prompt"
                 [ "hello world" ] user_texts))
 
-(* 'shell --in-process' runs the daemon in the shell process itself: it is registered while the
+(* 'shell --no-daemon' runs the daemon in the shell process itself: it is registered while the
    shell is alive and gone once the shell exits, and a daemon that already inhabits the
    directory is reported rather than shadowed. *)
-let test_e2e_in_process_shell () =
-  with_integration ~script_text:"text in process\nend-turn\n" "in-process" (fun t ->
+let test_e2e_no_daemon_shell () =
+  with_integration ~script_text:"text in process\nend-turn\n" "no-daemon" (fun t ->
       let input = Filename.concat t.root "repl-input.txt" in
       write_file input "hello\n";
-      let result = agentd_shell ~stdin_path:input t [ "--provider"; "mock"; "--in-process" ] [] in
-      check int "in-process shell exit 0" 0 (exit_code result);
-      check string "in-process shell answers the prompt" "in process\n" result.stdout;
+      let result = agentd_shell ~stdin_path:input t [ "--provider"; "mock"; "--no-daemon" ] [] in
+      check int "no-daemon shell exit 0" 0 (exit_code result);
+      check string "no-daemon shell answers the prompt" "in process\n" result.stdout;
       let listed = agentctl t [ "list"; "--json" ] [] in
       check int "list exit 0" 0 (exit_code listed);
       check string "the daemon exits with the shell" "" listed.stdout;
       let seeded = agentd_do t [ "--provider"; "mock"; "hello" ] [] in
       check int "seed a daemon in the directory" 0 (exit_code seeded);
       let conflict =
-        agentd_shell ~stdin_path:"/dev/null" t [ "--provider"; "mock"; "--in-process" ] []
+        agentd_shell ~stdin_path:"/dev/null" t [ "--provider"; "mock"; "--no-daemon" ] []
       in
-      check int "in-process shell refuses to start beside a daemon" 1 (exit_code conflict);
+      check int "no-daemon shell refuses to start beside a daemon" 1 (exit_code conflict);
       check bool "the conflict names the inhabiting daemon" true
         (contains_substring ~sub:"already inhabits" conflict.stderr);
       (* A daemon rooted at an ancestor inhabits the subdirectory too, so a shell there must
@@ -2320,23 +2385,23 @@ let test_e2e_in_process_shell () =
       Unix.mkdir sub 0o755;
       let nested =
         run_proc ~prog:t.agentctl
-          ~args:[ "shell"; "--provider"; "mock"; "--in-process" ]
+          ~args:[ "shell"; "--provider"; "mock"; "--no-daemon" ]
           ~env:(env_of t []) ~cwd:sub ()
       in
-      check int "in-process shell refuses to shadow an ancestor daemon" 1 (exit_code nested);
+      check int "no-daemon shell refuses to shadow an ancestor daemon" 1 (exit_code nested);
       check bool "the conflict names the ancestor daemon" true
         (contains_substring ~sub:"already inhabits" nested.stderr))
 
-(* The daemon serving an in-process shell is the shell process itself, not a child. *)
-let test_e2e_in_process_shell_pid () =
-  with_integration ~script_text:"delay 4000\ntext slow answer\nend-turn\n" "in-process-pid"
+(* The daemon serving a --no-daemon shell is the shell process itself, not a child. *)
+let test_e2e_no_daemon_shell_pid () =
+  with_integration ~script_text:"delay 4000\ntext slow answer\nend-turn\n" "no-daemon-pid"
     (fun t ->
-      let io_dir = temp_dir "agentd-in-process" in
+      let io_dir = temp_dir "agentd-no-daemon" in
       let input = Filename.concat t.root "repl-input.txt" in
       write_file input "hello\n";
       let pid =
         spawn_proc ~stdin_path:input ~prog:t.agentctl
-          ~args:[ "shell"; "--provider"; "mock"; "--in-process" ]
+          ~args:[ "shell"; "--provider"; "mock"; "--no-daemon" ]
           ~env:(env_of t []) ~cwd:t.proj
           ~out_path:(Filename.concat io_dir "stdout")
           ~err_path:(Filename.concat io_dir "stderr") ()
@@ -2355,8 +2420,8 @@ let test_e2e_in_process_shell_pid () =
       done;
       check bool "the shell process is the registered daemon" true !registered;
       let result = read_proc_result io_dir pid 30. in
-      check int "in-process shell exit 0" 0 (exit_code result);
-      check string "in-process shell answers the prompt" "slow answer\n" result.stdout;
+      check int "no-daemon shell exit 0" 0 (exit_code result);
+      check string "no-daemon shell answers the prompt" "slow answer\n" result.stdout;
       let listed = agentctl t [ "list"; "--json" ] [] in
       check string "the daemon exits with the shell" "" listed.stdout)
 
@@ -3003,6 +3068,14 @@ let test_e2e_cli_usage () =
       check bool "the rejected --no-compact is named" true
         (contains_substring ~sub:"--no-compact is not valid with 'agentctl list'"
            list_no_compact.stderr);
+      let list_no_network = agentctl t [ "list"; "--no-network" ] [] in
+      check int "--no-network is rejected for list" 2 (exit_code list_no_network);
+      check bool "the rejected --no-network is named" true
+        (contains_substring ~sub:"--no-network is not valid with 'agentctl list'"
+           list_no_network.stderr);
+      check bool "shell --help documents --no-daemon and --no-network" true
+        (contains_substring ~sub:"--no-daemon" shell_help.stdout
+        && contains_substring ~sub:"--no-network" shell_help.stdout);
       let shell_args = agentctl t [ "shell"; "extra" ] [] in
       check int "shell rejects positional arguments" 2 (exit_code shell_args);
       check bool "the shell usage error is printed" true
@@ -3140,6 +3213,7 @@ let tests =
     test_case "queue listing and deletion" `Quick test_e2e_queue_delete;
     test_case "client stops reading" `Quick test_e2e_client_stops_reading;
     test_case "sandbox" `Quick test_e2e_sandbox;
+    test_case "no network" `Quick test_e2e_no_network;
     test_case "no compact" `Quick test_e2e_no_compact;
     test_case "compact prompt" `Quick test_e2e_compact_prompt;
     test_case "resume" `Quick test_e2e_resume;
@@ -3156,8 +3230,8 @@ let tests =
     test_case "repl detach" `Slow test_e2e_repl_detach;
     test_case "repl attach running" `Slow test_e2e_repl_attach_running;
     test_case "shell resumes" `Quick test_e2e_shell_resumes;
-    test_case "in-process shell" `Quick test_e2e_in_process_shell;
-    test_case "in-process shell pid" `Quick test_e2e_in_process_shell_pid;
+    test_case "no-daemon shell" `Quick test_e2e_no_daemon_shell;
+    test_case "no-daemon shell pid" `Quick test_e2e_no_daemon_shell_pid;
     test_case "repl alias" `Quick test_e2e_repl_alias;
     test_case "manual help" `Quick test_e2e_manual_help;
     test_case "cli usage" `Quick test_e2e_cli_usage;

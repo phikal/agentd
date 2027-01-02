@@ -30,6 +30,13 @@ let no_sandbox_term =
   in
   Arg.(value & flag & info [ "no-sandbox" ] ~doc)
 
+let no_network_term =
+  let doc =
+    "Deny shell commands and background tasks network access for runs this daemon serves, \
+     overriding AGENTD_NO_NETWORK and the configuration script."
+  in
+  Arg.(value & flag & info [ "no-network" ] ~doc)
+
 let no_compact_term =
   let doc =
     "Disable automatic compaction for runs this daemon serves, overriding AGENTD_COMPACT_AUTO \
@@ -84,14 +91,14 @@ let daemonize () =
   with Unix.Unix_error (error, operation, path) ->
     fail error_fd (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
 
-let run provider model effort no_sandbox no_compact root =
+let run provider model effort no_sandbox no_network no_compact root =
   if Sys.getenv_opt "AGENTD_DAEMONIZE" = Some "1" then daemonize ();
   let root = if root = "" then Sys.getcwd () else root in
   let selection = Selection.normalize { Selection.provider; model; effort } in
   let sandbox = if no_sandbox then Some "off" else None in
   Mirage_crypto_rng_unix.use_default ();
   Eio_main.run @@ fun env ->
-  match Daemon.run ~env ~root ~selection ?sandbox ~no_compact () with
+  match Daemon.run ~env ~root ~selection ?sandbox ~no_network ~no_compact () with
   | Ok () -> 0
   | Error message ->
       prerr_endline ("agentd: " ^ message);
@@ -110,8 +117,8 @@ let cmd =
   in
   Cmd.v info
     Term.(
-      const run $ provider_term $ model_term $ effort_term $ no_sandbox_term $ no_compact_term
-      $ root_term)
+      const run $ provider_term $ model_term $ effort_term $ no_sandbox_term $ no_network_term
+      $ no_compact_term $ root_term)
 
 (* Whether the command line asks for help with -h or --help, before any "--". *)
 let wants_help argv =

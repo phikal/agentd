@@ -332,6 +332,39 @@ let test_request_credentials () =
   check (option string) "an empty key does not erase the daemon key" (Some "stale")
     (Config.getenv (Daemon.with_request_credentials ~cfg empty_key) "OPENROUTER_API_KEY")
 
+(* A prompt client's --no-network denies network access to shell commands and background tasks
+   for its own request without touching the configuration the daemon keeps for other requests. *)
+let test_request_no_network () =
+  let cfg = { Config.env = [ ("AGENTD_NO_NETWORK", "0"); ("UNRELATED", "kept") ] } in
+  let params = Jsonu.obj [ Jsonu.field "no_network" (`Bool true) ] in
+  let updated = Daemon.with_request_no_network ~cfg params in
+  check bool "the request denies network access" true (Sandbox.network_disabled updated);
+  check (option string) "other settings are retained" (Some "kept")
+    (Config.getenv updated "UNRELATED");
+  check bool "the daemon configuration is unchanged" false (Sandbox.network_disabled cfg);
+  let absent = Jsonu.obj [ Jsonu.field "prompt" (`String "hello") ] in
+  check bool "a request without the field keeps the daemon setting" false
+    (Sandbox.network_disabled (Daemon.with_request_no_network ~cfg absent));
+  let disabled = Jsonu.obj [ Jsonu.field "no_network" (`Bool false) ] in
+  check bool "a false field keeps the daemon setting" false
+    (Sandbox.network_disabled (Daemon.with_request_no_network ~cfg disabled))
+
+(* A subagent inherits the parent run's network restriction through its request. *)
+let test_subagent_request_no_network () =
+  let cfg = { Config.env = [ ("AGENTD_NO_NETWORK", "1") ] } in
+  let params =
+    Daemon.subagent_request_params cfg Selection.empty ~cwd:"/work" ~prompt:"hi" ~run_id:"r"
+  in
+  check (option bool) "subagent request denies network access" (Some true)
+    (Jsonu.get_bool "no_network" params);
+  let open_cfg = { Config.env = [ ("AGENTD_NO_NETWORK", "0") ] } in
+  let open_params =
+    Daemon.subagent_request_params open_cfg Selection.empty ~cwd:"/work" ~prompt:"hi"
+      ~run_id:"r"
+  in
+  check (option bool) "subagent request keeps network access by default" None
+    (Jsonu.get_bool "no_network" open_params)
+
 (* A prompt client's --no-sandbox overrides the sandbox setting for its own request without
    touching the configuration the daemon keeps for other requests. *)
 let test_request_sandbox () =
@@ -2709,6 +2742,8 @@ let tests =
     test_case "text helpers" `Quick test_text;
     test_case "protocol messages" `Quick test_protocol;
     test_case "request credentials" `Quick test_request_credentials;
+    test_case "request no network" `Quick test_request_no_network;
+    test_case "subagent request no network" `Quick test_subagent_request_no_network;
     test_case "request sandbox" `Quick test_request_sandbox;
     test_case "diff" `Quick test_diff;
     test_case "config and selection" `Quick test_config;

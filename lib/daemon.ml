@@ -12,6 +12,7 @@ type state = {
   daemon : Registry.daemon;
   selection : Selection.t;
   sandbox : string option;
+  no_network : bool;
   no_compact : bool;
   tasks : Task.registry;
   runs : Runs.registry;
@@ -53,22 +54,27 @@ let setting_entry key value =
   match Config.env_binding key with name :: _ -> [ (name, value) ] | [] -> []
 
 (* A selection given to the daemon on startup overrides the provider, model, and effort in its
-   environment and configuration script for every request it serves; a sandbox mode or
-   [no_compact] given on startup overrides the matching setting the same way. *)
-let cfg_with_overrides ?sandbox ?no_compact selection : Config.t =
+   environment and configuration script for every request it serves; a sandbox mode,
+   [no_network], or [no_compact] given on startup overrides the matching setting the same way. *)
+let cfg_with_overrides ?sandbox ?(no_network = false) ?(no_compact = false) selection : Config.t =
   let sandbox_entries =
     match sandbox with Some mode -> setting_entry "sandbox" mode | None -> []
   in
+  let network_entries =
+    if no_network then setting_entry "no_network" "1" else []
+  in
   let compact_entries =
-    match no_compact with Some true -> setting_entry "compact.auto" "0" | _ -> []
+    if no_compact then setting_entry "compact.auto" "0" else []
   in
   {
     Config.env =
-      compact_entries @ sandbox_entries @ Selection.env_entries selection
+      compact_entries @ network_entries @ sandbox_entries @ Selection.env_entries selection
       @ (Config.load ()).Config.env;
   }
 
-let daemon_cfg st = cfg_with_overrides ?sandbox:st.sandbox ~no_compact:st.no_compact st.selection
+let daemon_cfg st =
+  cfg_with_overrides ?sandbox:st.sandbox ~no_network:st.no_network ~no_compact:st.no_compact
+    st.selection
 
 (* A prompt client's --no-sandbox turns off the sandbox for its own requests, overriding the
    daemon's configuration without persisting the choice. *)
@@ -78,6 +84,13 @@ let with_request_sandbox ~cfg params =
       { Config.env = setting_entry "sandbox" (String.trim mode) @ cfg.Config.env }
   | _ -> cfg
 
+(* Likewise --no-network denies shell commands and background tasks network access for the
+   client's own runs. *)
+let with_request_no_network ~cfg params =
+  match Jsonu.get_bool "no_network" params with
+  | Some true -> { Config.env = setting_entry "no_network" "1" @ cfg.Config.env }
+  | _ -> cfg
+
 (* Likewise --no-compact disables automatic compaction for the client's own runs. *)
 let with_request_no_compact ~cfg params =
   match Jsonu.get_bool "no_compact" params with
@@ -85,9 +98,10 @@ let with_request_no_compact ~cfg params =
   | _ -> cfg
 
 let config_of_params st params =
-  with_request_no_compact
-    ~cfg:(with_request_sandbox ~cfg:(with_request_credentials ~cfg:(daemon_cfg st) params) params)
-    params
+  let cfg =
+    with_request_sandbox ~cfg:(with_request_credentials ~cfg:(daemon_cfg st) params) params
+  in
+  with_request_no_compact ~cfg:(with_request_no_network ~cfg params) params
 
 let daemon_json (d : Registry.daemon) =
   Jsonu.obj
@@ -379,6 +393,9 @@ let subagent_request_params (cfg : Config.t) (selection : Selection.t) ~cwd ~pro
     | Some mode -> [ Jsonu.field "sandbox" (`String mode) ]
     | None -> []
   in
+  let no_network_fields =
+    if Config.bool cfg "no_network" then [ Jsonu.field "no_network" (`Bool true) ] else []
+  in
   let no_compact_fields =
     if Config.bool cfg "compact.auto" then [] else [ Jsonu.field "no_compact" (`Bool true) ]
   in
@@ -389,7 +406,8 @@ let subagent_request_params (cfg : Config.t) (selection : Selection.t) ~cwd ~pro
        Jsonu.field "run_id" (`String run_id);
        Jsonu.field "after" (`Int 0);
      ]
-    @ selection_fields @ sandbox_fields @ no_compact_fields @ credential_fields)
+    @ selection_fields @ sandbox_fields @ no_network_fields @ no_compact_fields
+    @ credential_fields)
 
 let stop_subagent_daemon ~env (child : Registry.daemon) =
   let outcomes = Client.stop_tree ~env ~daemon:child in
@@ -1142,7 +1160,8 @@ let handle_connection (st : state) flow =
 
 let run ?(install_signals = true)
     ?(on_ready = fun (_ : (Registry.daemon, string) result) -> ())
-    ?sandbox ?(no_compact = false) ~(env : Eio_unix.Stdenv.base) ~root ~selection () =
+    ?sandbox ?(no_network = false) ?(no_compact = false) ~(env : Eio_unix.Stdenv.base) ~root
+    ~selection () =
   let exception Shutdown in
   let root = Paths.canonical root in
   let ready_reported = ref false in
@@ -1164,7 +1183,7 @@ let run ?(install_signals = true)
     | Ok () ->
     let socket_path = Registry.socket_for_root root in
     let daemon_ref = ref None in
-    let cfg = cfg_with_overrides ?sandbox ~no_compact selection in
+    let cfg = cfg_with_overrides ?sandbox ~no_network ~no_compact selection in
     let agent_name = Config.string_opt cfg "agent_name" in
     let outcome =
       try
@@ -1216,6 +1235,7 @@ let run ?(install_signals = true)
                     daemon;
                     selection;
                     sandbox;
+                    no_network;
                     no_compact;
                     tasks;
                     runs = Runs.create_registry ~keep:16;

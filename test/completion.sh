@@ -49,7 +49,9 @@ check mock _agentd_daemon_completion agentd --provider m
 check --effort=medium _agentd_daemon_completion agentd --effort=m
 check mock-chat _agentd_daemon_completion agentd -p mock --model m
 check --model=mock-chat _agentd_daemon_completion agentd --provider=mock --model=m
-check --in-process _agentctl_completion agentctl shell --i
+check --no-daemon _agentctl_completion agentctl shell --no-d
+check --no-network _agentctl_completion agentctl do --no-n
+check --no-network _agentd_daemon_completion agentd --no-n
 check status _agentctl_completion agentctl st
 check repl _agentctl_completion agentctl re
 check --json _agentctl_completion agentctl list --j

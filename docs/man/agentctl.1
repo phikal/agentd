@@ -11,6 +11,7 @@
 .Op Fl v , Fl -verbose
 .Op Fl -new
 .Op Fl -no-sandbox
+.Op Fl -no-network
 .Op Fl -no-compact
 .Op Fl c , Fl -continue
 .Op Fl p , Fl -provider Ar name
@@ -21,8 +22,9 @@
 .Cm shell
 .Op Fl v , Fl -verbose
 .Op Fl -new
-.Op Fl -in-process
+.Op Fl -no-daemon
 .Op Fl -no-sandbox
+.Op Fl -no-network
 .Op Fl -no-compact
 .Op Fl p , Fl -provider Ar name
 .Op Fl m , Fl -model Ar id
@@ -162,7 +164,7 @@ and
 .Cm shell ,
 start a sub-agent in the current directory instead of using the closest
 inhabiting daemon, even when a daemon already inhabits a parent directory.
-.It Fl -in-process
+.It Fl -no-daemon
 With
 .Cm shell ,
 run the daemon in the shell process instead of spawning a separate one, so it
@@ -172,7 +174,7 @@ The daemon is registered and listens on its socket as usual, so it appears in
 but it is not detached: it stops before the shell returns, and a shell that is
 killed takes it with it.
 When a daemon already inhabits the directory the shell would root it in,
-.Fl -in-process
+.Fl -no-daemon
 reports that daemon and exits instead of starting a second one.
 .It Fl -no-sandbox
 With
@@ -185,6 +187,21 @@ the filesystem sandbox, as if
 were
 .Cm off .
 The daemon's configuration is unchanged, so its other prompts stay confined.
+.It Fl -no-network
+With
+.Cm do
+and
+.Cm shell ,
+deny shell commands and background tasks of the prompts this client submits
+network access through the sandbox mechanism, as if
+.Ev AGENTD_NO_NETWORK
+were
+.Cm 1 ,
+even when
+.Fl -no-sandbox
+is also given.
+The daemon's own provider connections are unaffected, and its configuration is
+unchanged, so its other prompts keep network access.
 .It Fl -no-compact
 With
 .Cm do

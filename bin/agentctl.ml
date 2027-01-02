@@ -27,8 +27,9 @@ type opts = {
   json : bool;
   verbose : bool;
   new_daemon : bool;
-  in_process : bool;
+  no_daemon : bool;
   no_sandbox : bool;
+  no_network : bool;
   no_compact : bool;
   continue_session : bool;
   provider : string option;
@@ -115,6 +116,15 @@ let sandbox_fields = function
   | Some mode -> [ Jsonu.field "sandbox" (`String mode) ]
   | None -> []
 
+(* --no-network asks the daemon to deny shell commands and background tasks network access for
+   the runs this client starts, without changing the daemon's configuration for other clients.
+   The daemon's own provider connections stay outside the sandbox. *)
+let no_network_of_opts (opts : opts) = opts.no_network
+
+let no_network_fields = function
+  | true -> [ Jsonu.field "no_network" (`Bool true) ]
+  | false -> []
+
 (* --no-compact asks the daemon to skip automatic compaction for the runs this client starts,
    without changing the daemon's configuration for other clients. *)
 let no_compact_of_opts (opts : opts) = opts.no_compact
@@ -127,7 +137,8 @@ let resume_fields = function
   | true -> [ Jsonu.field "resume" (`Bool true) ]
   | false -> []
 
-let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~no_compact ~resume ~credentials =
+let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~no_network ~no_compact ~resume
+    ~credentials =
   Jsonu.obj
     ([
        Jsonu.field "cwd" (`String cwd);
@@ -136,19 +147,21 @@ let prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox ~no_compact ~resume ~
      ]
     @ selection_fields selection
     @ sandbox_fields sandbox
+    @ no_network_fields no_network
     @ no_compact_fields no_compact
     @ credential_fields credentials
     @ resume_fields resume)
 
 (* Ask the daemon to resolve the provider and model for [selection], including model inference,
    so one-shot runs and the REPL can fail before taking a prompt. *)
-let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~no_compact ~resume
-    ~credentials =
+let resolve_selection ~model_hint ~env conn ~cwd ~selection ~sandbox ~no_network ~no_compact
+    ~resume ~credentials =
   let params =
     Jsonu.obj
       ([ Jsonu.field "cwd" (`String cwd); Jsonu.f_string "model_hint" model_hint ]
       @ selection_fields selection
       @ sandbox_fields sandbox
+      @ no_network_fields no_network
       @ no_compact_fields no_compact
       @ credential_fields credentials
       @ resume_fields resume)
@@ -473,7 +486,8 @@ let run_once ~resume ~env ~conn ~daemon ~cwd ~opts ~selection ~credentials ~prom
   let run_id = Ids.uuid () in
   let params =
     prompt_params ~cwd ~prompt ~run_id ~selection ~sandbox:(sandbox_of_opts opts)
-      ~no_compact:(no_compact_of_opts opts) ~resume ~credentials
+      ~no_network:(no_network_of_opts opts) ~no_compact:(no_compact_of_opts opts) ~resume
+      ~credentials
   in
   (* Plain output streams the same annotations as the REPL, so tool calls and background
      task reports are visible as they happen; structured record modes stream records
@@ -631,14 +645,14 @@ let follow_repl_run ~env ~socket ~cwd ~run_id ~(state : repl_state) ~style ~verb
    that connection so the daemon stops streaming to us, and its run id is remembered for the
    next shell in the directory. *)
 let run_repl_prompt ~env ~cwd ~new_daemon ~auto_spawn ~(state : repl_state) ~style ~verbose
-    ~no_sandbox ~no_compact ~text =
+    ~no_sandbox ~no_network ~no_compact ~text =
   let prompt = Repl.with_context ~prompt:text state.pending_context in
   state.pending_context <- [];
   let run_id = Ids.uuid () in
   let sandbox = if no_sandbox then Some "off" else None in
   let params =
-    prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox ~no_compact
-      ~resume:true ~credentials:state.credentials
+    prompt_params ~cwd ~prompt ~run_id ~selection:state.selection ~sandbox ~no_network
+      ~no_compact ~resume:true ~credentials:state.credentials
   in
   match
     Client.with_daemon ~new_daemon ~auto_spawn ~env ~cwd (fun conn daemon ->
@@ -840,11 +854,11 @@ let repl ~model_hint ~env ~cwd ~(opts : opts) ~selection ~credentials =
   let state = { selection; credentials; pending_context = [] } in
   let resolved =
     match
-      Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:(not opts.in_process) ~env ~cwd
+      Client.with_daemon ~new_daemon:opts.new_daemon ~auto_spawn:(not opts.no_daemon) ~env ~cwd
         (fun conn _ ->
           resolve_selection ~model_hint ~env conn ~cwd ~selection
-            ~sandbox:(sandbox_of_opts opts) ~no_compact:(no_compact_of_opts opts) ~resume:true
-            ~credentials)
+            ~sandbox:(sandbox_of_opts opts) ~no_network:(no_network_of_opts opts)
+            ~no_compact:(no_compact_of_opts opts) ~resume:true ~credentials)
     with
     | Error message -> Error message
     | Ok result -> result
@@ -860,7 +874,7 @@ let repl ~model_hint ~env ~cwd ~(opts : opts) ~selection ~credentials =
           state.selection <- { state.selection with model = Some model }
       | _ -> ());
       Sys.catch_break true;
-      let auto_spawn = not opts.in_process in
+      let auto_spawn = not opts.no_daemon in
       (match
          attach_repl_runs ~env ~cwd ~state ~style ~verbose:opts.verbose
            ~new_daemon:opts.new_daemon ~auto_spawn
@@ -902,7 +916,7 @@ let repl ~model_hint ~env ~cwd ~(opts : opts) ~selection ~credentials =
                       match
                         run_repl_prompt ~env ~cwd ~new_daemon:opts.new_daemon ~auto_spawn ~state
                           ~style ~verbose:opts.verbose ~no_sandbox:opts.no_sandbox
-                          ~no_compact:opts.no_compact ~text:trimmed
+                          ~no_network:opts.no_network ~no_compact:opts.no_compact ~text:trimmed
                       with
                       | `Detached -> 0
                       | `Done -> loop ())
@@ -1331,8 +1345,8 @@ let do_main opts rest =
       match
         Client.with_daemon ~new_daemon:opts.new_daemon ~env ~cwd (fun conn _daemon ->
             resolve_selection ~model_hint ~env conn ~cwd ~selection
-              ~sandbox:(sandbox_of_opts opts) ~no_compact:(no_compact_of_opts opts) ~resume
-              ~credentials)
+              ~sandbox:(sandbox_of_opts opts) ~no_network:(no_network_of_opts opts)
+              ~no_compact:(no_compact_of_opts opts) ~resume ~credentials)
       with
       | Error e -> Error e
       | Ok result -> result
@@ -1365,9 +1379,9 @@ let do_main opts rest =
         | "", s -> submit s
         | a, s -> submit (a ^ "\n\n" ^ s)))
 
-(* The directory an in-process daemon inhabits when the shell starts it: the same root a
+(* The directory the shell's own daemon inhabits when --no-daemon is given: the same root a
    normally spawned daemon would take. *)
-let in_process_root ~cwd ~new_daemon =
+let no_daemon_root ~cwd ~new_daemon =
   if new_daemon then cwd
   else match Prompt.git_root cwd with Some root -> root | None -> cwd
 
@@ -1376,11 +1390,12 @@ let in_process_root ~cwd ~new_daemon =
    auto-spawning disabled so no separate daemon process can appear behind its back. On exit the
    daemon is stopped and awaited before the process returns, so a normal exit releases the
    socket and registry entry, while a killed shell takes the daemon with it. *)
-let shell_with_in_process_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint ~credentials =
-  let root = in_process_root ~cwd ~new_daemon:opts.new_daemon in
-  (* The in-process daemon must be the daemon serving [cwd]; without --new that is the closest
-     daemon, which may be rooted at an ancestor of [root] and would otherwise be shadowed.
-     With --new, only a daemon already rooted at [cwd] itself conflicts. *)
+let shell_with_no_daemon ~env ~cwd ~(opts : opts) ~selection ~model_hint ~credentials =
+  let root = no_daemon_root ~cwd ~new_daemon:opts.new_daemon in
+  (* The daemon started in the shell process must be the daemon serving [cwd]; without --new
+     that is the closest daemon, which may be rooted at an ancestor of [root] and would
+     otherwise be shadowed. With --new, only a daemon already rooted at [cwd] itself
+     conflicts. *)
   let conflict =
     if opts.new_daemon then Registry.find_by_root root else Registry.owner_of cwd
   in
@@ -1438,8 +1453,8 @@ let shell_main opts =
       1
   | Ok local_resolved ->
       let credentials = credentials_of_resolution ~cfg local_resolved in
-      if opts.in_process then
-        shell_with_in_process_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials
+      if opts.no_daemon then
+        shell_with_no_daemon ~env ~cwd ~opts ~selection ~model_hint ~credentials
       else repl ~model_hint ~env ~cwd ~opts ~selection ~credentials
 
 (* 'agentctl stop' / 'agentctl kill': stop the closest daemon and its sub-daemons, children
@@ -1518,11 +1533,11 @@ let canonical_command name =
 
 let allowed_options = function
   | "do" ->
-      [ "json"; "verbose"; "new"; "no-sandbox"; "no-compact"; "continue"; "provider"; "model";
-        "effort" ]
+      [ "json"; "verbose"; "new"; "no-sandbox"; "no-network"; "no-compact"; "continue";
+        "provider"; "model"; "effort" ]
   | "shell" ->
-      [ "verbose"; "new"; "in-process"; "no-sandbox"; "no-compact"; "provider"; "model";
-        "effort" ]
+      [ "verbose"; "new"; "no-daemon"; "no-sandbox"; "no-network"; "no-compact"; "provider";
+        "model"; "effort" ]
   | "list" | "status" | "queue" | "providers" | "models" | "stop" | "kill" -> [ "json" ]
   | "version" -> []
   | _ -> []
@@ -1534,8 +1549,9 @@ let supplied_options (opts : opts) =
       ("--json", opts.json);
       ("--verbose", opts.verbose);
       ("--new", opts.new_daemon);
-      ("--in-process", opts.in_process);
+      ("--no-daemon", opts.no_daemon);
       ("--no-sandbox", opts.no_sandbox);
+      ("--no-network", opts.no_network);
       ("--no-compact", opts.no_compact);
       ("--continue", opts.continue_session);
       ("--provider", opts.provider <> None);
@@ -1572,13 +1588,18 @@ let verbose_doc =
 let new_doc =
   "Start a sub-agent in the current directory instead of using the closest inhabiting daemon."
 
-let in_process_doc =
+let no_daemon_doc =
   "With 'shell', run the daemon in the shell process instead of spawning a separate one, so it \
    exits when the shell does."
 
 let no_sandbox_doc =
   "Disable the filesystem sandbox for the prompts this client submits, without changing \
    the configuration of the daemon serving other clients."
+
+let no_network_doc =
+  "Deny shell commands and background tasks of the prompts this client submits network access \
+   through the sandbox mechanism, without changing the configuration of the daemon serving \
+   other clients. The daemon's own provider connections are unaffected."
 
 let no_compact_doc =
   "Disable automatic compaction for the prompts this client submits, without changing \
@@ -1599,8 +1620,9 @@ let effort_doc = "Select reasoning effort for this prompt."
 let json_term = Arg.(value & flag & info [ "json" ] ~doc:json_doc)
 let verbose_term = Arg.(value & flag & info [ "v"; "verbose" ] ~doc:verbose_doc)
 let new_term = Arg.(value & flag & info [ "new" ] ~doc:new_doc)
-let in_process_term = Arg.(value & flag & info [ "in-process" ] ~doc:in_process_doc)
+let no_daemon_term = Arg.(value & flag & info [ "no-daemon" ] ~doc:no_daemon_doc)
 let no_sandbox_term = Arg.(value & flag & info [ "no-sandbox" ] ~doc:no_sandbox_doc)
+let no_network_term = Arg.(value & flag & info [ "no-network" ] ~doc:no_network_doc)
 let no_compact_term = Arg.(value & flag & info [ "no-compact" ] ~doc:no_compact_doc)
 let continue_term = Arg.(value & flag & info [ "c"; "continue" ] ~doc:continue_doc)
 
@@ -1690,8 +1712,9 @@ let print_command_help command =
       ("json", "--json", json_doc);
       ("verbose", "-v, --verbose", verbose_doc);
       ("new", "--new", new_doc);
-      ("in-process", "--in-process", in_process_doc);
+      ("no-daemon", "--no-daemon", no_daemon_doc);
       ("no-sandbox", "--no-sandbox", no_sandbox_doc);
+      ("no-network", "--no-network", no_network_doc);
       ("no-compact", "--no-compact", no_compact_doc);
       ("continue", "-c, --continue", continue_doc);
       ("provider", "-p, --provider=NAME", provider_doc);
@@ -1802,14 +1825,15 @@ let reexec_under_rlwrap () =
         let argv = Array.of_list ((rlwrap :: history) @ (self :: extra)) in
         (try Unix.execve rlwrap argv env with Unix.Unix_error _ -> ())
 
-let make_opts json verbose new_daemon in_process no_sandbox no_compact continue_session provider
-    model effort prompt_args =
+let make_opts json verbose new_daemon no_daemon no_sandbox no_network no_compact continue_session
+    provider model effort prompt_args =
   {
     json;
     verbose;
     new_daemon;
-    in_process;
+    no_daemon;
     no_sandbox;
+    no_network;
     no_compact;
     continue_session;
     provider;
@@ -1851,9 +1875,9 @@ let cmd =
   in
   let opts_term =
     Term.(
-      const make_opts $ json_term $ verbose_term $ new_term $ in_process_term
-      $ no_sandbox_term $ no_compact_term $ continue_term $ provider_term $ model_term
-      $ effort_term $ prompt_args_term)
+      const make_opts $ json_term $ verbose_term $ new_term $ no_daemon_term
+      $ no_sandbox_term $ no_network_term $ no_compact_term $ continue_term $ provider_term
+      $ model_term $ effort_term $ prompt_args_term)
   in
   let protect f = try f () with Sys_error message when message = "Broken pipe" -> 0 in
   let term = Term.(const (fun opts -> protect (fun () -> run opts)) $ opts_term) in
